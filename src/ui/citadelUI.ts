@@ -1,0 +1,837 @@
+import {
+  CITADEL_BUILDINGS,
+  CITADEL_BUILDING_LIST,
+  CITADEL_TALENTS,
+  RARITY_COLORS,
+  RARITY_LABELS,
+  computeCitadelPower,
+  computeExpeditionBonuses,
+  computePendingTax,
+  getEffectiveGearBonuses,
+  getEnhanceCost,
+  getForgeCraftCost,
+  getGearSalvageEssence,
+  rollCraftRarity,
+  rollForgeGear,
+} from '../data/citadel';
+import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
+import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
+import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
+import { resetCitadelSave, saveCitadelState } from '../save/storage';
+import type {
+  CitadelBuildingId,
+  CitadelSaveState,
+  Difficulty,
+  FactionId,
+  ForgeGearInstance,
+  GameMode,
+  ItemBonus,
+  MapDef,
+} from '../types';
+
+export type CitadelTab = 'citadel' | 'heroes' | 'forge' | 'academy' | 'campaign';
+
+export interface LaunchBattleConfig {
+  mode: GameMode;
+  map: MapDef;
+  playerFaction: FactionId;
+  enemyFaction: FactionId;
+  difficulty: Difficulty;
+}
+
+export class CitadelHubController {
+  private container: HTMLElement;
+  private save: CitadelSaveState;
+  private onLaunchBattle: (cfg: LaunchBattleConfig) => void;
+  private onToggleMute: () => boolean;
+  private isMuted: () => boolean;
+
+  private activeTab: CitadelTab = 'citadel';
+  private selectedPlot: CitadelBuildingId = 'keep';
+  private hoveredPlot: CitadelBuildingId | null = null;
+  private selectedHeroId = 'paladin';
+
+  // Skirmish setup state
+  private skirmishMapId = SKIRMISH_MAPS[0].id;
+  private skirmishEnemyFaction: FactionId = 'orc';
+  private skirmishDiff: Difficulty = 'normal';
+
+  private rafId = 0;
+  private canvas: HTMLCanvasElement | null = null;
+  private toastMessage = '';
+  private toastTimer = 0;
+
+  constructor(
+    container: HTMLElement,
+    save: CitadelSaveState,
+    callbacks: {
+      onLaunchBattle: (cfg: LaunchBattleConfig) => void;
+      onToggleMute: () => boolean;
+      isMuted: () => boolean;
+    }
+  ) {
+    this.container = container;
+    this.save = save;
+    this.onLaunchBattle = callbacks.onLaunchBattle;
+    this.onToggleMute = callbacks.onToggleMute;
+    this.isMuted = callbacks.isMuted;
+    this.skirmishEnemyFaction = save.selectedFaction === 'human' ? 'orc' : 'human';
+    this.render();
+    this.startCanvasLoop();
+  }
+
+  destroy(): void {
+    cancelAnimationFrame(this.rafId);
+  }
+
+  private showToast(msg: string): void {
+    this.toastMessage = msg;
+    this.toastTimer = 3.2;
+    this.render();
+  }
+
+  private startCanvasLoop(): void {
+    const tick = (now: number) => {
+      if (this.toastTimer > 0) {
+        this.toastTimer -= 0.016;
+        if (this.toastTimer <= 0) {
+          this.toastMessage = '';
+          const toastEl = this.container.querySelector('#citadel-toast') as HTMLElement | null;
+          if (toastEl) toastEl.style.display = 'none';
+        }
+      }
+
+      if (this.activeTab === 'citadel' && this.canvas) {
+        const rect = this.canvas.parentElement?.getBoundingClientRect();
+        if (rect && rect.width > 40 && rect.height > 40) {
+          const w = Math.floor(rect.width);
+          const h = Math.floor(rect.height);
+          if (this.canvas.width !== w || this.canvas.height !== h) {
+            this.canvas.width = w;
+            this.canvas.height = h;
+          }
+          const ctx = this.canvas.getContext('2d');
+          if (ctx) {
+            renderCitadelCanvas(ctx, w, h, this.save, this.selectedPlot, this.hoveredPlot, now / 1000);
+          }
+        }
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private formatBonusText(b: ItemBonus): string {
+    const parts: string[] = [];
+    if (b.attack) parts.push(`攻击+${b.attack}`);
+    if (b.armor) parts.push(`护甲+${b.armor}`);
+    if (b.maxHp) parts.push(`生命+${b.maxHp}`);
+    if (b.maxMana) parts.push(`法力+${b.maxMana}`);
+    if (b.str) parts.push(`力量+${b.str}`);
+    if (b.agi) parts.push(`敏捷+${b.agi}`);
+    if (b.int) parts.push(`智力+${b.int}`);
+    if (b.moveSpeed) parts.push(`移速+${b.moveSpeed}`);
+    if (b.attackSpeed) parts.push(`攻速+${Math.round(b.attackSpeed * 100)}%`);
+    if (b.hpRegen) parts.push(`回血+${b.hpRegen}/s`);
+    if (b.lifesteal) parts.push(`吸血+${Math.round(b.lifesteal * 100)}%`);
+    return parts.join(' · ') || '基础属性';
+  }
+
+  private render(): void {
+    const power = computeCitadelPower(this.save);
+    const pendingTax = computePendingTax(this.save);
+    const fMeta = FACTION_META[this.save.selectedFaction];
+
+    this.container.innerHTML = `
+      <div class="citadel-shell">
+        <div class="citadel-topbar">
+          <div class="brand-group">
+            <div class="brand-emblem">👑</div>
+            <div>
+              <div class="brand-title">王权纪元：圣域争霸 <span style="font-size:12px;color:#94a3b8;font-weight:500">Crownfall RTS</span></div>
+              <div class="brand-sub">对标魔兽争霸3 · 英雄微操 RTS × 持久圣域城建养成</div>
+            </div>
+          </div>
+
+          <div class="res-strip">
+            <div class="res-pill power" title="圣域综合战力（影响远征推荐难度）">⚡ 战力 ${power}</div>
+            <div class="res-pill gold" title="王冠金币：用于建造/升级圣域建筑、锻造装备与研究天赋">👑 ${this.save.crownGold}</div>
+            <div class="res-pill stone" title="城建石材：用于建造和升级圣域主城建筑">🪨 ${this.save.stone}</div>
+            <div class="res-pill essence" title="星辉精粹：用于锻造、强化神装、英雄升星与王国科技">✨ ${this.save.starEssence}</div>
+            <button class="btn btn-emerald btn-sm" id="btn-claim-tax" ${pendingTax.gold <= 0 ? 'disabled' : ''}>
+              💰 征收领地税${pendingTax.gold > 0 ? ` (+${pendingTax.gold}金/${pendingTax.stone}石)` : ' (积蓄中)'}
+            </button>
+            <button class="btn btn-ghost btn-sm" id="btn-hub-mute">${this.isMuted() ? '🔇' : '🔊'}</button>
+          </div>
+        </div>
+
+        <div class="citadel-nav">
+          <div class="nav-tabs">
+            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel">🏰 圣域城建</button>
+            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英灵养成</button>
+            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 皇家锻造坊</button>
+            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 奥术研究院</button>
+            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 远征与魔兽3遭遇战</button>
+          </div>
+
+          <div class="faction-toggle">
+            <span style="font-size:12px;color:#94a3b8">主战阵营：</span>
+            <button class="faction-btn human ${this.save.selectedFaction === 'human' ? 'active' : ''}" data-pick-faction="human">🛡️ 圣光人族</button>
+            <button class="faction-btn orc ${this.save.selectedFaction === 'orc' ? 'active' : ''}" data-pick-faction="orc">🪓 血斧兽族</button>
+            <button class="btn btn-primary btn-sm" id="btn-quick-start">⚔️ 立即出征 (${fMeta.name})</button>
+          </div>
+        </div>
+
+        <div id="citadel-toast" style="display:${this.toastMessage ? 'block' : 'none'};position:fixed;top:106px;left:50%;transform:translateX(-50%);z-index:50;padding:8px 18px;border-radius:8px;background:rgba(15,23,42,0.96);border:1px solid #fbbf24;color:#fef08a;font-weight:700;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,0.5)">
+          ${this.toastMessage}
+        </div>
+
+        <div class="citadel-main" id="citadel-body"></div>
+      </div>
+    `;
+
+    // Bind top/nav buttons
+    this.container.querySelectorAll<HTMLElement>('[data-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.activeTab = el.dataset.tab as CitadelTab;
+        this.render();
+      });
+    });
+
+    this.container.querySelectorAll<HTMLElement>('[data-pick-faction]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const fac = el.dataset.pickFaction as FactionId;
+        this.save.selectedFaction = fac;
+        this.skirmishEnemyFaction = fac === 'human' ? 'orc' : 'human';
+        this.selectedHeroId = FACTION_META[fac].heroIds[0];
+        saveCitadelState(this.save);
+        this.render();
+      });
+    });
+
+    this.container.querySelector('#btn-claim-tax')?.addEventListener('click', () => {
+      const tax = computePendingTax(this.save);
+      if (tax.gold <= 0) return;
+      this.save.crownGold += tax.gold;
+      this.save.stone += tax.stone;
+      this.save.starEssence += tax.essence;
+      this.save.lastClaimTime = Date.now();
+      saveCitadelState(this.save);
+      this.showToast(`征收成功！+${tax.gold} 王冠金币，+${tax.stone} 城建石材${tax.essence > 0 ? `，+${tax.essence} 星辉精粹` : ''}`);
+    });
+
+    this.container.querySelector('#btn-hub-mute')?.addEventListener('click', () => {
+      this.onToggleMute();
+      this.render();
+    });
+
+    this.container.querySelector('#btn-quick-start')?.addEventListener('click', () => {
+      this.activeTab = 'campaign';
+      this.render();
+    });
+
+    const body = this.container.querySelector('#citadel-body') as HTMLElement;
+    if (this.activeTab === 'citadel') this.renderCitadelTab(body);
+    else if (this.activeTab === 'heroes') this.renderHeroesTab(body);
+    else if (this.activeTab === 'forge') this.renderForgeTab(body);
+    else if (this.activeTab === 'academy') this.renderAcademyTab(body);
+    else this.renderCampaignTab(body);
+  }
+
+  // ==========================================
+  // TAB 1: 2.5D INTERACTIVE SANCTUARY CITADEL
+  // ==========================================
+
+  private renderCitadelTab(body: HTMLElement): void {
+    const def = CITADEL_BUILDINGS[this.selectedPlot];
+    const st = this.save.buildings[this.selectedPlot] ?? { built: false, level: 0 };
+    const keepLv = this.save.buildings.keep?.level ?? 1;
+    const isMax = st.built && st.level >= def.maxLevel;
+    const nextLv = st.built ? st.level + 1 : 1;
+    const reqKeep = def.requireKeepLevel[nextLv - 1] ?? 1;
+    const goldCost = st.built ? def.upgradeCostGold[st.level] : def.buildCostGold;
+    const stoneCost = st.built ? def.upgradeCostStone[st.level] : def.buildCostStone;
+    const canAfford = this.save.crownGold >= goldCost && this.save.stone >= stoneCost && keepLv >= reqKeep;
+    const bonuses = computeExpeditionBonuses(this.save);
+
+    body.innerHTML = `
+      <div class="citadel-canvas-wrap">
+        <canvas id="citadel-map-canvas"></canvas>
+        <div class="citadel-canvas-hint">✨ 点击领地沙盘上的任意建筑或空地地块，建造并升级你的永久王权圣域</div>
+      </div>
+
+      <div class="citadel-side">
+        <div class="panel-card gold-border">
+          <div class="panel-title">
+            <span>${def.icon} ${def.name}</span>
+            <span class="stat-chip">${st.built ? `Lv.${st.level} / ${def.maxLevel}` : '未建造'}</span>
+          </div>
+          <div style="font-size:11.5px;color:#7dd3fc;margin-bottom:6px">${def.role}</div>
+          <p class="panel-desc">${def.description}</p>
+
+          <div class="panel-card" style="background:rgba(10,14,24,0.75);margin-bottom:10px;padding:10px">
+            <div style="font-size:12px;color:#94a3b8;margin-bottom:4px">当前效果：</div>
+            <div style="font-size:13px;font-weight:700;color:${st.built ? '#4ade80' : '#94a3b8'}">
+              ${st.built ? def.effectSummary(st.level) : '尚未建造（建造后立即激活领地加成）'}
+            </div>
+            ${
+              !isMax
+                ? `<div style="font-size:12px;color:#fde68a;margin-top:8px">
+                     下一级 (Lv.${nextLv})：<b>${def.effectSummary(nextLv)}</b>
+                   </div>`
+                : `<div style="font-size:12px;color:#fbbf24;margin-top:8px">🌟 已升至最高殿堂等级！</div>`
+            }
+          </div>
+
+          ${
+            !isMax
+              ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+                   <span class="stat-chip" style="color:${this.save.crownGold >= goldCost ? '#fde68a' : '#f87171'}">👑 ${goldCost} 金币</span>
+                   <span class="stat-chip" style="color:${this.save.stone >= stoneCost ? '#e2e8f0' : '#f87171'}">🪨 ${stoneCost} 石材</span>
+                   ${keepLv < reqKeep ? `<span class="stat-chip" style="color:#f87171">需领主堡 Lv.${reqKeep}</span>` : ''}
+                 </div>
+                 <button class="btn" style="width:100%" id="btn-build-upgrade" ${!canAfford ? 'disabled' : ''}>
+                   ${st.built ? `⬆️ 升级至 Lv.${nextLv}` : `🏗️ 立即建造 ${def.name}`}
+                 </button>`
+              : ''
+          }
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title" style="font-size:14px">📜 圣域领地建筑总览</div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
+            ${CITADEL_BUILDING_LIST.map((id) => {
+              const bDef = CITADEL_BUILDINGS[id];
+              const bSt = this.save.buildings[id];
+              return `
+                <button class="btn btn-ghost btn-sm" style="text-align:left;border-color:${id === this.selectedPlot ? '#fbbf24' : ''}" data-select-plot="${id}">
+                  ${bDef.icon} ${bDef.name} <span style="float:right;color:${bSt.built ? '#4ade80' : '#fbbf24'}">${bSt.built ? `Lv.${bSt.level}` : '空地'}</span>
+                </button>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title" style="font-size:14px">🔥 当前远征全局领地加成</div>
+          <div style="display:flex;flex-wrap:wrap;gap:6px">
+            <span class="stat-chip">🪙 开局金 +${bonuses.startGoldBonus}</span>
+            <span class="stat-chip">🪵 开局木 +${bonuses.startLumberBonus}</span>
+            <span class="stat-chip">⛏️ 采集 +${Math.round((bonuses.gatherSpeedMult - 1) * 100)}%</span>
+            <span class="stat-chip">🏗️ 建造 +${Math.round((bonuses.buildSpeedMult - 1) * 100)}%</span>
+            <span class="stat-chip">❤️ 部队血 +${Math.round((bonuses.unitHpMult - 1) * 100)}%</span>
+            <span class="stat-chip">⚔️ 部队攻 +${Math.round((bonuses.unitAttackMult - 1) * 100)}%</span>
+            <span class="stat-chip">👑 英雄开局 Lv.${bonuses.startingHeroLevel}</span>
+            ${bonuses.bonusFootmen > 0 ? `<span class="stat-chip">🛡️ 开局赠 ${bonuses.bonusFootmen} 精锐兵</span>` : ''}
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.canvas = body.querySelector('#citadel-map-canvas');
+    if (this.canvas) {
+      this.canvas.addEventListener('mousemove', (e) => {
+        const rect = this.canvas!.getBoundingClientRect();
+        this.hoveredPlot = hitTestCitadelPlot(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+        this.canvas!.style.cursor = this.hoveredPlot ? 'pointer' : 'default';
+      });
+      this.canvas.addEventListener('click', (e) => {
+        const rect = this.canvas!.getBoundingClientRect();
+        const hit = hitTestCitadelPlot(e.clientX - rect.left, e.clientY - rect.top, rect.width, rect.height);
+        if (hit) {
+          this.selectedPlot = hit;
+          this.render();
+        }
+      });
+    }
+
+    body.querySelectorAll<HTMLElement>('[data-select-plot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.selectedPlot = el.dataset.selectPlot as CitadelBuildingId;
+        this.render();
+      });
+    });
+
+    body.querySelector('#btn-build-upgrade')?.addEventListener('click', () => {
+      if (!canAfford || isMax) return;
+      this.save.crownGold -= goldCost;
+      this.save.stone -= stoneCost;
+      this.save.buildings[this.selectedPlot] = { built: true, level: nextLv };
+      saveCitadelState(this.save);
+      this.showToast(`${def.name} 已${st.built ? `升级至 Lv.${nextLv}` : '建造完成'}！`);
+    });
+  }
+
+  // ==========================================
+  // TAB 2: HERO ROSTER & RELIC EQUIPMENT
+  // ==========================================
+
+  private renderHeroesTab(body: HTMLElement): void {
+    const heroIds = ['paladin', 'archmage', 'blademaster', 'farseer'];
+    const heroMeta = this.save.heroes[this.selectedHeroId] ?? this.save.heroes.paladin;
+    const heroDef = UNITS[heroMeta.heroId];
+    const heroHallLv = this.save.buildings.hero_hall?.built ? this.save.buildings.hero_hall.level : 1;
+    const rankGold = heroMeta.rank * 220;
+    const rankEssence = heroMeta.rank * 55;
+    const canRankUp =
+      heroMeta.rank < Math.min(5, heroHallLv) &&
+      this.save.crownGold >= rankGold &&
+      this.save.starEssence >= rankEssence;
+
+    const equipped = this.save.gearBag.filter((g) => g.equippedByHeroId === heroMeta.heroId);
+    const unequipped = this.save.gearBag.filter((g) => !g.equippedByHeroId);
+
+    body.innerHTML = `
+      <div style="width:270px;display:flex;flex-direction:column;gap:8px;overflow-y:auto">
+        ${heroIds
+          .map((id) => {
+            const hm = this.save.heroes[id];
+            const hd = UNITS[id];
+            const active = id === this.selectedHeroId;
+            return `
+              <button class="panel-card ${active ? 'gold-border' : ''}" style="text-align:left;cursor:pointer" data-pick-hero="${id}">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                  <span style="font-weight:800;font-size:14px;color:${active ? '#fde047' : '#f1f5f9'}">${hd.name} · ${hd.title}</span>
+                  <span class="stat-chip">${hd.faction === 'human' ? '人族' : '兽族'}</span>
+                </div>
+                <div style="font-size:12px;color:#fbbf24;margin-top:4px">
+                  ${'★'.repeat(hm.rank)}${'☆'.repeat(5 - hm.rank)} · 养成 Lv.${hm.level}
+                </div>
+                <div style="font-size:11px;color:#94a3b8;margin-top:3px">${hd.role}</div>
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+
+      <div class="grid-scroll" style="flex:1">
+        <div class="panel-card gold-border">
+          <div class="panel-title">
+            <span>👑 ${heroDef.name} · ${heroDef.title} (养成 Lv.${heroMeta.level})</span>
+            <span style="color:#fbbf24">${'★'.repeat(heroMeta.rank)}${'☆'.repeat(5 - heroMeta.rank)}</span>
+          </div>
+          <p class="panel-desc">${heroDef.role}</p>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <span class="stat-chip">❤️ 远征生命加成 +${(heroMeta.level - 1) * 22 + (heroMeta.rank - 1) * 55}</span>
+              <span class="stat-chip">⚔️ 远征攻击加成 +${(heroMeta.level - 1) * 2 + (heroMeta.rank - 1) * 5}</span>
+              <span class="stat-chip">🛡️ 星阶护甲 +${heroMeta.rank - 1}</span>
+              <span class="stat-chip">🏆 参战 ${heroMeta.battlesPlayed} 场 · 击杀 ${heroMeta.totalKills}</span>
+            </div>
+            ${
+              heroMeta.rank < 5
+                ? `<button class="btn btn-sm" id="btn-rank-up" ${!canRankUp ? 'disabled' : ''}>
+                     ⭐ 突破 ${heroMeta.rank + 1}★ (${rankGold}金 / ${rankEssence}精粹${heroMeta.rank >= heroHallLv ? ` · 需英灵圣殿 Lv.${heroMeta.rank + 1}` : ''})
+                   </button>`
+                : `<span class="stat-chip" style="color:#fbbf24">🌟 已达五星满阶</span>`
+            }
+          </div>
+
+          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 四大魔兽3标志性技能：</div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px">
+            ${(heroDef.abilities ?? [])
+              .map((abId) => {
+                const ab = ABILITIES[abId];
+                return `
+                  <div class="panel-card" style="padding:9px;background:rgba(10,14,24,0.75)">
+                    <div style="font-weight:700;font-size:12.5px;color:#fde68a">${ab.icon} [${ab.hotkey}] ${ab.name} ${ab.isUltimate ? '<span style="color:#f97316">(终极技)</span>' : ''}</div>
+                    <div style="font-size:11.5px;color:#94a3b8;margin-top:3px">${ab.description}</div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+
+          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">🛡️ 传世圣物装备槽（远征自动携带入战！）：</div>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+            ${(['weapon', 'armor', 'accessory'] as const)
+              .map((slot) => {
+                const slotLabel = slot === 'weapon' ? '武器槽' : slot === 'armor' ? '护甲槽' : '饰品槽';
+                const g = equipped.find((x) => x.slot === slot);
+                if (!g) {
+                  return `<div class="panel-card" style="padding:10px;text-align:center;color:#64748b;border-style:dashed">${slotLabel}<br/><span style="font-size:11px">未装备</span></div>`;
+                }
+                const eff = getEffectiveGearBonuses(g);
+                return `
+                  <div class="panel-card" style="padding:10px;border-color:${RARITY_COLORS[g.rarity]}">
+                    <div style="font-weight:800;font-size:12.5px;color:${RARITY_COLORS[g.rarity]}">${g.icon} ${g.name} ${g.enhanceLevel > 0 ? `+${g.enhanceLevel}` : ''}</div>
+                    <div style="font-size:11px;color:#cbd5e1;margin:4px 0">${this.formatBonusText(eff)}</div>
+                    <button class="btn btn-ghost btn-sm" data-unequip="${g.uid}">卸下</button>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title" style="font-size:14px">🎒 闲置装备库（点击为 ${heroDef.name} 穿戴）</div>
+          ${
+            unequipped.length === 0
+              ? `<div style="font-size:12.5px;color:#94a3b8">暂无闲置装备。请前往【皇家锻造坊】锻造或通过【远征战役】赢取传世神装！</div>`
+              : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">
+                   ${unequipped
+                     .map((g) => {
+                       const eff = getEffectiveGearBonuses(g);
+                       return `
+                         <div class="panel-card" style="padding:9px;border-color:${RARITY_COLORS[g.rarity]}">
+                           <div style="font-weight:800;font-size:12.5px;color:${RARITY_COLORS[g.rarity]}">${g.icon} [${RARITY_LABELS[g.rarity]}] ${g.name} ${g.enhanceLevel > 0 ? `+${g.enhanceLevel}` : ''}</div>
+                           <div style="font-size:11px;color:#cbd5e1;margin:4px 0">${this.formatBonusText(eff)}</div>
+                           <button class="btn btn-primary btn-sm" data-equip="${g.uid}">装备给 ${heroDef.name}</button>
+                         </div>
+                       `;
+                     })
+                     .join('')}
+                 </div>`
+          }
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll<HTMLElement>('[data-pick-hero]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.selectedHeroId = el.dataset.pickHero!;
+        this.render();
+      });
+    });
+
+    body.querySelector('#btn-rank-up')?.addEventListener('click', () => {
+      if (!canRankUp) return;
+      this.save.crownGold -= rankGold;
+      this.save.starEssence -= rankEssence;
+      heroMeta.rank += 1;
+      saveCitadelState(this.save);
+      this.showToast(`⭐ ${heroDef.name} 成功突破至 ${heroMeta.rank}★！`);
+    });
+
+    body.querySelectorAll<HTMLElement>('[data-equip]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const uid = el.dataset.equip!;
+        const gear = this.save.gearBag.find((g) => g.uid === uid);
+        if (!gear) return;
+        // Unequip existing item in same slot on this hero
+        for (const other of this.save.gearBag) {
+          if (other.equippedByHeroId === heroMeta.heroId && other.slot === gear.slot) {
+            other.equippedByHeroId = undefined;
+          }
+        }
+        gear.equippedByHeroId = heroMeta.heroId;
+        saveCitadelState(this.save);
+        this.render();
+      });
+    });
+
+    body.querySelectorAll<HTMLElement>('[data-unequip]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const gear = this.save.gearBag.find((g) => g.uid === el.dataset.unequip);
+        if (gear) gear.equippedByHeroId = undefined;
+        saveCitadelState(this.save);
+        this.render();
+      });
+    });
+  }
+
+  // ==========================================
+  // TAB 3: ROYAL FORGE (CRAFT / ENHANCE / SALVAGE)
+  // ==========================================
+
+  private renderForgeTab(body: HTMLElement): void {
+    const forgeState = this.save.buildings.forge;
+    const forgeBuilt = forgeState?.built;
+    const forgeLv = forgeBuilt ? forgeState.level : 0;
+    const craftCost = getForgeCraftCost(Math.max(1, forgeLv));
+    const canCraft = forgeBuilt && this.save.crownGold >= craftCost.gold && this.save.starEssence >= craftCost.essence;
+
+    body.innerHTML = `
+      <div class="grid-scroll" style="width:100%">
+        <div class="panel-card gold-border" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div>
+            <div class="panel-title">⚒️ 皇家锻造坊 ${forgeBuilt ? `Lv.${forgeLv}` : '(尚未建造)'}</div>
+            <div class="panel-desc" style="margin:0">
+              ${
+                forgeBuilt
+                  ? `使用王冠金币与星辉精粹锻造传奇神装，支持强化至 +${forgeLv}（随锻造坊升级解锁更高强化上限与史诗/传说出率）！`
+                  : '请先在【圣域城建】沙盘上建造「皇家锻造坊」以开启装备锻造与强化功能！'
+              }
+            </div>
+          </div>
+          <button class="btn" id="btn-forge-craft" ${!canCraft ? 'disabled' : ''}>
+            🔥 锻造随机神装 (👑${craftCost.gold} / ✨${craftCost.essence})
+          </button>
+        </div>
+
+        <div class="grid-3" style="display:grid;gap:12px">
+          ${this.save.gearBag
+            .map((g: ForgeGearInstance) => {
+              const eff = getEffectiveGearBonuses(g);
+              const enhCost = getEnhanceCost(g);
+              const canEnh =
+                forgeBuilt &&
+                g.enhanceLevel < forgeLv &&
+                g.enhanceLevel < 5 &&
+                this.save.crownGold >= enhCost.gold &&
+                this.save.starEssence >= enhCost.essence;
+              const salvageVal = getGearSalvageEssence(g);
+              const owner = g.equippedByHeroId ? UNITS[g.equippedByHeroId]?.name : null;
+
+              return `
+                <div class="panel-card" style="border-color:${RARITY_COLORS[g.rarity]}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                    <span style="font-weight:800;color:${RARITY_COLORS[g.rarity]}">${g.icon} ${g.name} ${g.enhanceLevel > 0 ? `+${g.enhanceLevel}` : ''}</span>
+                    <span class="stat-chip">${RARITY_LABELS[g.rarity]}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:#94a3b8;margin-bottom:6px">
+                    ${g.slot === 'weapon' ? '武器' : g.slot === 'armor' ? '护甲' : '饰品'} ${owner ? `· 已装备于 ${owner}` : '· 闲置'}
+                  </div>
+                  <div style="font-size:12px;color:#e2e8f0;margin-bottom:10px">${this.formatBonusText(eff)}</div>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap">
+                    <button class="btn btn-sm" data-enhance="${g.uid}" ${!canEnh ? 'disabled' : ''}>
+                      ⬆️ 强化+${g.enhanceLevel + 1} (${enhCost.gold}金/${enhCost.essence}精)
+                    </button>
+                    ${
+                      !owner
+                        ? `<button class="btn btn-ghost btn-sm" data-salvage="${g.uid}">♻️ 分解 (+${salvageVal}精)</button>`
+                        : ''
+                    }
+                  </div>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      </div>
+    `;
+
+    body.querySelector('#btn-forge-craft')?.addEventListener('click', () => {
+      if (!canCraft) return;
+      this.save.crownGold -= craftCost.gold;
+      this.save.starEssence -= craftCost.essence;
+      const rarity = rollCraftRarity(forgeLv);
+      const gear = rollForgeGear(rarity);
+      this.save.gearBag.unshift(gear);
+      saveCitadelState(this.save);
+      this.showToast(`🔥 锻造成功！获得 [${RARITY_LABELS[gear.rarity]}] ${gear.name}！`);
+    });
+
+    body.querySelectorAll<HTMLElement>('[data-enhance]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const g = this.save.gearBag.find((x) => x.uid === el.dataset.enhance);
+        if (!g || g.enhanceLevel >= forgeLv || g.enhanceLevel >= 5) return;
+        const c = getEnhanceCost(g);
+        if (this.save.crownGold < c.gold || this.save.starEssence < c.essence) return;
+        this.save.crownGold -= c.gold;
+        this.save.starEssence -= c.essence;
+        g.enhanceLevel += 1;
+        saveCitadelState(this.save);
+        this.showToast(`✨ ${g.name} 强化成功至 +${g.enhanceLevel}！`);
+      });
+    });
+
+    body.querySelectorAll<HTMLElement>('[data-salvage]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const idx = this.save.gearBag.findIndex((x) => x.uid === el.dataset.salvage && !x.equippedByHeroId);
+        if (idx === -1) return;
+        const [removed] = this.save.gearBag.splice(idx, 1);
+        const essence = getGearSalvageEssence(removed);
+        this.save.starEssence += essence;
+        saveCitadelState(this.save);
+        this.showToast(`♻️ 分解 ${removed.name}，获得 +${essence} 星辉精粹`);
+      });
+    });
+  }
+
+  // ==========================================
+  // TAB 4: ARCANE ACADEMY (PERMANENT TALENTS)
+  // ==========================================
+
+  private renderAcademyTab(body: HTMLElement): void {
+    const acad = this.save.buildings.academy;
+    const acadLv = acad?.built ? acad.level : 0;
+
+    body.innerHTML = `
+      <div class="grid-scroll" style="width:100%">
+        <div class="panel-card gold-border">
+          <div class="panel-title">📘 奥术研究院 · 永恒王国科技树 ${acadLv > 0 ? `(Lv.${acadLv})` : '(未建造)'}</div>
+          <div class="panel-desc" style="margin:0">
+            ${
+              acadLv > 0
+                ? '研习永久生效的王国天赋，全面加强你在远征战役中的经济采集、军团素质与英雄成长！'
+                : '请先在【圣域城建】沙盘上建造「奥术研究院」以解锁永久科技研习！'
+            }
+          </div>
+        </div>
+
+        <div class="grid-3" style="display:grid;gap:12px">
+          ${CITADEL_TALENTS.map((t) => {
+            const cur = this.save.talents[t.id] ?? 0;
+            const isMax = cur >= t.maxLevel;
+            const unlocked = acadLv >= t.requireAcademyLevel;
+            const gCost = isMax ? 0 : t.costGold[cur];
+            const eCost = isMax ? 0 : t.costEssence[cur];
+            const canBuy = unlocked && !isMax && this.save.crownGold >= gCost && this.save.starEssence >= eCost;
+            const branchLabel = t.branch === 'economy' ? '经济系' : t.branch === 'military' ? '军团系' : '英雄系';
+
+            return `
+              <div class="panel-card ${cur > 0 ? 'gold-border' : ''}">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                  <span style="font-weight:800;font-size:14px;color:#fde68a">${t.icon} ${t.name}</span>
+                  <span class="stat-chip">${branchLabel} · ${cur}/${t.maxLevel}</span>
+                </div>
+                <p class="panel-desc" style="margin-bottom:8px">${t.description}</p>
+                <div style="font-size:12.5px;color:#4ade80;font-weight:700;margin-bottom:10px">
+                  当前加成：+${cur * t.valuePerLevel}${t.unitLabel}
+                </div>
+                ${
+                  isMax
+                    ? `<div class="stat-chip" style="color:#fbbf24">🌟 已研习满级</div>`
+                    : `<button class="btn btn-sm" style="width:100%" data-upgrade-talent="${t.id}" ${!canBuy ? 'disabled' : ''}>
+                         ${!unlocked ? `🔒 需奥术研究院 Lv.${t.requireAcademyLevel}` : `⬆️ 研习 Lv.${cur + 1} (👑${gCost} / ✨${eCost})`}
+                       </button>`
+                }
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll<HTMLElement>('[data-upgrade-talent]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const t = CITADEL_TALENTS.find((x) => x.id === el.dataset.upgradeTalent);
+        if (!t) return;
+        const cur = this.save.talents[t.id] ?? 0;
+        if (cur >= t.maxLevel || acadLv < t.requireAcademyLevel) return;
+        const gCost = t.costGold[cur];
+        const eCost = t.costEssence[cur];
+        if (this.save.crownGold < gCost || this.save.starEssence < eCost) return;
+        this.save.crownGold -= gCost;
+        this.save.starEssence -= eCost;
+        this.save.talents[t.id] = cur + 1;
+        saveCitadelState(this.save);
+        this.showToast(`📘 科技【${t.name}】提升至 Lv.${cur + 1}！`);
+      });
+    });
+  }
+
+  // ==========================================
+  // TAB 5: EXPEDITION CAMPAIGN + CLASSIC WC3 SKIRMISH
+  // ==========================================
+
+  private renderCampaignTab(body: HTMLElement): void {
+    const power = computeCitadelPower(this.save);
+    const fName = FACTION_META[this.save.selectedFaction].name;
+
+    body.innerHTML = `
+      <div class="grid-scroll" style="width:100%">
+        <div class="panel-card gold-border">
+          <div class="panel-title">
+            <span>⚔️ 经典魔兽3遭遇战（公平纯竞技 · 零领地加成）</span>
+            <span class="stat-chip">胜场：${this.save.skirmishWins}</span>
+          </div>
+          <p class="panel-desc">原汁原味对标《魔兽争霸3》1v1 遭遇战：双方公平资源起步，拼采金伐木、开分矿、英雄打野练级捡宝物、三本科技与兵种克制微操！</p>
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            <label style="font-size:12.5px">地图：
+              <select id="sk-map" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
+                ${SKIRMISH_MAPS.map((m) => `<option value="${m.id}" ${m.id === this.skirmishMapId ? 'selected' : ''}>${m.name} (${m.subtitle})</option>`).join('')}
+              </select>
+            </label>
+            <label style="font-size:12.5px">敌方阵营：
+              <select id="sk-enemy" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
+                <option value="orc" ${this.skirmishEnemyFaction === 'orc' ? 'selected' : ''}>血斧兽族</option>
+                <option value="human" ${this.skirmishEnemyFaction === 'human' ? 'selected' : ''}>圣光人族</option>
+              </select>
+            </label>
+            <label style="font-size:12.5px">AI 难度：
+              <select id="sk-diff" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
+                <option value="easy" ${this.skirmishDiff === 'easy' ? 'selected' : ''}>简单 (休闲练手)</option>
+                <option value="normal" ${this.skirmishDiff === 'normal' ? 'selected' : ''}>普通 (标准魔兽3)</option>
+                <option value="hard" ${this.skirmishDiff === 'hard' ? 'selected' : ''}>困难 (高强度进攻)</option>
+              </select>
+            </label>
+            <button class="btn btn-primary" id="btn-start-skirmish">🎮 开始经典遭遇战 (${fName})</button>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>🛡️ 圣域远征战役（携带领地加成 + 英雄神装出战，赢取城建资源与传世神装！）</span>
+            <span class="stat-chip">当前领地战力：⚡ ${power}</span>
+          </div>
+          <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
+            ${EXPEDITION_MAPS.map((m) => {
+              const rec = this.save.completedExpeditions[m.id];
+              const rew = m.rewards!;
+              const readyColor = power >= (m.recommendedPower ?? 100) ? '#4ade80' : '#fbbf24';
+              return `
+                <div class="panel-card ${rec ? 'gold-border' : ''}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                    <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
+                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : '未通关'}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:${readyColor};margin-bottom:6px">
+                    ${m.subtitle} · 敌军：${FACTION_META[m.enemyFaction].name} (${m.defaultDifficulty === 'easy' ? '简单' : m.defaultDifficulty === 'normal' ? '普通' : '困难'})
+                  </div>
+                  <p class="panel-desc">${m.description}</p>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+                    <span class="stat-chip">👑 ${rew.crownGold}</span>
+                    <span class="stat-chip">🪨 ${rew.stone}</span>
+                    <span class="stat-chip">✨ ${rew.starEssence}</span>
+                    <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 必掉${RARITY_LABELS[rew.guaranteedRarity]}装</span>
+                  </div>
+                  <button class="btn" style="width:100%" data-launch-exp="${m.id}">⚔️ 率领 ${fName} 远征此战区</button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:flex-end">
+          <button class="btn btn-ghost btn-sm" id="btn-reset-save">🗑️ 重置领地存档</button>
+        </div>
+      </div>
+    `;
+
+    body.querySelector('#sk-map')?.addEventListener('change', (e) => {
+      this.skirmishMapId = (e.target as HTMLSelectElement).value;
+    });
+    body.querySelector('#sk-enemy')?.addEventListener('change', (e) => {
+      this.skirmishEnemyFaction = (e.target as HTMLSelectElement).value as FactionId;
+    });
+    body.querySelector('#sk-diff')?.addEventListener('change', (e) => {
+      this.skirmishDiff = (e.target as HTMLSelectElement).value as Difficulty;
+    });
+
+    body.querySelector('#btn-start-skirmish')?.addEventListener('click', () => {
+      const map = SKIRMISH_MAPS.find((m) => m.id === this.skirmishMapId) ?? SKIRMISH_MAPS[0];
+      this.onLaunchBattle({
+        mode: 'skirmish',
+        map,
+        playerFaction: this.save.selectedFaction,
+        enemyFaction: this.skirmishEnemyFaction,
+        difficulty: this.skirmishDiff,
+      });
+    });
+
+    body.querySelectorAll<HTMLElement>('[data-launch-exp]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const map = EXPEDITION_MAPS.find((m) => m.id === el.dataset.launchExp);
+        if (!map) return;
+        this.onLaunchBattle({
+          mode: 'expedition',
+          map,
+          playerFaction: this.save.selectedFaction,
+          enemyFaction: map.enemyFaction,
+          difficulty: map.defaultDifficulty,
+        });
+      });
+    });
+
+    body.querySelector('#btn-reset-save')?.addEventListener('click', () => {
+      if (window.confirm('确定要重置圣域领地的所有建筑、英雄与装备存档吗？')) {
+        this.save = resetCitadelSave();
+        this.showToast('存档已重置为全新圣域！');
+      }
+    });
+  }
+}

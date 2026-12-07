@@ -1,0 +1,20 @@
+{
+  "name": "crownfall-rts-game5",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "王权纪元：圣域争霸 — 对标魔兽争霸3的轻量奇幻RTS，融合持久领地城建与英雄养成系统",
+  "scripts": {
+    "dev": "vite --port 5175 --open",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4175",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0",
+    "vite-plugin-singlefile": "^2.2.0",
+    "vitest": "^3.0.8"
+  }
+}

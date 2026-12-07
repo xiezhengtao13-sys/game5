@@ -1,0 +1,2859 @@
+import { computeFinalDamage } from '../data/armor';
+import { ITEMS, NEUTRAL_BUILDINGS, NEUTRAL_CREEPS, rollCreepDrop } from '../data/creeps';
+import { ABILITIES, BUILDINGS, FACTION_META, UNITS, UPGRADES, getHeroXpToNext } from '../data/factions';
+import { neutralMetaBonuses } from '../data/citadel';
+import type {
+  AreaEffect,
+  BuildingDef,
+  BuildingEntity,
+  Difficulty,
+  FactionId,
+  GameMode,
+  GroundItem,
+  InventoryItem,
+  MapDef,
+  MatchMetaBonuses,
+  Projectile,
+  TeamId,
+  TeamState,
+  TreeNode,
+  UnitEntity,
+  VfxParticle,
+} from '../types';
+import { RTSAI } from './ai';
+import {
+  applyBuildingDamage,
+  calculateAttackDamage,
+  canLearnAbility,
+  computeUnitEffectiveStats,
+  getUnitDef,
+  grantHeroXp,
+} from './combat';
+import { FogOfWar, TILE_SIZE } from './fog';
+import { PathGrid } from './pathfinding';
+
+export interface GameAlert {
+  id: number;
+  text: string;
+  color: string;
+  x?: number;
+  y?: number;
+  time: number;
+}
+
+export type SfxCallback = (
+  event:
+    | 'select'
+    | 'order'
+    | 'attack'
+    | 'hit'
+    | 'arrow'
+    | 'spell'
+    | 'build'
+    | 'complete'
+    | 'gold'
+    | 'levelup'
+    | 'death'
+    | 'alert'
+    | 'victory'
+    | 'defeat'
+) => void;
+
+export interface RTSGameOptions {
+  map: MapDef;
+  mode: GameMode;
+  playerFaction: FactionId;
+  enemyFaction?: FactionId;
+  difficulty: Difficulty;
+  metaBonuses?: MatchMetaBonuses;
+  onSfx?: SfxCallback;
+}
+
+export class RTSGame {
+  readonly map: MapDef;
+  readonly mode: GameMode;
+  readonly difficulty: Difficulty;
+  readonly metaBonuses: MatchMetaBonuses;
+  readonly grid: PathGrid;
+  readonly fog: FogOfWar;
+  readonly ai: RTSAI;
+
+  teams: Record<TeamId, TeamState>;
+  units: UnitEntity[] = [];
+  buildings: BuildingEntity[] = [];
+  trees: TreeNode[] = [];
+  groundItems: GroundItem[] = [];
+  projectiles: Projectile[] = [];
+  areaEffects: AreaEffect[] = [];
+  vfx: VfxParticle[] = [];
+  alerts: GameAlert[] = [];
+
+  // Selection & Control Groups
+  selectedUnitIds: Set<string> = new Set();
+  selectedBuildingId: string | null = null;
+  activeSubgroupDefId: string | null = null;
+  controlGroups: Record<number, string[]> = {};
+
+  // Simulation time & state
+  elapsedTime = 0;
+  paused = false;
+  gameSpeed = 1;
+  matchEnded = false;
+  victory = false;
+  lastAlertPos: { x: number; y: number } | null = null;
+
+  private nextId = 1;
+  private fogTimer = 0;
+  private alertSeq = 1;
+  private lastAttackAlertTime = -10;
+  private onSfx?: SfxCallback;
+
+  // Deterministic-friendly RNG wrapper
+  private rng = Math.random;
+
+  constructor(opts: RTSGameOptions) {
+    this.map = opts.map;
+    this.mode = opts.mode;
+    this.difficulty = opts.difficulty;
+    this.metaBonuses = opts.mode === 'expedition' && opts.metaBonuses ? opts.metaBonuses : neutralMetaBonuses();
+    this.onSfx = opts.onSfx;
+
+    this.grid = new PathGrid(opts.map.width, opts.map.height);
+    this.fog = new FogOfWar(opts.map.width, opts.map.height);
+
+    const enemyFaction = opts.enemyFaction ?? opts.map.enemyFaction;
+    this.ai = new RTSAI(1, opts.difficulty);
+
+    const makeTeam = (team: TeamId, faction: FactionId, gold: number, lumber: number): TeamState => ({
+      team,
+      faction,
+      gold,
+      lumber,
+      foodUsed: 0,
+      foodCap: 0,
+      tier: 1,
+      upgrades: {},
+      heroesTrained: 0,
+      deadHeroes: [],
+      stats: {
+        goldGathered: 0,
+        lumberGathered: 0,
+        unitsTrained: 0,
+        unitsLost: 0,
+        enemiesKilled: 0,
+        creepsKilled: 0,
+        buildingsConstructed: 0,
+        heroMaxLevel: 1,
+      },
+    });
+
+    const pGold = 500 + this.metaBonuses.startGoldBonus;
+    const pLumber = 150 + this.metaBonuses.startLumberBonus;
+    const aiGold = opts.difficulty === 'hard' ? 620 : opts.difficulty === 'normal' ? 500 : 420;
+    const aiLumber = opts.difficulty === 'hard' ? 200 : 150;
+
+    this.teams = {
+      0: makeTeam(0, opts.playerFaction, pGold, pLumber),
+      1: makeTeam(1, enemyFaction, aiGold, aiLumber),
+      2: makeTeam(2, 'orc', 0, 0),
+      3: makeTeam(3, 'human', 0, 0),
+    };
+
+    this.initializeMap();
+    this.recomputeSupply(0);
+    this.recomputeSupply(1);
+    this.updateFog();
+  }
+
+  get worldWidth(): number {
+    return this.map.width * TILE_SIZE;
+  }
+
+  get worldHeight(): number {
+    return this.map.height * TILE_SIZE;
+  }
+
+  getBuildingDef(defId: string): BuildingDef {
+    return BUILDINGS[defId] ?? NEUTRAL_BUILDINGS[defId] ?? BUILDINGS.town_hall;
+  }
+
+  private genId(prefix: string): string {
+    return `${prefix}_${this.nextId++}`;
+  }
+
+  private initializeMap(): void {
+    const m = this.map;
+
+    // 1. Subtle terrain base (dirt roads connecting key landmarks + stone around center)
+    const cx = Math.floor(m.width / 2);
+    const cy = Math.floor(m.height / 2);
+    for (let y = 0; y < m.height; y++) {
+      for (let x = 0; x < m.width; x++) {
+        const dCenter = Math.hypot(x - cx, y - cy);
+        if (dCenter < 6) {
+          this.grid.setTerrain(x, y, 'stone');
+        } else {
+          this.grid.setTerrain(x, y, 'grass');
+        }
+      }
+    }
+
+    // Paint dirt roads between start bases & center
+    this.paintRoad(m.playerStart.tileX, m.playerStart.tileY, cx, cy, 2);
+    this.paintRoad(m.enemyStart.tileX, m.enemyStart.tileY, cx, cy, 2);
+
+    // 2. Paint rivers
+    for (const r of m.rivers) {
+      const steps = Math.ceil(Math.hypot(r.x2 - r.x1, r.y2 - r.y1) * 2);
+      for (let i = 0; i <= steps; i++) {
+        const t = i / Math.max(1, steps);
+        const rx = r.x1 + (r.x2 - r.x1) * t;
+        const ry = r.y1 + (r.y2 - r.y1) * t;
+        const rad = Math.ceil(r.width);
+        for (let dy = -rad; dy <= rad; dy++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            if (Math.hypot(dx, dy) <= r.width) {
+              this.grid.setTerrain(Math.round(rx + dx), Math.round(ry + dy), 'water');
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Paint bridges over rivers
+    for (const br of m.bridges) {
+      for (let dy = 0; dy < br.h; dy++) {
+        for (let dx = 0; dx < br.w; dx++) {
+          this.grid.setTerrain(br.tileX + dx, br.tileY + dy, 'bridge');
+        }
+      }
+    }
+
+    // 4. Clear safe zones around starts, gold mines, fountains, shops, creep camps
+    const clearZones: { x: number; y: number; r: number }[] = [
+      { x: m.playerStart.tileX, y: m.playerStart.tileY, r: 7 },
+      { x: m.enemyStart.tileX, y: m.enemyStart.tileY, r: 7 },
+      ...m.goldMines.map((g) => ({ x: g.tileX + 1, y: g.tileY + 1, r: 4 })),
+      ...m.fountains.map((f) => ({ x: f.tileX + 1, y: f.tileY + 1, r: 4 })),
+      ...m.shops.map((s) => ({ x: s.tileX + 1, y: s.tileY + 1, r: 4 })),
+      ...m.creepCamps.map((c) => ({ x: c.tileX, y: c.tileY, r: 4 })),
+    ];
+
+    const isInClearZone = (tx: number, ty: number) =>
+      clearZones.some((z) => Math.hypot(tx - z.x, ty - z.y) < z.r);
+
+    // 5. Forest clusters (harvestable trees!)
+    let seed = 1337;
+    const seededRand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (const fc of m.forestClusters) {
+      for (let dy = -fc.ry; dy <= fc.ry; dy++) {
+        for (let dx = -fc.rx; dx <= fc.rx; dx++) {
+          const norm = (dx * dx) / (fc.rx * fc.rx + 0.1) + (dy * dy) / (fc.ry * fc.ry + 0.1);
+          if (norm > 1.0) continue;
+          const tx = fc.tileX + dx;
+          const ty = fc.tileY + dy;
+          if (!this.grid.inBounds(tx, ty)) continue;
+          if (isInClearZone(tx, ty)) continue;
+          const cur = this.grid.getTerrain(tx, ty);
+          if (cur === 'water' || cur === 'bridge' || cur === 'forest') continue;
+          if (seededRand() <= fc.density) {
+            this.grid.setTerrain(tx, ty, 'forest');
+            this.trees.push({
+              id: this.genId('tree'),
+              tileX: tx,
+              tileY: ty,
+              x: tx * TILE_SIZE + TILE_SIZE / 2,
+              y: ty * TILE_SIZE + TILE_SIZE / 2,
+              lumber: 50,
+              maxLumber: 50,
+              variant: Math.floor(seededRand() * 3),
+              alive: true,
+            });
+          }
+        }
+      }
+    }
+
+    // 6. Neutral structures (Gold Mines, Healing Fountains, Goblin Shops)
+    for (const gm of m.goldMines) {
+      const b = this.spawnBuilding('gold_mine', 3, 'neutral', gm.tileX, gm.tileY, true);
+      b.goldRemaining = gm.gold;
+    }
+    for (const f of m.fountains) {
+      this.spawnBuilding('healing_fountain', 3, 'neutral', f.tileX, f.tileY, true);
+    }
+    for (const s of m.shops) {
+      this.spawnBuilding('goblin_shop', 3, 'neutral', s.tileX, s.tileY, true);
+    }
+
+    // 7. Neutral Creep Camps
+    for (const camp of m.creepCamps) {
+      camp.units.forEach((uDefId, idx) => {
+        const ang = (idx / Math.max(1, camp.units.length)) * Math.PI * 2;
+        const dist = idx === 0 ? 0 : 34;
+        const wx = (camp.tileX + 0.5) * TILE_SIZE + Math.cos(ang) * dist;
+        const wy = (camp.tileY + 0.5) * TILE_SIZE + Math.sin(ang) * dist;
+        const u = this.spawnUnit(uDefId, 2, 'neutral', wx, wy);
+        u.campId = camp.id;
+        u.guardX = wx;
+        u.guardY = wy;
+      });
+    }
+
+    // 8. Spawn Player & Enemy Starting Bases + Workers
+    this.setupStartingBase(0, m.playerStart.tileX, m.playerStart.tileY);
+    this.setupStartingBase(1, m.enemyStart.tileX, m.enemyStart.tileY);
+  }
+
+  private paintRoad(x0: number, y0: number, x1: number, y1: number, width: number): void {
+    const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / Math.max(1, steps);
+      const rx = Math.round(x0 + (x1 - x0) * t);
+      const ry = Math.round(y0 + (y1 - y0) * t);
+      for (let dy = -width; dy <= width; dy++) {
+        for (let dx = -width; dx <= width; dx++) {
+          if (Math.hypot(dx, dy) <= width && this.grid.getTerrain(rx + dx, ry + dy) === 'grass') {
+            this.grid.setTerrain(rx + dx, ry + dy, 'dirt');
+          }
+        }
+      }
+    }
+  }
+
+  private setupStartingBase(team: TeamId, tileX: number, tileY: number): void {
+    const factionId = this.teams[team].faction;
+    const fMeta = FACTION_META[factionId];
+
+    // Town Hall
+    const hall = this.spawnBuilding(fMeta.townHallId, team, factionId, tileX, tileY, true);
+
+    // 5 Workers spawned around Town Hall, auto-assigned 3 to Gold, 2 to Lumber
+    const nearestMine = this.findNearestGoldMine(hall.x, hall.y);
+    const nearestTree = this.findNearestTree(hall.x, hall.y);
+
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2 + 0.5;
+      const wx = hall.x + Math.cos(ang) * 76;
+      const wy = hall.y + Math.sin(ang) * 76;
+      const w = this.spawnUnit(fMeta.workerId, team, factionId, wx, wy);
+      if (i < 3 && nearestMine) {
+        this.issueGatherGold([w.id], nearestMine.id);
+      } else if (nearestTree) {
+        this.issueGatherLumber([w.id], nearestTree.id);
+      }
+    }
+
+    // Expedition Mode: Bonus Royal War Camp Escorts for Player!
+    if (team === 0 && this.mode === 'expedition' && this.metaBonuses.bonusFootmen > 0) {
+      const escortId = factionId === 'human' ? 'footman' : 'grunt';
+      for (let i = 0; i < this.metaBonuses.bonusFootmen; i++) {
+        const sx = hall.x + (i - 1) * 34;
+        const sy = hall.y - 84;
+        this.spawnUnit(escortId, 0, factionId, sx, sy);
+      }
+    }
+  }
+
+  spawnBuilding(
+    defId: string,
+    team: TeamId,
+    faction: FactionId | 'neutral',
+    tileX: number,
+    tileY: number,
+    completed: boolean
+  ): BuildingEntity {
+    const def = this.getBuildingDef(defId);
+    const cx = (tileX + def.tileW / 2) * TILE_SIZE;
+    const cy = (tileY + def.tileH / 2) * TILE_SIZE;
+
+    const b: BuildingEntity = {
+      id: this.genId('b'),
+      defId,
+      team,
+      faction,
+      tileX,
+      tileY,
+      tileW: def.tileW,
+      tileH: def.tileH,
+      x: cx,
+      y: cy,
+      hp: completed ? def.maxHp : Math.max(40, Math.round(def.maxHp * 0.12)),
+      maxHp: def.maxHp,
+      completed,
+      buildProgress: completed ? 1 : 0.05,
+      attackCooldown: 0,
+      rallyX: cx,
+      rallyY: cy + (def.tileH / 2) * TILE_SIZE + 42,
+      queue: [],
+      alive: true,
+      lastHitTime: -99,
+    };
+
+    this.buildings.push(b);
+    this.grid.markBuildingFootprint(tileX, tileY, def.tileW, def.tileH, true);
+    if (completed && (team === 0 || team === 1)) {
+      this.recomputeSupply(team);
+    }
+    return b;
+  }
+
+  spawnUnit(
+    defId: string,
+    team: TeamId,
+    faction: FactionId | 'neutral',
+    x: number,
+    y: number,
+    opts?: { isIllusion?: boolean; summonLifetime?: number; startingLevel?: number }
+  ): UnitEntity {
+    const def = getUnitDef(defId);
+    const safeTile = this.grid.findNearestWalkableTile(
+      Math.floor(x / TILE_SIZE),
+      Math.floor(y / TILE_SIZE),
+      6,
+      !!def.isFlying
+    );
+    const spawnX = this.grid.isWalkable(Math.floor(x / TILE_SIZE), Math.floor(y / TILE_SIZE), !!def.isFlying)
+      ? x
+      : safeTile.tx * TILE_SIZE + TILE_SIZE / 2;
+    const spawnY = this.grid.isWalkable(Math.floor(x / TILE_SIZE), Math.floor(y / TILE_SIZE), !!def.isFlying)
+      ? y
+      : safeTile.ty * TILE_SIZE + TILE_SIZE / 2;
+
+    const startLv =
+      def.isHero && !opts?.isIllusion
+        ? Math.max(1, opts?.startingLevel ?? (team === 0 && this.mode === 'expedition' ? this.metaBonuses.startingHeroLevel : 1))
+        : 1;
+
+    const u: UnitEntity = {
+      id: this.genId('u'),
+      defId,
+      team,
+      faction,
+      x: spawnX,
+      y: spawnY,
+      vx: 0,
+      vy: 0,
+      facing: 0,
+      hp: def.maxHp,
+      maxHp: def.maxHp,
+      mana: def.maxMana,
+      maxMana: def.maxMana,
+      attackCooldown: 0,
+      animTimer: Math.random() * 10,
+      attackAnimTimer: 0,
+      order: { type: 'idle' },
+      path: [],
+      pathIndex: 0,
+      repathTimer: 0,
+      carryAmount: 0,
+      harvestTimer: 0,
+      isHero: !!def.isHero && !opts?.isIllusion,
+      heroLevel: startLv,
+      heroXp: 0,
+      heroXpToNext: getHeroXpToNext(startLv),
+      skillPoints: def.isHero && !opts?.isIllusion ? startLv : 0,
+      abilityLevels: {},
+      abilityCooldowns: {},
+      inventory: [null, null, null, null, null, null],
+      metaBonus:
+        def.isHero && !opts?.isIllusion && team === 0 && this.mode === 'expedition'
+          ? this.metaBonuses.heroGearBonus[defId]
+          : undefined,
+      summonLifetime: opts?.summonLifetime,
+      isIllusion: opts?.isIllusion,
+      buffs: [],
+      lastHitTime: -99,
+      alive: true,
+      corpseTimer: 0,
+    };
+
+    // Apply initial computed maxHp/maxMana
+    const stats = computeUnitEffectiveStats(u, this.teams[team], this.units, team === 0 ? this.metaBonuses : undefined);
+    u.maxHp = stats.maxHp;
+    u.hp = stats.maxHp;
+    u.maxMana = stats.maxMana;
+    u.mana = stats.maxMana;
+
+    this.units.push(u);
+    if (team === 0 || team === 1) {
+      this.recomputeSupply(team);
+    }
+    return u;
+  }
+
+  recomputeSupply(team: TeamId): void {
+    const t = this.teams[team];
+    if (!t) return;
+    let cap = 0;
+    let maxTier: 1 | 2 | 3 = 1;
+    for (const b of this.buildings) {
+      if (!b.alive || b.team !== team || !b.completed) continue;
+      const def = this.getBuildingDef(b.defId);
+      if (def.foodProvided) cap += def.foodProvided;
+      if (def.townHallTier && def.townHallTier > maxTier) {
+        maxTier = def.townHallTier;
+      }
+    }
+    let used = 0;
+    for (const u of this.units) {
+      if (!u.alive || u.team !== team || u.isIllusion) continue;
+      used += getUnitDef(u.defId).foodCost;
+    }
+    for (const b of this.buildings) {
+      if (!b.alive || b.team !== team) continue;
+      for (const q of b.queue) {
+        if (q.kind === 'unit') {
+          used += getUnitDef(q.defId).foodCost;
+        }
+      }
+    }
+    t.foodCap = Math.min(100, cap);
+    t.foodUsed = used;
+    t.tier = maxTier;
+  }
+
+  canPlaceBuilding(tileX: number, tileY: number, tileW: number, tileH: number): boolean {
+    if (!this.grid.isRectBuildable(tileX, tileY, tileW, tileH)) return false;
+    // Also ensure not overlapping any living units tightly (except moving out)
+    const x1 = tileX * TILE_SIZE;
+    const y1 = tileY * TILE_SIZE;
+    const x2 = (tileX + tileW) * TILE_SIZE;
+    const y2 = (tileY + tileH) * TILE_SIZE;
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      if (b.defId === 'gold_mine') {
+        const bx1 = b.tileX * TILE_SIZE;
+        const by1 = b.tileY * TILE_SIZE;
+        const bx2 = (b.tileX + b.tileW) * TILE_SIZE;
+        const by2 = (b.tileY + b.tileH) * TILE_SIZE;
+        if (!(x2 < bx1 - 32 || x1 > bx2 + 32 || y2 < by1 - 32 || y1 > by2 + 32)) {
+          // Allow Town Hall near gold mine (just not overlapping it), block direct overlap already handled by grid
+        }
+      }
+    }
+    return true;
+  }
+
+  // ==========================================
+  // PLAYER & AI COMMAND API
+  // ==========================================
+
+  pushAlert(text: string, color = '#fbbf24', x?: number, y?: number): void {
+    this.alerts.push({ id: this.alertSeq++, text, color, x, y, time: this.elapsedTime });
+    if (this.alerts.length > 6) this.alerts.shift();
+    if (x !== undefined && y !== undefined) {
+      this.lastAlertPos = { x, y };
+    }
+  }
+
+  private getUnitsByIds(ids: string[]): UnitEntity[] {
+    const idSet = new Set(ids);
+    return this.units.filter((u) => u.alive && idSet.has(u.id));
+  }
+
+  issueMove(unitIds: string[], x: number, y: number, showPing = false): void {
+    const list = this.getUnitsByIds(unitIds);
+    if (list.length === 0) return;
+    const cols = Math.ceil(Math.sqrt(list.length));
+    list.forEach((u, i) => {
+      const offsetX = list.length === 1 ? 0 : ((i % cols) - (cols - 1) / 2) * 30;
+      const offsetY = list.length === 1 ? 0 : (Math.floor(i / cols) - Math.floor(list.length / cols) / 2) * 30;
+      const tx = Math.max(24, Math.min(this.worldWidth - 24, x + offsetX));
+      const ty = Math.max(24, Math.min(this.worldHeight - 24, y + offsetY));
+      u.order = { type: 'move', targetX: tx, targetY: ty };
+      u.path = this.grid.findPath(u.x, u.y, tx, ty, !!getUnitDef(u.defId).isFlying);
+      u.pathIndex = 0;
+    });
+    if (showPing) {
+      this.spawnVfx({ kind: 'move_ping', x, y, color: '#4ade80', size: 22, maxAge: 0.45 });
+      this.onSfx?.('order');
+    }
+  }
+
+  issueAttackMove(unitIds: string[], x: number, y: number, showPing = false): void {
+    const list = this.getUnitsByIds(unitIds);
+    if (list.length === 0) return;
+    list.forEach((u) => {
+      u.order = { type: 'attackMove', targetX: x, targetY: y };
+      u.path = this.grid.findPath(u.x, u.y, x, y, !!getUnitDef(u.defId).isFlying);
+      u.pathIndex = 0;
+    });
+    if (showPing) {
+      this.spawnVfx({ kind: 'attack_ping', x, y, color: '#f87171', size: 24, maxAge: 0.5 });
+      this.onSfx?.('attack');
+    }
+  }
+
+  issueAttackUnit(unitIds: string[], targetUnitId: string, showPing = false): void {
+    const target = this.units.find((u) => u.id === targetUnitId && u.alive);
+    if (!target) return;
+    const list = this.getUnitsByIds(unitIds);
+    for (const u of list) {
+      if (u.id === targetUnitId) continue;
+      u.order = { type: 'attackUnit', targetEntityId: targetUnitId };
+      u.repathTimer = 0;
+    }
+    if (showPing) {
+      this.spawnVfx({ kind: 'attack_ping', x: target.x, y: target.y, color: '#ef4444', size: 22, maxAge: 0.45 });
+      this.onSfx?.('attack');
+    }
+  }
+
+  issueAttackBuilding(unitIds: string[], targetBuildingId: string, showPing = false): void {
+    const target = this.buildings.find((b) => b.id === targetBuildingId && b.alive);
+    if (!target) return;
+    const list = this.getUnitsByIds(unitIds);
+    for (const u of list) {
+      u.order = { type: 'attackBuilding', targetEntityId: targetBuildingId };
+      u.repathTimer = 0;
+    }
+    if (showPing) {
+      this.spawnVfx({ kind: 'attack_ping', x: target.x, y: target.y, color: '#ef4444', size: 28, maxAge: 0.45 });
+      this.onSfx?.('attack');
+    }
+  }
+
+  issueStop(unitIds: string[]): void {
+    for (const u of this.getUnitsByIds(unitIds)) {
+      u.order = { type: 'idle' };
+      u.path = [];
+    }
+  }
+
+  issueHold(unitIds: string[]): void {
+    for (const u of this.getUnitsByIds(unitIds)) {
+      u.order = { type: 'hold' };
+      u.path = [];
+    }
+  }
+
+  issuePatrol(unitIds: string[], x: number, y: number): void {
+    for (const u of this.getUnitsByIds(unitIds)) {
+      u.order = { type: 'patrol', targetX: x, targetY: y, patrolStartX: u.x, patrolStartY: u.y };
+      u.path = this.grid.findPath(u.x, u.y, x, y, !!getUnitDef(u.defId).isFlying);
+      u.pathIndex = 0;
+    }
+  }
+
+  issueGatherGold(unitIds: string[], mineId: string): void {
+    const mine = this.buildings.find((b) => b.id === mineId && b.alive && this.getBuildingDef(b.defId).isGoldMine);
+    if (!mine) return;
+    for (const u of this.getUnitsByIds(unitIds)) {
+      if (!getUnitDef(u.defId).isWorker) continue;
+      u.homeMineId = mine.id;
+      u.order = { type: 'gatherGold', targetEntityId: mine.id };
+      u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
+      u.pathIndex = 0;
+    }
+  }
+
+  issueGatherLumber(unitIds: string[], treeId: string): void {
+    const tree = this.trees.find((t) => t.id === treeId && t.alive);
+    if (!tree) return;
+    for (const u of this.getUnitsByIds(unitIds)) {
+      if (!getUnitDef(u.defId).isWorker) continue;
+      u.order = { type: 'gatherLumber', targetTreeId: tree.id };
+      u.path = this.grid.findPath(u.x, u.y, tree.x, tree.y, false);
+      u.pathIndex = 0;
+    }
+  }
+
+  issueRepairOrBuild(unitIds: string[], buildingId: string): void {
+    const b = this.buildings.find((x) => x.id === buildingId && x.alive);
+    if (!b) return;
+    for (const u of this.getUnitsByIds(unitIds)) {
+      if (!getUnitDef(u.defId).isWorker || u.team !== b.team) continue;
+      u.order = { type: b.completed ? 'repair' : 'build', targetEntityId: b.id };
+      u.path = this.grid.findPath(u.x, u.y, b.x, b.y, false);
+      u.pathIndex = 0;
+    }
+  }
+
+  issueBuild(workerId: string, buildingDefId: string, tileX: number, tileY: number): boolean {
+    const worker = this.units.find((u) => u.id === workerId && u.alive);
+    if (!worker || !getUnitDef(worker.defId).isWorker) return false;
+    const team = this.teams[worker.team];
+    const def = BUILDINGS[buildingDefId];
+    if (!def || def.faction !== team.faction) return false;
+    if (def.requiresTier && team.tier < def.requiresTier) {
+      if (worker.team === 0) this.pushAlert(`需要主城升级至 ${def.requiresTier} 本才能建造 ${def.name}！`, '#f87171');
+      return false;
+    }
+    if (team.gold < def.costGold || team.lumber < def.costLumber) {
+      if (worker.team === 0) this.pushAlert(`资源不足！建造 ${def.name} 需要 ${def.costGold} 金 / ${def.costLumber} 木`, '#f87171');
+      return false;
+    }
+    if (!this.canPlaceBuilding(tileX, tileY, def.tileW, def.tileH)) {
+      if (worker.team === 0) this.pushAlert('此位置无法建造（被地形或建筑阻挡）！', '#f87171');
+      return false;
+    }
+
+    team.gold -= def.costGold;
+    team.lumber -= def.costLumber;
+    const b = this.spawnBuilding(buildingDefId, worker.team, team.faction, tileX, tileY, false);
+    worker.order = { type: 'build', targetEntityId: b.id };
+    worker.path = this.grid.findPath(worker.x, worker.y, b.x, b.y, false);
+    worker.pathIndex = 0;
+
+    if (worker.team === 0) {
+      this.onSfx?.('build');
+    }
+    return true;
+  }
+
+  issueSetRally(buildingId: string, x: number, y: number): void {
+    const b = this.buildings.find((item) => item.id === buildingId && item.alive);
+    if (!b) return;
+    b.rallyX = x;
+    b.rallyY = y;
+    this.spawnVfx({ kind: 'move_ping', x, y, color: '#60a5fa', size: 20, maxAge: 0.45 });
+  }
+
+  issueTrainUnit(buildingId: string, unitDefId: string): boolean {
+    const b = this.buildings.find((item) => item.id === buildingId && item.alive && item.completed);
+    if (!b) return false;
+    if (b.queue.length >= 5) return false;
+    const bDef = this.getBuildingDef(b.defId);
+    if (!bDef.trains?.includes(unitDefId)) return false;
+
+    const uDef = UNITS[unitDefId];
+    if (!uDef) return false;
+    const team = this.teams[b.team];
+
+    // Check tier & building prerequisites
+    if (uDef.requiresTier && team.tier < uDef.requiresTier) {
+      if (b.team === 0) this.pushAlert(`需要升级主城至 ${uDef.requiresTier} 本才能训练 ${uDef.name}！`, '#f87171');
+      return false;
+    }
+    if (uDef.requiresBuilding) {
+      const hasReq = this.buildings.some((x) => x.alive && x.completed && x.team === b.team && x.defId === uDef.requiresBuilding);
+      if (!hasReq) {
+        const reqName = BUILDINGS[uDef.requiresBuilding]?.name ?? uDef.requiresBuilding;
+        if (b.team === 0) this.pushAlert(`需要先建造 ${reqName} 才能训练 ${uDef.name}！`, '#f87171');
+        return false;
+      }
+    }
+
+    // Hero uniqueness & tier cap (max 1 Hero at T1, 2 Heroes at T2+)
+    if (uDef.isHero) {
+      const alreadyOwned =
+        this.units.some((u) => u.alive && u.team === b.team && u.defId === unitDefId && !u.isIllusion) ||
+        team.deadHeroes.some((dh) => dh.defId === unitDefId) ||
+        this.buildings.some(
+          (x) => x.alive && x.team === b.team && x.queue.some((q) => q.defId === unitDefId)
+        );
+      if (alreadyOwned) {
+        if (b.team === 0) this.pushAlert(`你已经拥有英雄 ${uDef.name}！`, '#f87171');
+        return false;
+      }
+      const totalHeroes =
+        this.units.filter((u) => u.alive && u.team === b.team && u.isHero).length +
+        team.deadHeroes.length +
+        this.buildings.reduce(
+          (acc, x) => acc + (x.alive && x.team === b.team ? x.queue.filter((q) => q.kind === 'unit' && UNITS[q.defId]?.isHero).length : 0),
+          0
+        );
+      if (totalHeroes >= team.tier) {
+        if (b.team === 0) this.pushAlert(`当前 ${team.tier} 本最多同时拥有 ${team.tier} 位英雄，请升级主城！`, '#f87171');
+        return false;
+      }
+    }
+
+    // First hero is free of lumber (classic WC3 feel!)
+    const goldCost = uDef.isHero && team.heroesTrained === 0 ? 350 : uDef.costGold;
+    const lumberCost = uDef.isHero && team.heroesTrained === 0 ? 0 : uDef.costLumber;
+
+    if (team.foodUsed + uDef.foodCost > team.foodCap) {
+      if (b.team === 0) this.pushAlert('人口上限不足！请建造更多农舍/战争地洞。', '#f87171');
+      return false;
+    }
+    if (team.gold < goldCost || team.lumber < lumberCost) {
+      if (b.team === 0) this.pushAlert(`资源不足！需要 ${goldCost} 金 / ${lumberCost} 木`, '#f87171');
+      return false;
+    }
+
+    team.gold -= goldCost;
+    team.lumber -= lumberCost;
+    b.queue.push({
+      kind: 'unit',
+      defId: unitDefId,
+      remaining: uDef.buildTime,
+      total: uDef.buildTime,
+      costGold: goldCost,
+      costLumber: lumberCost,
+    });
+    this.recomputeSupply(b.team);
+    return true;
+  }
+
+  issueReviveHero(altarId: string, heroUnitId: string): boolean {
+    const altar = this.buildings.find((b) => b.id === altarId && b.alive && b.completed);
+    if (!altar || !this.getBuildingDef(altar.defId).isAltar) return false;
+    const team = this.teams[altar.team];
+    const dead = team.deadHeroes.find((d) => d.unitId === heroUnitId);
+    if (!dead) return false;
+    if (altar.queue.some((q) => q.kind === 'reviveHero' && q.heroUnitId === heroUnitId)) return false;
+
+    const reviveGold = 200 + dead.level * 40;
+    const reviveTime = 14 + dead.level * 2;
+    if (team.gold < reviveGold) {
+      if (altar.team === 0) this.pushAlert(`复活英雄需要 ${reviveGold} 黄金！`, '#f87171');
+      return false;
+    }
+    team.gold -= reviveGold;
+    altar.queue.push({
+      kind: 'reviveHero',
+      defId: dead.defId,
+      heroUnitId: dead.unitId,
+      remaining: reviveTime,
+      total: reviveTime,
+      costGold: reviveGold,
+      costLumber: 0,
+    });
+    return true;
+  }
+
+  issueUpgradeTownHall(buildingId: string): boolean {
+    const b = this.buildings.find((item) => item.id === buildingId && item.alive && item.completed);
+    if (!b || b.queue.length > 0) return false;
+    const def = this.getBuildingDef(b.defId);
+    if (!def.upgradesTo) return false;
+    const team = this.teams[b.team];
+    const gold = def.upgradeGold ?? 320;
+    const lumber = def.upgradeLumber ?? 200;
+    const time = def.upgradeTime ?? 35;
+
+    if (team.gold < gold || team.lumber < lumber) {
+      if (b.team === 0) this.pushAlert(`升级主城需要 ${gold} 金 / ${lumber} 木！`, '#f87171');
+      return false;
+    }
+    team.gold -= gold;
+    team.lumber -= lumber;
+    b.queue.push({
+      kind: 'tierUpgrade',
+      defId: def.upgradesTo,
+      remaining: time,
+      total: time,
+      costGold: gold,
+      costLumber: lumber,
+    });
+    return true;
+  }
+
+  issueResearch(buildingId: string, upgradeId: string): boolean {
+    const b = this.buildings.find((item) => item.id === buildingId && item.alive && item.completed);
+    if (!b || b.queue.length >= 3) return false;
+    const bDef = this.getBuildingDef(b.defId);
+    if (!bDef.researches?.includes(upgradeId)) return false;
+    if (b.queue.some((q) => q.kind === 'upgrade' && q.defId === upgradeId)) return false;
+
+    const up = UPGRADES[upgradeId];
+    if (!up) return false;
+    const team = this.teams[b.team];
+    const curLv = team.upgrades[upgradeId] ?? 0;
+    if (curLv >= up.maxLevel) return false;
+    const reqTier = up.requiresTier[curLv] ?? 1;
+    if (team.tier < reqTier) {
+      if (b.team === 0) this.pushAlert(`研发 ${up.name} Lv.${curLv + 1} 需要主城 ${reqTier} 本！`, '#f87171');
+      return false;
+    }
+
+    const gold = up.costGold[curLv];
+    const lumber = up.costLumber[curLv];
+    const time = up.researchTime[curLv];
+    if (team.gold < gold || team.lumber < lumber) {
+      if (b.team === 0) this.pushAlert(`资源不足！研发需要 ${gold} 金 / ${lumber} 木`, '#f87171');
+      return false;
+    }
+
+    team.gold -= gold;
+    team.lumber -= lumber;
+    b.queue.push({
+      kind: 'upgrade',
+      defId: upgradeId,
+      remaining: time,
+      total: time,
+      costGold: gold,
+      costLumber: lumber,
+    });
+    return true;
+  }
+
+  cancelQueueItem(buildingId: string, index: number): void {
+    const b = this.buildings.find((x) => x.id === buildingId && x.alive);
+    if (!b || index < 0 || index >= b.queue.length) return;
+    const [removed] = b.queue.splice(index, 1);
+    const team = this.teams[b.team];
+    team.gold += removed.costGold;
+    team.lumber += removed.costLumber;
+    this.recomputeSupply(b.team);
+  }
+
+  issueLearnAbility(heroId: string, abilityId: string): boolean {
+    const hero = this.units.find((u) => u.id === heroId && u.alive && u.isHero);
+    if (!hero || !canLearnAbility(hero, abilityId)) return false;
+    hero.abilityLevels[abilityId] = (hero.abilityLevels[abilityId] ?? 0) + 1;
+    hero.skillPoints -= 1;
+    if (hero.team === 0) {
+      this.spawnVfx({ kind: 'levelup', x: hero.x, y: hero.y, color: '#fde047', size: 32, maxAge: 0.7 });
+      this.onSfx?.('levelup');
+    }
+    return true;
+  }
+
+  issueCastAbility(heroId: string, abilityId: string, targetX?: number, targetY?: number, targetEntityId?: string): boolean {
+    const u = this.units.find((x) => x.id === heroId && x.alive);
+    if (!u) return false;
+    const ab = ABILITIES[abilityId];
+    if (!ab || ab.targetType === 'passive') return false;
+    const lv = u.isHero ? (u.abilityLevels[abilityId] ?? 0) : 1;
+    if (lv <= 0) return false;
+
+    const cd = u.abilityCooldowns[abilityId] ?? 0;
+    if (cd > 0) {
+      if (u.team === 0) this.pushAlert(`${ab.name} 冷却中 (${cd.toFixed(1)}s)`, '#94a3b8');
+      return false;
+    }
+    const manaCost = ab.manaCost[lv - 1] ?? 0;
+    if (u.mana < manaCost) {
+      if (u.team === 0) this.pushAlert(`法力不足！${ab.name} 需要 ${manaCost} 法力`, '#60a5fa');
+      return false;
+    }
+
+    if (ab.targetType === 'none') {
+      return this.executeAbilityNow(u, abilityId, lv);
+    }
+
+    // Targeted ability: if within range cast immediately, otherwise move into range
+    let tx = targetX ?? u.x;
+    let ty = targetY ?? u.y;
+    if (targetEntityId) {
+      const targetUnit = this.units.find((e) => e.id === targetEntityId && e.alive);
+      if (targetUnit) {
+        tx = targetUnit.x;
+        ty = targetUnit.y;
+      }
+    }
+
+    const dist = Math.hypot(tx - u.x, ty - u.y);
+    if (dist <= ab.range + 20) {
+      return this.executeAbilityNow(u, abilityId, lv, tx, ty, targetEntityId);
+    }
+
+    u.order = { type: 'castAbility', abilityId, targetX: tx, targetY: ty, targetEntityId };
+    u.path = this.grid.findPath(u.x, u.y, tx, ty, !!getUnitDef(u.defId).isFlying);
+    u.pathIndex = 0;
+    return true;
+  }
+
+  issuePickupItem(heroId: string, groundItemId: string): boolean {
+    const hero = this.units.find((u) => u.id === heroId && u.alive && u.isHero);
+    const gi = this.groundItems.find((g) => g.id === groundItemId);
+    if (!hero || !gi) return false;
+    if (!hero.inventory.some((s) => s === null)) {
+      if (hero.team === 0) this.pushAlert('英雄物品栏已满（6/6）！', '#f87171');
+      return false;
+    }
+    hero.order = { type: 'pickupItem', targetItemId: gi.id, targetX: gi.x, targetY: gi.y };
+    hero.path = this.grid.findPath(hero.x, hero.y, gi.x, gi.y, false);
+    hero.pathIndex = 0;
+    return true;
+  }
+
+  issueBuyItem(shopId: string, heroId: string, itemDefId: string): boolean {
+    const shop = this.buildings.find((b) => b.id === shopId && b.alive && this.getBuildingDef(b.defId).isShop);
+    const hero = this.units.find((u) => u.id === heroId && u.alive && u.isHero);
+    const itemDef = ITEMS[itemDefId];
+    if (!shop || !hero || !itemDef) return false;
+
+    if (Math.hypot(hero.x - shop.x, hero.y - shop.y) > 260) {
+      if (hero.team === 0) this.pushAlert('请先让英雄靠近地精商店再购买物品！', '#fbbf24');
+      return false;
+    }
+
+    const slotIdx = hero.inventory.findIndex((s) => s === null);
+    if (slotIdx === -1) {
+      if (hero.team === 0) this.pushAlert('英雄物品栏已满（6/6）！', '#f87171');
+      return false;
+    }
+
+    const team = this.teams[hero.team];
+    if (team.gold < itemDef.goldCost) {
+      if (hero.team === 0) this.pushAlert(`黄金不足！购买 ${itemDef.name} 需要 ${itemDef.goldCost} 金`, '#f87171');
+      return false;
+    }
+
+    team.gold -= itemDef.goldCost;
+    hero.inventory[slotIdx] = {
+      instanceId: this.genId('inv'),
+      defId: itemDef.id,
+      charges: itemDef.charges ?? 1,
+      cooldownRemaining: 0,
+    };
+    this.spawnVfx({ kind: 'gold', x: hero.x, y: hero.y - 20, color: '#fbbf24', size: 14, text: `+${itemDef.name}`, maxAge: 1.1 });
+    if (hero.team === 0) this.onSfx?.('gold');
+    return true;
+  }
+
+  issueUseItem(heroId: string, slotIndex: number): boolean {
+    const hero = this.units.find((u) => u.id === heroId && u.alive && u.isHero);
+    if (!hero || slotIndex < 0 || slotIndex >= 6) return false;
+    const slot = hero.inventory[slotIndex];
+    if (!slot) return false;
+    const def = ITEMS[slot.defId];
+    if (!def || def.category !== 'consumable' || !def.activeEffect) return false;
+    if (slot.cooldownRemaining > 0) return false;
+
+    if (def.activeEffect === 'heal_hp') {
+      const val = def.activeValue ?? 250;
+      hero.hp = Math.min(hero.maxHp, hero.hp + val);
+      this.spawnVfx({ kind: 'heal', x: hero.x, y: hero.y, color: '#4ade80', size: 28, text: `+${val}`, maxAge: 0.9 });
+    } else if (def.activeEffect === 'heal_mana') {
+      const val = def.activeValue ?? 160;
+      hero.mana = Math.min(hero.maxMana, hero.mana + val);
+      this.spawnVfx({ kind: 'ring', x: hero.x, y: hero.y, color: '#60a5fa', size: 28, text: `+${val} MP`, maxAge: 0.9 });
+    } else if (def.activeEffect === 'scroll_heal') {
+      const val = def.activeValue ?? 180;
+      for (const ally of this.units) {
+        if (!ally.alive || ally.team !== hero.team) continue;
+        if (Math.hypot(ally.x - hero.x, ally.y - hero.y) <= 280) {
+          ally.hp = Math.min(ally.maxHp, ally.hp + val);
+          this.spawnVfx({ kind: 'heal', x: ally.x, y: ally.y, color: '#4ade80', size: 20, maxAge: 0.7 });
+        }
+      }
+      this.spawnVfx({ kind: 'ring', x: hero.x, y: hero.y, color: '#86efac', size: 240, maxAge: 0.6 });
+    } else if (def.activeEffect === 'scroll_speed') {
+      for (const ally of this.units) {
+        if (!ally.alive || ally.team !== hero.team) continue;
+        if (Math.hypot(ally.x - hero.x, ally.y - hero.y) <= 280) {
+          this.addOrRefreshBuff(ally, {
+            id: 'scroll_speed',
+            name: '极速行军',
+            duration: 10,
+            maxDuration: 10,
+            moveSpeedMult: def.activeValue ?? 1.35,
+          });
+        }
+      }
+      this.spawnVfx({ kind: 'ring', x: hero.x, y: hero.y, color: '#38bdf8', size: 220, maxAge: 0.55 });
+    } else if (def.activeEffect === 'town_portal') {
+      const hall = this.buildings.find((b) => b.alive && b.team === hero.team && this.getBuildingDef(b.defId).isTownHall);
+      if (!hall) return false;
+      const group = this.units.filter(
+        (a) => a.alive && a.team === hero.team && !getUnitDef(a.defId).isWorker && Math.hypot(a.x - hero.x, a.y - hero.y) <= 280
+      );
+      this.spawnVfx({ kind: 'ring', x: hero.x, y: hero.y, color: '#60a5fa', size: 220, maxAge: 0.7 });
+      group.forEach((u, idx) => {
+        const ang = (idx / Math.max(1, group.length)) * Math.PI * 2;
+        const t = this.grid.findNearestWalkableTile(
+          Math.floor((hall.x + Math.cos(ang) * 90) / TILE_SIZE),
+          Math.floor((hall.y + Math.sin(ang) * 90) / TILE_SIZE),
+          6,
+          !!getUnitDef(u.defId).isFlying
+        );
+        u.x = t.tx * TILE_SIZE + 16;
+        u.y = t.ty * TILE_SIZE + 16;
+        u.order = { type: 'idle' };
+        u.path = [];
+      });
+      this.spawnVfx({ kind: 'ring', x: hall.x, y: hall.y, color: '#93c5fd', size: 160, maxAge: 0.8 });
+    }
+
+    slot.charges -= 1;
+    slot.cooldownRemaining = def.cooldown ?? 3;
+    if (slot.charges <= 0) {
+      hero.inventory[slotIndex] = null;
+    }
+    if (hero.team === 0) this.onSfx?.('spell');
+    return true;
+  }
+
+  // ==========================================
+  // ABILITY EXECUTION ENGINE
+  // ==========================================
+
+  private executeAbilityNow(
+    caster: UnitEntity,
+    abilityId: string,
+    lv: number,
+    targetX?: number,
+    targetY?: number,
+    targetEntityId?: string
+  ): boolean {
+    const ab = ABILITIES[abilityId];
+    if (!ab) return false;
+    const idx = Math.max(0, lv - 1);
+    const manaCost = ab.manaCost[idx] ?? 0;
+    if (caster.mana < manaCost) return false;
+
+    caster.mana -= manaCost;
+    caster.abilityCooldowns[abilityId] = ab.cooldown[idx] ?? 5;
+    if (caster.team === 0) this.onSfx?.('spell');
+
+    const tx = targetX ?? caster.x;
+    const ty = targetY ?? caster.y;
+
+    switch (abilityId) {
+      case 'holy_light': {
+        let target = this.units.find((u) => u.id === targetEntityId && u.alive);
+        if (!target) {
+          target = this.units
+            .filter((u) => u.alive && Math.hypot(u.x - tx, u.y - ty) < 90)
+            .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))[0];
+        }
+        if (!target) return false;
+        const val = ab.values[idx];
+        if (target.team === caster.team) {
+          target.hp = Math.min(target.maxHp, target.hp + val);
+          this.spawnVfx({ kind: 'heal', x: target.x, y: target.y, color: '#fde047', size: 34, text: `+${val}`, maxAge: 0.9 });
+        } else {
+          const dmg = Math.round(val * 0.65);
+          this.damageUnit(caster, target, dmg, 'magic');
+          this.spawnVfx({ kind: 'ring', x: target.x, y: target.y, color: '#fde047', size: 42, maxAge: 0.55 });
+        }
+        break;
+      }
+
+      case 'divine_shield': {
+        const dur = ab.duration?.[idx] ?? 8;
+        this.addOrRefreshBuff(caster, {
+          id: 'divine_shield',
+          name: '圣盾无敌',
+          duration: dur,
+          maxDuration: dur,
+          invulnerable: true,
+        });
+        this.spawnVfx({ kind: 'ring', x: caster.x, y: caster.y, color: '#fef08a', size: 44, maxAge: 0.65 });
+        break;
+      }
+
+      case 'resurrection': {
+        const healVal = ab.values[0];
+        const count = ab.secondaryValues?.[0] ?? 3;
+        for (const ally of this.units) {
+          if (!ally.alive || ally.team !== caster.team) continue;
+          if (Math.hypot(ally.x - caster.x, ally.y - caster.y) <= (ab.radius ?? 320)) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + healVal);
+            this.spawnVfx({ kind: 'heal', x: ally.x, y: ally.y, color: '#fef08a', size: 28, text: `+${healVal}`, maxAge: 0.9 });
+          }
+        }
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2;
+          const g = this.spawnUnit('spirit_guardian', caster.team, 'human', caster.x + Math.cos(ang) * 52, caster.y + Math.sin(ang) * 52, {
+            summonLifetime: 40,
+          });
+          this.spawnVfx({ kind: 'levelup', x: g.x, y: g.y, color: '#fde047', size: 30, maxAge: 0.6 });
+        }
+        this.spawnVfx({ kind: 'ring', x: caster.x, y: caster.y, color: '#fef08a', size: 260, maxAge: 0.8 });
+        break;
+      }
+
+      case 'blizzard': {
+        const dmg = ab.values[idx];
+        const dur = ab.duration?.[idx] ?? 4.8;
+        this.areaEffects.push({
+          id: this.genId('ae'),
+          kind: 'blizzard',
+          team: caster.team,
+          sourceId: caster.id,
+          x: tx,
+          y: ty,
+          radius: ab.radius ?? 115,
+          duration: dur,
+          maxDuration: dur,
+          tickTimer: 0.05,
+          tickInterval: 0.8,
+          damagePerTick: dmg,
+          healPerTick: 0,
+          slowMult: 0.72,
+        });
+        this.spawnVfx({ kind: 'ice', x: tx, y: ty, color: '#38bdf8', size: ab.radius ?? 115, maxAge: 0.7 });
+        break;
+      }
+
+      case 'summon_elemental': {
+        const ang = caster.facing;
+        const we = this.spawnUnit(
+          'water_elemental',
+          caster.team,
+          'human',
+          caster.x + Math.cos(ang) * 44,
+          caster.y + Math.sin(ang) * 44,
+          { summonLifetime: ab.duration?.[idx] ?? 45 }
+        );
+        // Scale elemental with ability level
+        const scale = 1 + idx * 0.35;
+        we.maxHp = Math.round(we.maxHp * scale);
+        we.hp = we.maxHp;
+        this.addOrRefreshBuff(we, {
+          id: 'elem_scale',
+          name: `水元素 Lv.${lv}`,
+          duration: 99,
+          maxDuration: 99,
+          attackBonus: idx * 9,
+          armorBonus: idx,
+        });
+        this.spawnVfx({ kind: 'ring', x: we.x, y: we.y, color: '#38bdf8', size: 38, maxAge: 0.6 });
+        break;
+      }
+
+      case 'mass_teleport': {
+        const maxCount = ab.values[0];
+        const group = this.units
+          .filter((a) => a.alive && a.team === caster.team && !getUnitDef(a.defId).isWorker && Math.hypot(a.x - caster.x, a.y - caster.y) <= (ab.radius ?? 260))
+          .slice(0, maxCount);
+        this.spawnVfx({ kind: 'ring', x: caster.x, y: caster.y, color: '#818cf8', size: 200, maxAge: 0.65 });
+        group.forEach((u, i) => {
+          const a = (i / Math.max(1, group.length)) * Math.PI * 2;
+          const r = i === 0 ? 0 : 48;
+          const tile = this.grid.findNearestWalkableTile(
+            Math.floor((tx + Math.cos(a) * r) / TILE_SIZE),
+            Math.floor((ty + Math.sin(a) * r) / TILE_SIZE),
+            6,
+            !!getUnitDef(u.defId).isFlying
+          );
+          u.x = tile.tx * TILE_SIZE + 16;
+          u.y = tile.ty * TILE_SIZE + 16;
+          u.path = [];
+          u.order = { type: 'idle' };
+        });
+        this.spawnVfx({ kind: 'ring', x: tx, y: ty, color: '#a5b4fc', size: 150, maxAge: 0.75 });
+        break;
+      }
+
+      case 'wind_walk': {
+        const dur = ab.duration?.[idx] ?? 12;
+        this.addOrRefreshBuff(caster, {
+          id: 'wind_walk',
+          name: '疾风步',
+          duration: dur,
+          maxDuration: dur,
+          invisible: true,
+          moveSpeedMult: ab.secondaryValues?.[idx] ?? 1.35,
+          backstabBonus: ab.values[idx],
+        });
+        this.spawnVfx({ kind: 'smoke', x: caster.x, y: caster.y, color: '#e2e8f0', size: 34, maxAge: 0.55 });
+        break;
+      }
+
+      case 'mirror_image': {
+        const count = ab.values[idx];
+        caster.buffs = caster.buffs.filter((b) => !b.slowMult && !b.ensnared && !b.stunned);
+        for (let i = 0; i < count; i++) {
+          const ang = (i / count) * Math.PI * 2 + 0.8;
+          const ill = this.spawnUnit(
+            caster.defId,
+            caster.team,
+            caster.faction,
+            caster.x + Math.cos(ang) * 42,
+            caster.y + Math.sin(ang) * 42,
+            { isIllusion: true, summonLifetime: ab.duration?.[idx] ?? 32 }
+          );
+          ill.hp = Math.round(caster.hp * 0.75);
+          ill.maxHp = caster.maxHp;
+          ill.heroLevel = caster.heroLevel;
+          this.spawnVfx({ kind: 'smoke', x: ill.x, y: ill.y, color: '#fb923c', size: 28, maxAge: 0.5 });
+        }
+        break;
+      }
+
+      case 'bladestorm': {
+        const dur = ab.duration?.[0] ?? 6.5;
+        this.addOrRefreshBuff(caster, {
+          id: 'bladestorm',
+          name: '剑刃风暴',
+          duration: dur,
+          maxDuration: dur,
+          bladestorm: true,
+          damagePerSec: ab.values[0],
+          moveSpeedMult: 1.12,
+        });
+        this.spawnVfx({ kind: 'ring', x: caster.x, y: caster.y, color: '#f97316', size: 115, maxAge: 0.6 });
+        break;
+      }
+
+      case 'chain_lightning': {
+        let cur = this.units.find((u) => u.id === targetEntityId && u.alive && u.team !== caster.team);
+        if (!cur) {
+          cur = this.units
+            .filter((u) => u.alive && u.team !== caster.team && u.team !== 3 && Math.hypot(u.x - tx, u.y - ty) < 120)
+            .sort((a, b) => Math.hypot(a.x - tx, a.y - ty) - Math.hypot(b.x - tx, b.y - ty))[0];
+        }
+        if (!cur) return false;
+        let dmg = ab.values[idx];
+        const maxBounces = ab.secondaryValues?.[idx] ?? 4;
+        const hitIds = new Set<string>();
+        let prevX = caster.x;
+        let prevY = caster.y;
+
+        for (let b = 0; b < maxBounces && cur; b++) {
+          hitIds.add(cur.id);
+          this.spawnVfx({ kind: 'bolt', x: prevX, y: prevY, x2: cur.x, y2: cur.y, color: '#38bdf8', size: 3, maxAge: 0.35 });
+          this.damageUnit(caster, cur, Math.round(dmg), 'magic');
+          prevX = cur.x;
+          prevY = cur.y;
+          dmg *= 0.85;
+          cur = this.units
+            .filter((u) => u.alive && u.team !== caster.team && u.team !== 3 && !hitIds.has(u.id) && Math.hypot(u.x - prevX, u.y - prevY) <= 210)
+            .sort((a, b) => Math.hypot(a.x - prevX, a.y - prevY) - Math.hypot(b.x - prevX, b.y - prevY))[0];
+        }
+        break;
+      }
+
+      case 'feral_spirit': {
+        for (let i = 0; i < 2; i++) {
+          const ang = caster.facing + (i === 0 ? -0.6 : 0.6);
+          const wolf = this.spawnUnit(
+            'spirit_wolf',
+            caster.team,
+            'orc',
+            caster.x + Math.cos(ang) * 42,
+            caster.y + Math.sin(ang) * 42,
+            { summonLifetime: ab.duration?.[idx] ?? 42 }
+          );
+          const scale = 1 + idx * 0.32;
+          wolf.maxHp = Math.round(wolf.maxHp * scale);
+          wolf.hp = wolf.maxHp;
+          this.addOrRefreshBuff(wolf, {
+            id: 'wolf_scale',
+            name: `幽灵狼 Lv.${lv}`,
+            duration: 99,
+            maxDuration: 99,
+            attackBonus: idx * 6,
+          });
+          this.spawnVfx({ kind: 'ring', x: wolf.x, y: wolf.y, color: '#a855f7', size: 28, maxAge: 0.5 });
+        }
+        break;
+      }
+
+      case 'far_sight': {
+        const rad = ab.values[idx];
+        const dur = ab.duration?.[idx] ?? 14;
+        this.areaEffects.push({
+          id: this.genId('ae'),
+          kind: 'farsight',
+          team: caster.team,
+          sourceId: caster.id,
+          x: tx,
+          y: ty,
+          radius: rad,
+          duration: dur,
+          maxDuration: dur,
+          tickTimer: 1,
+          tickInterval: 1,
+          damagePerTick: 0,
+          healPerTick: 0,
+        });
+        // Reveal invisible enemies & reduce armor in zone
+        for (const e of this.units) {
+          if (e.alive && e.team !== caster.team && Math.hypot(e.x - tx, e.y - ty) <= rad) {
+            e.buffs = e.buffs.filter((b) => !b.invisible);
+            this.addOrRefreshBuff(e, { id: 'farsight_debuff', name: '鹰眼洞察', duration: 8, maxDuration: 8, armorBonus: -3 });
+          }
+        }
+        this.spawnVfx({ kind: 'ring', x: tx, y: ty, color: '#38bdf8', size: rad, maxAge: 0.9 });
+        this.updateFog();
+        break;
+      }
+
+      case 'earthquake': {
+        const dur = ab.duration?.[0] ?? 8;
+        this.areaEffects.push({
+          id: this.genId('ae'),
+          kind: 'earthquake',
+          team: caster.team,
+          sourceId: caster.id,
+          x: tx,
+          y: ty,
+          radius: ab.radius ?? 160,
+          duration: dur,
+          maxDuration: dur,
+          tickTimer: 0.05,
+          tickInterval: 0.8,
+          damagePerTick: Math.round(ab.values[0] * 0.8),
+          healPerTick: 0,
+          slowMult: 0.35,
+          buildingMult: 1.5,
+        });
+        this.spawnVfx({ kind: 'explosion', x: tx, y: ty, color: '#d97706', size: ab.radius ?? 160, maxAge: 0.8 });
+        break;
+      }
+
+      // Caster & Unit abilities
+      case 'priest_heal': {
+        const target = this.units.find((u) => u.id === targetEntityId && u.alive && u.team === caster.team);
+        if (!target) return false;
+        target.hp = Math.min(target.maxHp, target.hp + ab.values[0]);
+        this.spawnVfx({ kind: 'heal', x: target.x, y: target.y, color: '#4ade80', size: 18, maxAge: 0.55 });
+        break;
+      }
+
+      case 'sorc_slow': {
+        const target = this.units.find((u) => u.id === targetEntityId && u.alive && u.team !== caster.team);
+        if (!target) return false;
+        this.addOrRefreshBuff(target, {
+          id: 'sorc_slow',
+          name: '奥术缓速',
+          duration: ab.duration?.[0] ?? 8,
+          maxDuration: ab.duration?.[0] ?? 8,
+          slowMult: 0.6,
+          attackSpeedMult: 0.72,
+        });
+        this.spawnVfx({ kind: 'ring', x: target.x, y: target.y, color: '#a855f7', size: 22, maxAge: 0.45 });
+        break;
+      }
+
+      case 'bloodlust': {
+        const target = this.units.find((u) => u.id === targetEntityId && u.alive && u.team === caster.team);
+        if (!target) return false;
+        this.addOrRefreshBuff(target, {
+          id: 'bloodlust',
+          name: '嗜血狂怒',
+          duration: ab.duration?.[0] ?? 15,
+          maxDuration: ab.duration?.[0] ?? 15,
+          attackSpeedMult: 1.35,
+          moveSpeedMult: 1.2,
+        });
+        this.spawnVfx({ kind: 'ring', x: target.x, y: target.y, color: '#ef4444', size: 24, maxAge: 0.45 });
+        break;
+      }
+
+      case 'healing_ward': {
+        const dur = ab.duration?.[0] ?? 12;
+        this.areaEffects.push({
+          id: this.genId('ae'),
+          kind: 'healing_ward',
+          team: caster.team,
+          sourceId: caster.id,
+          x: tx,
+          y: ty,
+          radius: ab.radius ?? 150,
+          duration: dur,
+          maxDuration: dur,
+          tickTimer: 0.2,
+          tickInterval: 1.0,
+          damagePerTick: 0,
+          healPerTick: ab.values[0],
+        });
+        this.spawnVfx({ kind: 'heal', x: tx, y: ty, color: '#4ade80', size: 42, maxAge: 0.7 });
+        break;
+      }
+
+      case 'ensnare': {
+        const target = this.units.find((u) => u.id === targetEntityId && u.alive && u.team !== caster.team);
+        if (!target) return false;
+        this.addOrRefreshBuff(target, {
+          id: 'ensnare',
+          name: '诱捕定身',
+          duration: ab.duration?.[0] ?? 4,
+          maxDuration: ab.duration?.[0] ?? 4,
+          ensnared: true,
+        });
+        this.spawnVfx({ kind: 'ring', x: target.x, y: target.y, color: '#cbd5e1', size: 26, maxAge: 0.5 });
+        break;
+      }
+    }
+
+    if (caster.order.type === 'castAbility') {
+      caster.order = { type: 'idle' };
+    }
+    return true;
+  }
+
+  private addOrRefreshBuff(u: UnitEntity, buff: UnitEntity['buffs'][number]): void {
+    const idx = u.buffs.findIndex((b) => b.id === buff.id);
+    if (idx >= 0) {
+      u.buffs[idx] = buff;
+    } else {
+      u.buffs.push(buff);
+    }
+  }
+
+  // ==========================================
+  // MAIN SIMULATION STEP
+  // ==========================================
+
+  step(rawDt: number): void {
+    if (this.paused || this.matchEnded) return;
+    const dt = Math.min(0.05, rawDt) * this.gameSpeed;
+    this.elapsedTime += dt;
+
+    // 1. Update Buildings (queues, tower attacks, fountains)
+    this.updateBuildings(dt);
+
+    // 2. Update Units (stats, buffs, orders, movement, combat, harvesting)
+    this.updateUnits(dt);
+
+    // 3. Soft unit collision separation
+    this.resolveUnitSeparation(dt);
+
+    // 4. Projectiles & Area Effects & VFX
+    this.updateProjectiles(dt);
+    this.updateAreaEffects(dt);
+    this.updateVfx(dt);
+
+    // 5. AI decision tick
+    this.ai.update(this, dt);
+
+    // 6. Fog of War refresh
+    this.fogTimer -= dt;
+    if (this.fogTimer <= 0) {
+      this.fogTimer = 0.14;
+      this.updateFog();
+    }
+
+    // 7. Prune expired alerts & check win/loss
+    this.alerts = this.alerts.filter((a) => this.elapsedTime - a.time < 6.5);
+    this.checkMatchEnd();
+  }
+
+  updateFog(): void {
+    this.fog.updateForTeam(
+      0,
+      this.units,
+      this.buildings,
+      this.areaEffects,
+      (u) => getUnitDef(u.defId).sightRange,
+      (b) => this.getBuildingDef(b.defId).sightRange
+    );
+  }
+
+  private updateBuildings(dt: number): void {
+    for (const b of this.buildings) {
+      if (!b.alive) continue;
+      const def = this.getBuildingDef(b.defId);
+
+      // Healing Fountain passive aura
+      if (def.isFountain) {
+        for (const u of this.units) {
+          if (!u.alive || u.team === 2 || u.team === 3) continue;
+          if (Math.hypot(u.x - b.x, u.y - b.y) <= 210) {
+            if (this.elapsedTime - u.lastHitTime > 2.0) {
+              u.hp = Math.min(u.maxHp, u.hp + 26 * dt);
+              if (u.maxMana > 0) u.mana = Math.min(u.maxMana, u.mana + 14 * dt);
+            }
+          }
+        }
+        continue;
+      }
+
+      if (!b.completed) continue;
+
+      // Production / Research / Upgrade queue
+      if (b.queue.length > 0) {
+        const front = b.queue[0];
+        front.remaining -= dt;
+        if (front.remaining <= 0) {
+          b.queue.shift();
+          this.completeQueueItem(b, front);
+        }
+      }
+
+      // Defensive Tower / Burrow auto-attack
+      if (def.attackMax && def.attackRange) {
+        b.attackCooldown = Math.max(0, b.attackCooldown - dt);
+        if (b.attackCooldown <= 0) {
+          const teamState = this.teams[b.team];
+          let extraRange = 0;
+          if (b.faction === 'human' && (teamState?.upgrades['h_long_rifles'] ?? 0) > 0) {
+            extraRange = UPGRADES['h_long_rifles'].valuePerLevel;
+          }
+          const range = def.attackRange + extraRange;
+          const target = this.findNearestEnemyUnit(b.team, b.x, b.y, range, false);
+          if (target) {
+            b.attackCooldown = def.attackCooldown ?? 1.1;
+            let raw = (def.attackMin ?? 15) + Math.floor(this.rng() * ((def.attackMax ?? 22) - (def.attackMin ?? 15) + 1));
+            if (b.faction === 'orc' && (teamState?.upgrades['o_spiked_towers'] ?? 0) > 0) {
+              raw = Math.round(raw * (1 + UPGRADES['o_spiked_towers'].valuePerLevel));
+            }
+            this.projectiles.push({
+              id: this.genId('p'),
+              type: def.projectileType ?? 'arrow',
+              team: b.team,
+              sourceId: b.id,
+              x: b.x,
+              y: b.y - 24,
+              startX: b.x,
+              startY: b.y - 24,
+              targetX: target.x,
+              targetY: target.y,
+              targetId: target.id,
+              speed: 440,
+              damage: raw,
+              attackType: def.attackType ?? 'pierce',
+              splashRadius: 0,
+              arcHeight: 16,
+              progress: 0,
+              alive: true,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  private completeQueueItem(b: BuildingEntity, item: BuildingEntity['queue'][number]): void {
+    const team = this.teams[b.team];
+    if (item.kind === 'unit') {
+      const uDef = UNITS[item.defId];
+      const spawnX = b.x + (b.rallyX >= b.x ? 1 : -1) * (b.tileW * TILE_SIZE * 0.55);
+      const spawnY = b.y + (b.rallyY >= b.y ? 1 : -1) * (b.tileH * TILE_SIZE * 0.55);
+      const u = this.spawnUnit(item.defId, b.team, team.faction, spawnX, spawnY);
+      team.stats.unitsTrained += 1;
+      if (uDef.isHero) {
+        team.heroesTrained += 1;
+        if (b.team === 0) {
+          this.pushAlert(`传奇英雄 ${uDef.name}（${uDef.title}）已降临战场！按 F1 选中并学习技能`, '#fde047', u.x, u.y);
+          this.onSfx?.('levelup');
+        }
+      } else if (b.team === 0) {
+        this.onSfx?.('complete');
+      }
+
+      // Send newly trained unit to rally point
+      if (uDef.isWorker) {
+        const mineNearRally = this.buildings.find(
+          (m) => m.alive && this.getBuildingDef(m.defId).isGoldMine && Math.hypot(m.x - b.rallyX, m.y - b.rallyY) < 95
+        );
+        const treeNearRally = this.trees.find(
+          (t) => t.alive && Math.hypot(t.x - b.rallyX, t.y - b.rallyY) < 70
+        );
+        if (mineNearRally) {
+          this.issueGatherGold([u.id], mineNearRally.id);
+        } else if (treeNearRally) {
+          this.issueGatherLumber([u.id], treeNearRally.id);
+        } else {
+          this.issueMove([u.id], b.rallyX, b.rallyY);
+        }
+      } else {
+        this.issueAttackMove([u.id], b.rallyX, b.rallyY);
+      }
+      this.recomputeSupply(b.team);
+    } else if (item.kind === 'reviveHero') {
+      const idx = team.deadHeroes.findIndex((d) => d.unitId === item.heroUnitId);
+      if (idx >= 0) {
+        const [dead] = team.deadHeroes.splice(idx, 1);
+        const revived = this.spawnUnit(dead.defId, b.team, team.faction, b.x, b.y + 68, {
+          startingLevel: dead.level,
+        });
+        revived.heroXp = dead.xp;
+        revived.inventory = dead.inventory;
+        revived.abilityLevels = dead.abilityLevels;
+        revived.skillPoints = dead.skillPoints;
+        this.spawnVfx({ kind: 'levelup', x: revived.x, y: revived.y, color: '#fde047', size: 42, maxAge: 0.8 });
+        if (b.team === 0) {
+          this.pushAlert(`英雄 ${UNITS[dead.defId].name} 已复活归来！`, '#fde047', revived.x, revived.y);
+          this.onSfx?.('levelup');
+        }
+      }
+    } else if (item.kind === 'tierUpgrade') {
+      const nextDef = BUILDINGS[item.defId];
+      if (nextDef) {
+        const ratio = b.hp / b.maxHp;
+        b.defId = nextDef.id;
+        b.maxHp = nextDef.maxHp;
+        b.hp = Math.max(b.hp, Math.round(nextDef.maxHp * ratio));
+        this.recomputeSupply(b.team);
+        this.spawnVfx({ kind: 'levelup', x: b.x, y: b.y, color: '#fbbf24', size: 65, maxAge: 0.9 });
+        if (b.team === 0) {
+          this.pushAlert(`主城已升级为 ${nextDef.name}（${nextDef.townHallTier}本科技解锁）！`, '#fbbf24', b.x, b.y);
+          this.onSfx?.('levelup');
+        }
+      }
+    } else if (item.kind === 'upgrade') {
+      team.upgrades[item.defId] = (team.upgrades[item.defId] ?? 0) + 1;
+      if (b.team === 0) {
+        const up = UPGRADES[item.defId];
+        this.pushAlert(`科技研发完成：${up.name} Lv.${team.upgrades[item.defId]}`, '#38bdf8', b.x, b.y);
+        this.onSfx?.('complete');
+      }
+    }
+  }
+
+  private updateUnits(dt: number): void {
+    for (const u of this.units) {
+      if (!u.alive) continue;
+
+      const def = getUnitDef(u.defId);
+      const teamState = this.teams[u.team];
+      const stats = computeUnitEffectiveStats(u, teamState, this.units, u.team === 0 ? this.metaBonuses : undefined);
+
+      // Update dynamic maxHp / maxMana
+      if (stats.maxHp !== u.maxHp) {
+        const diff = stats.maxHp - u.maxHp;
+        u.maxHp = stats.maxHp;
+        if (diff > 0) u.hp = Math.min(u.maxHp, u.hp + diff);
+        else u.hp = Math.min(u.maxHp, u.hp);
+      }
+      if (stats.maxMana !== u.maxMana) {
+        u.maxMana = stats.maxMana;
+        u.mana = Math.min(u.maxMana, u.mana);
+      }
+
+      // Regen
+      if (u.hp < u.maxHp) u.hp = Math.min(u.maxHp, u.hp + stats.hpRegen * dt);
+      if (u.maxMana > 0 && u.mana < u.maxMana) u.mana = Math.min(u.maxMana, u.mana + stats.manaRegen * dt);
+
+      // Timers & cooldowns
+      u.attackCooldown = Math.max(0, u.attackCooldown - dt);
+      u.attackAnimTimer = Math.max(0, u.attackAnimTimer - dt);
+      u.repathTimer = Math.max(0, u.repathTimer - dt);
+      for (const k of Object.keys(u.abilityCooldowns)) {
+        u.abilityCooldowns[k] = Math.max(0, u.abilityCooldowns[k] - dt);
+      }
+      for (const slot of u.inventory) {
+        if (slot && slot.cooldownRemaining > 0) {
+          slot.cooldownRemaining = Math.max(0, slot.cooldownRemaining - dt);
+        }
+      }
+
+      // Summon / Illusion lifetime
+      if (u.summonLifetime !== undefined) {
+        u.summonLifetime -= dt;
+        if (u.summonLifetime <= 0) {
+          u.alive = false;
+          this.spawnVfx({ kind: 'smoke', x: u.x, y: u.y, color: '#94a3b8', size: 22, maxAge: 0.45 });
+          this.selectedUnitIds.delete(u.id);
+          continue;
+        }
+      }
+
+      // Buffs & Bladestorm DoT
+      for (let i = u.buffs.length - 1; i >= 0; i--) {
+        const bf = u.buffs[i];
+        bf.duration -= dt;
+        if (bf.bladestorm && bf.damagePerSec) {
+          u.facing += dt * 16;
+          // Tick damage smoothly
+          for (const enemy of this.units) {
+            if (!enemy.alive || enemy.team === u.team || enemy.team === 3) continue;
+            if (Math.hypot(enemy.x - u.x, enemy.y - u.y) <= 115) {
+              this.damageUnit(u, enemy, bf.damagePerSec * dt, 'hero', true);
+            }
+          }
+        }
+        if (bf.duration <= 0) u.buffs.splice(i, 1);
+      }
+
+      if (stats.stunned) continue;
+
+      // Caster auto-cast logic (Priest Heal, Sorceress Slow, Shaman Bloodlust, Witch Doctor Ward)
+      if (def.isCaster && u.team !== 2) {
+        this.tryAutoCast(u, def);
+      }
+
+      // Neutral Creep Leashing
+      if (u.team === 2 && u.guardX !== undefined && u.guardY !== undefined) {
+        const distGuard = Math.hypot(u.x - u.guardX, u.y - u.guardY);
+        if (distGuard > 360) {
+          u.order = { type: 'move', targetX: u.guardX, targetY: u.guardY };
+          u.path = this.grid.findPath(u.x, u.y, u.guardX, u.guardY, !!def.isFlying);
+          u.pathIndex = 0;
+          u.hp = Math.min(u.maxHp, u.hp + 40 * dt);
+        }
+      }
+
+      // Execute current order
+      this.stepUnitOrder(u, def, stats, dt);
+    }
+  }
+
+  private tryAutoCast(u: UnitEntity, def: ReturnType<typeof getUnitDef>): void {
+    const abId = def.autoCastAbility ?? (def.abilities?.[0]);
+    if (!abId) return;
+    const ab = ABILITIES[abId];
+    if (!ab) return;
+    if ((u.abilityCooldowns[abId] ?? 0) > 0 || u.mana < ab.manaCost[0]) return;
+
+    if (abId === 'priest_heal') {
+      const hurt = this.units.find(
+        (a) => a.alive && a.team === u.team && a.hp < a.maxHp * 0.85 && Math.hypot(a.x - u.x, a.y - u.y) <= ab.range
+      );
+      if (hurt) this.executeAbilityNow(u, abId, 1, hurt.x, hurt.y, hurt.id);
+    } else if (abId === 'sorc_slow') {
+      const foe = this.units.find(
+        (e) =>
+          e.alive &&
+          e.team !== u.team &&
+          e.team !== 3 &&
+          !e.buffs.some((b) => b.id === 'sorc_slow') &&
+          Math.hypot(e.x - u.x, e.y - u.y) <= ab.range
+      );
+      if (foe) this.executeAbilityNow(u, abId, 1, foe.x, foe.y, foe.id);
+    } else if (abId === 'bloodlust') {
+      const ally = this.units.find(
+        (a) =>
+          a.alive &&
+          a.team === u.team &&
+          !getUnitDef(a.defId).isWorker &&
+          !a.buffs.some((b) => b.id === 'bloodlust') &&
+          (a.order.type === 'attackUnit' || a.order.type === 'attackMove' || this.elapsedTime - a.lastHitTime < 4) &&
+          Math.hypot(a.x - u.x, a.y - u.y) <= ab.range
+      );
+      if (ally) this.executeAbilityNow(u, abId, 1, ally.x, ally.y, ally.id);
+    } else if (abId === 'healing_ward') {
+      const hurtCount = this.units.filter(
+        (a) => a.alive && a.team === u.team && a.hp < a.maxHp * 0.78 && Math.hypot(a.x - u.x, a.y - u.y) <= 180
+      ).length;
+      if (hurtCount >= 2) this.executeAbilityNow(u, abId, 1, u.x, u.y);
+    }
+  }
+
+  private stepUnitOrder(
+    u: UnitEntity,
+    def: ReturnType<typeof getUnitDef>,
+    stats: ReturnType<typeof computeUnitEffectiveStats>,
+    dt: number
+  ): void {
+    const order = u.order;
+    const isBladestorm = u.buffs.some((b) => b.bladestorm);
+
+    if (order.type === 'idle' || order.type === 'hold') {
+      u.vx = 0;
+      u.vy = 0;
+      if (!def.isWorker && !isBladestorm) {
+        const scanRadius = order.type === 'hold' ? stats.attackRange + 12 : u.team === 2 ? 195 : Math.max(225, stats.attackRange + 45);
+        const foe = this.findNearestEnemyUnit(u.team, u.x, u.y, scanRadius, false);
+        if (foe) {
+          if (order.type === 'hold') {
+            this.performAttackUnit(u, def, stats, foe);
+          } else {
+            u.order = { type: 'attackUnit', targetEntityId: foe.id };
+          }
+          return;
+        }
+        if (order.type === 'idle' && u.team !== 2) {
+          const foeB = this.findNearestEnemyBuilding(u.team, u.x, u.y, 205);
+          if (foeB) {
+            u.order = { type: 'attackBuilding', targetEntityId: foeB.id };
+          }
+        }
+      }
+      return;
+    }
+
+    if (order.type === 'move') {
+      const arrived = this.followPath(u, stats.moveSpeed, dt);
+      if (arrived) {
+        u.order = { type: 'idle' };
+      }
+      return;
+    }
+
+    if (order.type === 'attackMove' || order.type === 'patrol') {
+      // Check for nearby enemies while advancing
+      if (!def.isWorker && !isBladestorm) {
+        const foe = this.findNearestEnemyUnit(u.team, u.x, u.y, Math.max(210, stats.attackRange + 35), false);
+        if (foe) {
+          const dist = Math.hypot(foe.x - u.x, foe.y - u.y);
+          if (dist <= stats.attackRange + getUnitDef(foe.defId).radius) {
+            this.performAttackUnit(u, def, stats, foe);
+          } else {
+            this.moveDirectToward(u, foe.x, foe.y, stats.moveSpeed, dt, !!def.isFlying);
+          }
+          return;
+        }
+        const foeB = this.findNearestEnemyBuilding(u.team, u.x, u.y, Math.max(195, stats.attackRange + 40));
+        if (foeB) {
+          const dist = Math.hypot(foeB.x - u.x, foeB.y - u.y);
+          if (dist <= stats.attackRange + foeB.tileW * TILE_SIZE * 0.5) {
+            this.performAttackBuilding(u, def, stats, foeB);
+          } else {
+            this.moveDirectToward(u, foeB.x, foeB.y, stats.moveSpeed, dt, !!def.isFlying);
+          }
+          return;
+        }
+      }
+
+      const arrived = this.followPath(u, stats.moveSpeed, dt);
+      if (arrived) {
+        if (order.type === 'patrol' && order.patrolStartX !== undefined && order.patrolStartY !== undefined) {
+          const nx = order.patrolStartX;
+          const ny = order.patrolStartY;
+          u.order = { type: 'patrol', targetX: nx, targetY: ny, patrolStartX: order.targetX, patrolStartY: order.targetY };
+          u.path = this.grid.findPath(u.x, u.y, nx, ny, !!def.isFlying);
+          u.pathIndex = 0;
+        } else {
+          u.order = { type: 'idle' };
+        }
+      }
+      return;
+    }
+
+    if (order.type === 'attackUnit') {
+      const target = this.units.find((e) => e.id === order.targetEntityId && e.alive);
+      if (!target || (target.buffs.some((b) => b.invisible) && target.team !== u.team)) {
+        u.order = { type: 'idle' };
+        return;
+      }
+      const dist = Math.hypot(target.x - u.x, target.y - u.y);
+      const reach = stats.attackRange + getUnitDef(target.defId).radius + def.radius * 0.4;
+      if (dist <= reach) {
+        u.path = [];
+        if (!isBladestorm) this.performAttackUnit(u, def, stats, target);
+      } else {
+        if (u.repathTimer <= 0) {
+          u.path = this.grid.findPath(u.x, u.y, target.x, target.y, !!def.isFlying);
+          u.pathIndex = 0;
+          u.repathTimer = 0.45;
+        }
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    if (order.type === 'attackBuilding') {
+      const target = this.buildings.find((b) => b.id === order.targetEntityId && b.alive);
+      if (!target) {
+        u.order = { type: 'idle' };
+        return;
+      }
+      const dist = this.distToBuildingEdge(u.x, u.y, target);
+      const reach = stats.attackRange + def.radius + 14;
+      if (dist <= reach) {
+        u.path = [];
+        if (!isBladestorm) this.performAttackBuilding(u, def, stats, target);
+      } else {
+        if (u.repathTimer <= 0 || u.pathIndex >= u.path.length) {
+          u.path = this.grid.findPath(u.x, u.y, target.x, target.y, !!def.isFlying);
+          u.pathIndex = 0;
+          u.repathTimer = 0.6;
+        }
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    if (order.type === 'castAbility' && order.abilityId) {
+      const ab = ABILITIES[order.abilityId];
+      if (!ab) {
+        u.order = { type: 'idle' };
+        return;
+      }
+      let tx = order.targetX ?? u.x;
+      let ty = order.targetY ?? u.y;
+      if (order.targetEntityId) {
+        const te = this.units.find((e) => e.id === order.targetEntityId && e.alive);
+        if (!te) {
+          u.order = { type: 'idle' };
+          return;
+        }
+        tx = te.x;
+        ty = te.y;
+      }
+      if (Math.hypot(tx - u.x, ty - u.y) <= ab.range + 12) {
+        const lv = u.isHero ? (u.abilityLevels[order.abilityId] ?? 0) : 1;
+        this.executeAbilityNow(u, order.abilityId, lv, tx, ty, order.targetEntityId);
+      } else {
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    if (order.type === 'pickupItem') {
+      const gi = this.groundItems.find((g) => g.id === order.targetItemId);
+      if (!gi) {
+        u.order = { type: 'idle' };
+        return;
+      }
+      if (Math.hypot(gi.x - u.x, gi.y - u.y) <= 34) {
+        const slotIdx = u.inventory.findIndex((s) => s === null);
+        if (slotIdx !== -1) {
+          const itemDef = ITEMS[gi.defId];
+          u.inventory[slotIdx] = {
+            instanceId: this.genId('inv'),
+            defId: gi.defId,
+            charges: itemDef?.charges ?? 1,
+            cooldownRemaining: 0,
+          };
+          this.groundItems = this.groundItems.filter((g) => g.id !== gi.id);
+          this.spawnVfx({ kind: 'gold', x: u.x, y: u.y - 18, color: '#fbbf24', size: 13, text: `拾取 ${itemDef?.name ?? ''}`, maxAge: 1.2 });
+          if (u.team === 0) this.onSfx?.('gold');
+        }
+        u.order = { type: 'idle' };
+      } else {
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    // --- WORKER ORDERS ---
+    const gatherMult = u.team === 0 ? this.metaBonuses.gatherSpeedMult : 1;
+    const buildMult = u.team === 0 ? this.metaBonuses.buildSpeedMult : 1;
+
+    if (order.type === 'gatherGold') {
+      const mine = this.buildings.find((b) => b.id === order.targetEntityId && b.alive && (b.goldRemaining ?? 0) > 0);
+      if (!mine) {
+        const nextMine = this.findNearestGoldMine(u.x, u.y);
+        if (nextMine) {
+          u.homeMineId = nextMine.id;
+          u.order = { type: 'gatherGold', targetEntityId: nextMine.id };
+          u.path = this.grid.findPath(u.x, u.y, nextMine.x, nextMine.y, false);
+          u.pathIndex = 0;
+        } else {
+          u.order = { type: 'idle' };
+        }
+        return;
+      }
+      const edgeDist = this.distToBuildingEdge(u.x, u.y, mine);
+      if (edgeDist <= 46) {
+        u.harvestTimer += dt * gatherMult;
+        if (u.harvestTimer >= 1.35) {
+          u.harvestTimer = 0;
+          const amount = Math.min(12, mine.goldRemaining ?? 0);
+          mine.goldRemaining = (mine.goldRemaining ?? 0) - amount;
+          u.carryType = 'gold';
+          u.carryAmount = amount;
+          if (mine.goldRemaining <= 0) {
+            mine.alive = false;
+            this.grid.markBuildingFootprint(mine.tileX, mine.tileY, mine.tileW, mine.tileH, false);
+            if (u.team === 0) this.pushAlert('一座金矿已开采枯竭！请开拓新分矿。', '#fbbf24', mine.x, mine.y);
+          }
+          const dropOff = this.findNearestDropOff(u.team, u.x, u.y, true);
+          if (dropOff) {
+            u.order = { type: 'returnResource', targetEntityId: dropOff.id };
+            u.path = this.grid.findPath(u.x, u.y, dropOff.x, dropOff.y, false);
+            u.pathIndex = 0;
+          }
+        }
+      } else {
+        if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
+          u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
+          u.pathIndex = 0;
+          u.repathTimer = 0.6;
+        }
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    if (order.type === 'gatherLumber') {
+      let tree = this.trees.find((t) => t.id === order.targetTreeId && t.alive);
+      if (!tree) {
+        tree = this.findNearestTree(u.x, u.y) ?? undefined;
+        if (!tree) {
+          u.order = { type: 'idle' };
+          return;
+        }
+        u.order = { type: 'gatherLumber', targetTreeId: tree.id };
+        u.path = this.grid.findPath(u.x, u.y, tree.x, tree.y, false);
+        u.pathIndex = 0;
+      }
+      const dist = Math.hypot(tree.x - u.x, tree.y - u.y);
+      if (dist <= 56) {
+        u.facing = Math.atan2(tree.y - u.y, tree.x - u.x);
+        u.animTimer += dt * 7;
+        u.harvestTimer += dt * gatherMult;
+        if (u.harvestTimer >= 1.7) {
+          u.harvestTimer = 0;
+          const take = Math.min(10, tree.lumber);
+          tree.lumber -= take;
+          u.carryType = 'lumber';
+          u.carryAmount = take;
+          if (tree.lumber <= 0) {
+            tree.alive = false;
+            this.grid.setTerrain(tree.tileX, tree.tileY, 'grass');
+          }
+          const dropOff = this.findNearestDropOff(u.team, u.x, u.y, false);
+          if (dropOff) {
+            u.order = { type: 'returnResource', targetEntityId: dropOff.id };
+            u.path = this.grid.findPath(u.x, u.y, dropOff.x, dropOff.y, false);
+            u.pathIndex = 0;
+          }
+        }
+      } else {
+        if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
+          u.path = this.grid.findPath(u.x, u.y, tree.x, tree.y, false);
+          u.pathIndex = 0;
+          u.repathTimer = 0.6;
+        }
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    if (order.type === 'returnResource') {
+      const dropOff = this.buildings.find((b) => b.id === order.targetEntityId && b.alive && b.completed)
+        ?? this.findNearestDropOff(u.team, u.x, u.y, u.carryType === 'gold');
+      if (!dropOff) {
+        u.order = { type: 'idle' };
+        return;
+      }
+      const edgeDist = this.distToBuildingEdge(u.x, u.y, dropOff);
+      if (edgeDist <= 46) {
+        const team = this.teams[u.team];
+        if (u.carryType === 'gold') {
+          team.gold += u.carryAmount;
+          team.stats.goldGathered += u.carryAmount;
+          if (u.team === 0) {
+            this.spawnVfx({ kind: 'gold', x: dropOff.x, y: dropOff.y - 30, color: '#fbbf24', size: 12, text: `+${u.carryAmount}`, maxAge: 0.7 });
+          }
+          u.carryAmount = 0;
+          const mine = this.buildings.find((m) => m.id === u.homeMineId && m.alive) ?? this.findNearestGoldMine(dropOff.x, dropOff.y);
+          if (mine) {
+            u.order = { type: 'gatherGold', targetEntityId: mine.id };
+            u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
+            u.pathIndex = 0;
+          } else {
+            u.order = { type: 'idle' };
+          }
+        } else {
+          team.lumber += u.carryAmount;
+          team.stats.lumberGathered += u.carryAmount;
+          if (u.team === 0) {
+            this.spawnVfx({ kind: 'gold', x: dropOff.x, y: dropOff.y - 30, color: '#4ade80', size: 12, text: `+${u.carryAmount}`, maxAge: 0.7 });
+          }
+          u.carryAmount = 0;
+          const tree = this.findNearestTree(dropOff.x, dropOff.y);
+          if (tree) {
+            u.order = { type: 'gatherLumber', targetTreeId: tree.id };
+            u.path = this.grid.findPath(u.x, u.y, tree.x, tree.y, false);
+            u.pathIndex = 0;
+          } else {
+            u.order = { type: 'idle' };
+          }
+        }
+      } else {
+        if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
+          u.path = this.grid.findPath(u.x, u.y, dropOff.x, dropOff.y, false);
+          u.pathIndex = 0;
+          u.repathTimer = 0.6;
+        }
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+      return;
+    }
+
+    if (order.type === 'build' || order.type === 'repair') {
+      const b = this.buildings.find((x) => x.id === order.targetEntityId && x.alive);
+      if (!b) {
+        u.order = { type: 'idle' };
+        return;
+      }
+      const edgeDist = this.distToBuildingEdge(u.x, u.y, b);
+      if (edgeDist <= 46) {
+        u.facing = Math.atan2(b.y - u.y, b.x - u.x);
+        u.animTimer += dt * 9;
+        const bDef = this.getBuildingDef(b.defId);
+        if (!b.completed) {
+          const progressGain = (dt * buildMult) / Math.max(4, bDef.buildTime);
+          b.buildProgress = Math.min(1, b.buildProgress + progressGain);
+          b.hp = Math.min(b.maxHp, b.hp + b.maxHp * progressGain * 0.9);
+          if (b.buildProgress >= 1) {
+            b.completed = true;
+            b.hp = b.maxHp;
+            this.teams[b.team].stats.buildingsConstructed += 1;
+            this.recomputeSupply(b.team);
+            this.spawnVfx({ kind: 'ring', x: b.x, y: b.y, color: '#fbbf24', size: 52, maxAge: 0.6 });
+            if (b.team === 0) {
+              this.pushAlert(`建筑完工：${bDef.name}`, '#4ade80', b.x, b.y);
+              this.onSfx?.('complete');
+            }
+            u.order = { type: 'idle' };
+          }
+        } else if (b.hp < b.maxHp) {
+          b.hp = Math.min(b.maxHp, b.hp + 45 * dt * buildMult);
+          if (b.hp >= b.maxHp) u.order = { type: 'idle' };
+        } else {
+          u.order = { type: 'idle' };
+        }
+      } else {
+        if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
+          u.path = this.grid.findPath(u.x, u.y, b.x, b.y, false);
+          u.pathIndex = 0;
+          u.repathTimer = 0.6;
+        }
+        this.followPath(u, stats.moveSpeed, dt);
+      }
+    }
+  }
+
+  private followPath(u: UnitEntity, speed: number, dt: number): boolean {
+    if (speed <= 0) return false;
+    if (u.pathIndex >= u.path.length) {
+      u.vx = 0;
+      u.vy = 0;
+      return true;
+    }
+    const wp = u.path[u.pathIndex];
+    const dx = wp.x - u.x;
+    const dy = wp.y - u.y;
+    const dist = Math.hypot(dx, dy);
+    const step = speed * dt;
+    if (dist <= Math.max(8, step)) {
+      u.x = wp.x;
+      u.y = wp.y;
+      u.pathIndex++;
+      return u.pathIndex >= u.path.length;
+    }
+    const nx = dx / dist;
+    const ny = dy / dist;
+    u.vx = nx * speed;
+    u.vy = ny * speed;
+    u.facing = Math.atan2(ny, nx);
+    u.x = Math.max(16, Math.min(this.worldWidth - 16, u.x + u.vx * dt));
+    u.y = Math.max(16, Math.min(this.worldHeight - 16, u.y + u.vy * dt));
+    u.animTimer += dt * (speed / 22);
+    return false;
+  }
+
+  private moveDirectToward(u: UnitEntity, tx: number, ty: number, speed: number, dt: number, flying: boolean): void {
+    const dx = tx - u.x;
+    const dy = ty - u.y;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 4 || speed <= 0) return;
+    const nx = dx / dist;
+    const ny = dy / dist;
+    const candX = Math.max(16, Math.min(this.worldWidth - 16, u.x + nx * speed * dt));
+    const candY = Math.max(16, Math.min(this.worldHeight - 16, u.y + ny * speed * dt));
+    if (flying || this.grid.isWalkable(Math.floor(candX / TILE_SIZE), Math.floor(candY / TILE_SIZE), false)) {
+      u.x = candX;
+      u.y = candY;
+    }
+    u.facing = Math.atan2(ny, nx);
+    u.animTimer += dt * (speed / 22);
+  }
+
+  private resolveUnitSeparation(dt: number): void {
+    const alive = this.units.filter((u) => u.alive);
+    const n = alive.length;
+    for (let i = 0; i < n; i++) {
+      const a = alive[i];
+      const defA = getUnitDef(a.defId);
+      for (let j = i + 1; j < n; j++) {
+        const b = alive[j];
+        const defB = getUnitDef(b.defId);
+        if (!!defA.isFlying !== !!defB.isFlying) continue;
+        const minDist = defA.radius + defB.radius + 1;
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minDist * minDist) continue;
+        const d = Math.sqrt(d2) || 0.01;
+        const push = ((minDist - d) * 0.5) * Math.min(1, dt * 10);
+        const px = (dx / d) * push;
+        const py = (dy / d) * push;
+
+        const ax = Math.max(16, Math.min(this.worldWidth - 16, a.x - px));
+        const ay = Math.max(16, Math.min(this.worldHeight - 16, a.y - py));
+        if (defA.isFlying || this.grid.isWalkable(Math.floor(ax / TILE_SIZE), Math.floor(ay / TILE_SIZE), false)) {
+          a.x = ax;
+          a.y = ay;
+        }
+        const bx = Math.max(16, Math.min(this.worldWidth - 16, b.x + px));
+        const by = Math.max(16, Math.min(this.worldHeight - 16, b.y + py));
+        if (defB.isFlying || this.grid.isWalkable(Math.floor(bx / TILE_SIZE), Math.floor(by / TILE_SIZE), false)) {
+          b.x = bx;
+          b.y = by;
+        }
+      }
+    }
+  }
+
+  private performAttackUnit(
+    attacker: UnitEntity,
+    def: ReturnType<typeof getUnitDef>,
+    stats: ReturnType<typeof computeUnitEffectiveStats>,
+    target: UnitEntity
+  ): void {
+    attacker.facing = Math.atan2(target.y - attacker.y, target.x - attacker.x);
+    if (attacker.attackCooldown > 0) return;
+    attacker.attackCooldown = stats.attackCooldown;
+    attacker.attackAnimTimer = 0.25;
+
+    const targetDef = getUnitDef(target.defId);
+    const targetStats = computeUnitEffectiveStats(
+      target,
+      this.teams[target.team],
+      this.units,
+      target.team === 0 ? this.metaBonuses : undefined
+    );
+
+    if (def.projectileType) {
+      const baseRoll = stats.attackMin + Math.floor(this.rng() * (stats.attackMax - stats.attackMin + 1));
+      this.projectiles.push({
+        id: this.genId('p'),
+        type: def.projectileType,
+        team: attacker.team,
+        sourceId: attacker.id,
+        x: attacker.x,
+        y: attacker.y - 10,
+        startX: attacker.x,
+        startY: attacker.y - 10,
+        targetX: target.x,
+        targetY: target.y,
+        targetId: target.id,
+        speed: def.projectileType === 'bullet' ? 560 : def.projectileType === 'boulder' ? 280 : 390,
+        damage: baseRoll,
+        attackType: def.attackType,
+        splashRadius: def.splashRadius ?? 0,
+        arcHeight: def.projectileType === 'boulder' ? 58 : 14,
+        progress: 0,
+        alive: true,
+      });
+      if (attacker.team === 0 && this.fog.isWorldVisible(attacker.x, attacker.y)) {
+        this.onSfx?.('arrow');
+      }
+    } else {
+      const { damage, isCrit, isBackstab } = calculateAttackDamage(
+        attacker,
+        stats,
+        targetStats.armor,
+        targetDef.armorType,
+        def.attackType,
+        this.rng
+      );
+      this.applyDirectDamageToUnit(attacker, target, damage, stats.lifesteal, isCrit, isBackstab);
+      this.spawnVfx({
+        kind: 'slash',
+        x: target.x,
+        y: target.y,
+        color: isCrit || isBackstab ? '#ef4444' : '#f8fafc',
+        size: isCrit ? 26 : 18,
+        maxAge: 0.24,
+      });
+      if ((attacker.team === 0 || target.team === 0) && this.fog.isWorldVisible(target.x, target.y)) {
+        this.onSfx?.('hit');
+      }
+    }
+  }
+
+  private performAttackBuilding(
+    attacker: UnitEntity,
+    def: ReturnType<typeof getUnitDef>,
+    stats: ReturnType<typeof computeUnitEffectiveStats>,
+    target: BuildingEntity
+  ): void {
+    attacker.facing = Math.atan2(target.y - attacker.y, target.x - attacker.x);
+    if (attacker.attackCooldown > 0) return;
+    attacker.attackCooldown = stats.attackCooldown;
+    attacker.attackAnimTimer = 0.25;
+
+    const raw = stats.attackMin + Math.floor(this.rng() * (stats.attackMax - stats.attackMin + 1));
+    if (def.projectileType) {
+      this.projectiles.push({
+        id: this.genId('p'),
+        type: def.projectileType,
+        team: attacker.team,
+        sourceId: attacker.id,
+        x: attacker.x,
+        y: attacker.y - 10,
+        startX: attacker.x,
+        startY: attacker.y - 10,
+        targetX: target.x,
+        targetY: target.y,
+        targetId: target.id,
+        speed: def.projectileType === 'boulder' ? 290 : 410,
+        damage: raw,
+        attackType: def.attackType,
+        splashRadius: def.splashRadius ?? 0,
+        arcHeight: def.projectileType === 'boulder' ? 60 : 14,
+        progress: 0,
+        alive: true,
+      });
+    } else {
+      const bDef = this.getBuildingDef(target.defId);
+      const dealt = applyBuildingDamage(target, raw, def.attackType, bDef.armor, bDef.armorType, this.elapsedTime);
+      this.spawnVfx({ kind: 'spark', x: target.x + (Math.random() - 0.5) * 32, y: target.y + (Math.random() - 0.5) * 24, color: '#fb923c', size: 12, text: `-${dealt}`, maxAge: 0.5 });
+      this.onBuildingAttacked(target);
+      if (!target.alive) this.onBuildingDestroyed(target, attacker.team);
+    }
+  }
+
+  private damageUnit(
+    attacker: UnitEntity | null,
+    target: UnitEntity,
+    rawDamage: number,
+    attackType: ReturnType<typeof getUnitDef>['attackType'],
+    silent = false
+  ): void {
+    const tDef = getUnitDef(target.defId);
+    const tStats = computeUnitEffectiveStats(
+      target,
+      this.teams[target.team],
+      this.units,
+      target.team === 0 ? this.metaBonuses : undefined
+    );
+    if (tStats.invulnerable) return;
+    // Bladestorm is magic-immune!
+    if (attackType === 'magic' && target.buffs.some((b) => b.bladestorm)) return;
+
+    const finalDmg = computeFinalDamage(rawDamage, attackType, tStats.armor, tDef.armorType);
+    const lifesteal = attacker
+      ? computeUnitEffectiveStats(attacker, this.teams[attacker.team], this.units, attacker.team === 0 ? this.metaBonuses : undefined).lifesteal
+      : 0;
+    this.applyDirectDamageToUnit(attacker, target, finalDmg, lifesteal, false, false, silent);
+  }
+
+  private applyDirectDamageToUnit(
+    attacker: UnitEntity | null,
+    target: UnitEntity,
+    finalDamage: number,
+    lifesteal: number,
+    isCrit: boolean,
+    isBackstab: boolean,
+    silent = false
+  ): void {
+    if (!target.alive) return;
+    if (target.buffs.some((b) => b.invulnerable)) return;
+
+    const dmg = target.isIllusion ? finalDamage * 2 : finalDamage;
+    target.hp = Math.max(0, target.hp - dmg);
+    target.lastHitTime = this.elapsedTime;
+
+    if (attacker && attacker.alive && lifesteal > 0) {
+      attacker.hp = Math.min(attacker.maxHp, attacker.hp + dmg * lifesteal);
+    }
+
+    if (!silent && (isCrit || isBackstab || dmg >= 35)) {
+      this.spawnVfx({
+        kind: 'text',
+        x: target.x,
+        y: target.y - 20,
+        color: isCrit ? '#ef4444' : isBackstab ? '#f97316' : '#fef08a',
+        size: isCrit || isBackstab ? 15 : 11,
+        text: isCrit ? `${dmg}!` : isBackstab ? `背刺 ${dmg}!` : `-${dmg}`,
+        maxAge: 0.75,
+      });
+    }
+
+    // Wake up neutral creep campmates if attacked!
+    if (target.team === 2 && target.campId && attacker) {
+      for (const mate of this.units) {
+        if (mate.alive && mate.team === 2 && mate.campId === target.campId && mate.order.type === 'idle') {
+          mate.order = { type: 'attackUnit', targetEntityId: attacker.id };
+        }
+      }
+    }
+
+    // Alert player if units under attack off-screen or intermittently
+    if (target.team === 0 && this.elapsedTime - this.lastAttackAlertTime > 12) {
+      this.lastAttackAlertTime = this.elapsedTime;
+      this.pushAlert('我方部队正在遭受攻击！（按 Space 迅速定位）', '#f87171', target.x, target.y);
+      this.onSfx?.('alert');
+    }
+
+    if (target.hp <= 0) {
+      this.handleUnitDeath(target, attacker?.team);
+    }
+  }
+
+  private handleUnitDeath(victim: UnitEntity, killerTeam?: TeamId): void {
+    victim.alive = false;
+    this.selectedUnitIds.delete(victim.id);
+    const vDef = getUnitDef(victim.defId);
+
+    this.spawnVfx({ kind: 'smoke', x: victim.x, y: victim.y, color: '#94a3b8', size: 22, maxAge: 0.55 });
+    if (victim.team === 0 || killerTeam === 0) this.onSfx?.('death');
+
+    if (victim.team === 0 || victim.team === 1) {
+      this.teams[victim.team].stats.unitsLost += 1;
+      // Record hero for Altar revival!
+      if (victim.isHero && !victim.isIllusion) {
+        this.teams[victim.team].deadHeroes.push({
+          unitId: victim.id,
+          defId: victim.defId,
+          level: victim.heroLevel,
+          xp: victim.heroXp,
+          inventory: victim.inventory,
+          abilityLevels: victim.abilityLevels,
+          skillPoints: victim.skillPoints,
+        });
+        if (victim.team === 0) {
+          this.pushAlert(`英雄 ${vDef.name} 已阵亡！可在英雄祭坛复活。`, '#ef4444', victim.x, victim.y);
+        }
+      }
+      this.recomputeSupply(victim.team);
+    }
+
+    if (killerTeam !== undefined && (killerTeam === 0 || killerTeam === 1)) {
+      const kt = this.teams[killerTeam];
+      if (victim.team === 2) kt.stats.creepsKilled += 1;
+      else kt.stats.enemiesKilled += 1;
+
+      // Gold Bounty (classic WC3: creeps & enemy kills grant gold)
+      if (vDef.goldBounty > 0) {
+        kt.gold += vDef.goldBounty;
+        if (killerTeam === 0) {
+          this.spawnVfx({ kind: 'gold', x: victim.x, y: victim.y - 16, color: '#fbbf24', size: 12, text: `+${vDef.goldBounty}金`, maxAge: 0.85 });
+        }
+      }
+
+      // Hero XP Distribution (classic WC3 shared XP radius)
+      const nearbyHeroes = this.units.filter(
+        (h) => h.alive && h.team === killerTeam && h.isHero && !h.isIllusion && Math.hypot(h.x - victim.x, h.y - victim.y) <= 520
+      );
+      if (nearbyHeroes.length > 0 && vDef.xpBounty > 0) {
+        const share = Math.round(vDef.xpBounty / nearbyHeroes.length);
+        const xpMult = killerTeam === 0 ? this.metaBonuses.heroXpMult : 1;
+        for (const h of nearbyHeroes) {
+          grantHeroXp(h, share, xpMult, (leveledHero) => {
+            kt.stats.heroMaxLevel = Math.max(kt.stats.heroMaxLevel, leveledHero.heroLevel);
+            this.spawnVfx({
+              kind: 'levelup',
+              x: leveledHero.x,
+              y: leveledHero.y,
+              color: '#fde047',
+              size: 46,
+              text: `LV.${leveledHero.heroLevel} 升级!`,
+              maxAge: 1.3,
+            });
+            if (killerTeam === 0) {
+              this.pushAlert(`英雄 ${UNITS[leveledHero.defId].name} 升至 Lv.${leveledHero.heroLevel}！获得 1 点技能点`, '#fde047', leveledHero.x, leveledHero.y);
+              this.onSfx?.('levelup');
+            }
+          });
+        }
+      }
+    }
+
+    // Check if neutral creep camp is completely cleared -> drop WC3 treasure item!
+    if (victim.team === 2 && victim.campId) {
+      const remaining = this.units.some((u) => u.alive && u.team === 2 && u.campId === victim.campId);
+      if (!remaining) {
+        const campDef = this.map.creepCamps.find((c) => c.id === victim.campId);
+        if (campDef) {
+          const itemDefId = rollCreepDrop(campDef.dropRarity, this.rng);
+          this.groundItems.push({
+            id: this.genId('gi'),
+            defId: itemDefId,
+            x: victim.x,
+            y: victim.y,
+            spawnTime: this.elapsedTime,
+          });
+          const iName = ITEMS[itemDefId]?.name ?? '宝物';
+          this.spawnVfx({ kind: 'levelup', x: victim.x, y: victim.y, color: '#c084fc', size: 36, text: `掉落: ${iName}`, maxAge: 1.5 });
+          if (killerTeam === 0) {
+            this.pushAlert(`野怪营地已清空！掉落宝物【${iName}】，英雄右键拾取！`, '#c084fc', victim.x, victim.y);
+          }
+        }
+      }
+    }
+  }
+
+  private onBuildingAttacked(b: BuildingEntity): void {
+    if (b.team === 0 && this.elapsedTime - this.lastAttackAlertTime > 10) {
+      this.lastAttackAlertTime = this.elapsedTime;
+      this.pushAlert(`警告：我方 ${this.getBuildingDef(b.defId).name} 正在被攻击！`, '#ef4444', b.x, b.y);
+      this.onSfx?.('alert');
+    }
+  }
+
+  private onBuildingDestroyed(b: BuildingEntity, _killerTeam?: TeamId): void {
+    this.grid.markBuildingFootprint(b.tileX, b.tileY, b.tileW, b.tileH, false);
+    if (this.selectedBuildingId === b.id) this.selectedBuildingId = null;
+    this.spawnVfx({ kind: 'explosion', x: b.x, y: b.y, color: '#f97316', size: 68, maxAge: 0.85 });
+    if (b.team === 0 || b.team === 1) {
+      this.recomputeSupply(b.team);
+    }
+    this.onSfx?.('death');
+  }
+
+  private updateProjectiles(dt: number): void {
+    for (const p of this.projectiles) {
+      if (!p.alive) continue;
+      // Track target if homing
+      if (p.targetId && p.type !== 'boulder') {
+        const tu = this.units.find((u) => u.id === p.targetId && u.alive);
+        if (tu) {
+          p.targetX = tu.x;
+          p.targetY = tu.y;
+        }
+      }
+      const totalDist = Math.max(12, Math.hypot(p.targetX - p.startX, p.targetY - p.startY));
+      p.progress += (p.speed * dt) / totalDist;
+      p.x = p.startX + (p.targetX - p.startX) * Math.min(1, p.progress);
+      p.y = p.startY + (p.targetY - p.startY) * Math.min(1, p.progress);
+
+      if (p.progress >= 1) {
+        p.alive = false;
+        const sourceUnit = this.units.find((u) => u.id === p.sourceId) ?? null;
+
+        if (p.splashRadius > 0) {
+          this.spawnVfx({ kind: 'explosion', x: p.targetX, y: p.targetY, color: p.type === 'boulder' ? '#f59e0b' : '#38bdf8', size: p.splashRadius, maxAge: 0.45 });
+          for (const e of this.units) {
+            if (!e.alive || e.team === p.team || e.team === 3) continue;
+            const d = Math.hypot(e.x - p.targetX, e.y - p.targetY);
+            if (d <= p.splashRadius) {
+              const falloff = 1 - (d / p.splashRadius) * 0.45;
+              this.damageUnit(sourceUnit, e, Math.round(p.damage * falloff), p.attackType);
+            }
+          }
+          for (const b of this.buildings) {
+            if (!b.alive || b.team === p.team || b.team === 3) continue;
+            if (Math.hypot(b.x - p.targetX, b.y - p.targetY) <= p.splashRadius + b.tileW * 16) {
+              const bDef = this.getBuildingDef(b.defId);
+              applyBuildingDamage(b, p.damage, p.attackType, bDef.armor, bDef.armorType, this.elapsedTime);
+              this.onBuildingAttacked(b);
+              if (!b.alive) this.onBuildingDestroyed(b, p.team);
+            }
+          }
+        } else if (p.targetId) {
+          const tu = this.units.find((u) => u.id === p.targetId && u.alive);
+          if (tu) {
+            this.damageUnit(sourceUnit, tu, p.damage, p.attackType);
+          } else {
+            const tb = this.buildings.find((b) => b.id === p.targetId && b.alive);
+            if (tb) {
+              const bDef = this.getBuildingDef(tb.defId);
+              applyBuildingDamage(tb, p.damage, p.attackType, bDef.armor, bDef.armorType, this.elapsedTime);
+              this.onBuildingAttacked(tb);
+              if (!tb.alive) this.onBuildingDestroyed(tb, p.team);
+            }
+          }
+        }
+      }
+    }
+    if (this.projectiles.length > 80) {
+      this.projectiles = this.projectiles.filter((p) => p.alive);
+    }
+  }
+
+  private updateAreaEffects(dt: number): void {
+    for (let i = this.areaEffects.length - 1; i >= 0; i--) {
+      const ae = this.areaEffects[i];
+      ae.duration -= dt;
+      ae.tickTimer -= dt;
+
+      if (ae.tickTimer <= 0) {
+        ae.tickTimer = ae.tickInterval;
+        const source = this.units.find((u) => u.id === ae.sourceId) ?? null;
+
+        if (ae.kind === 'blizzard') {
+          this.spawnVfx({ kind: 'ice', x: ae.x, y: ae.y, color: '#7dd3fc', size: ae.radius, maxAge: 0.65 });
+          for (const e of this.units) {
+            if (!e.alive || e.team === ae.team || e.team === 3) continue;
+            if (Math.hypot(e.x - ae.x, e.y - ae.y) <= ae.radius) {
+              this.damageUnit(source, e, ae.damagePerTick, 'magic');
+              if (ae.slowMult) {
+                this.addOrRefreshBuff(e, { id: 'blizzard_slow', name: '冰霜减速', duration: 1.5, maxDuration: 1.5, slowMult: ae.slowMult });
+              }
+            }
+          }
+        } else if (ae.kind === 'earthquake') {
+          this.spawnVfx({ kind: 'ring', x: ae.x, y: ae.y, color: '#d97706', size: ae.radius, maxAge: 0.65 });
+          for (const e of this.units) {
+            if (!e.alive || e.team === ae.team || e.team === 3 || getUnitDef(e.defId).isFlying) continue;
+            if (Math.hypot(e.x - ae.x, e.y - ae.y) <= ae.radius) {
+              this.damageUnit(source, e, Math.round(ae.damagePerTick * 0.45), 'siege');
+              this.addOrRefreshBuff(e, { id: 'quake_slow', name: '地震瘫痪', duration: 1.4, maxDuration: 1.4, slowMult: ae.slowMult ?? 0.35 });
+            }
+          }
+          for (const b of this.buildings) {
+            if (!b.alive || b.team === ae.team || b.team === 3) continue;
+            if (Math.hypot(b.x - ae.x, b.y - ae.y) <= ae.radius + 32) {
+              const bDef = this.getBuildingDef(b.defId);
+              applyBuildingDamage(b, Math.round(ae.damagePerTick * (ae.buildingMult ?? 1.5)), 'siege', bDef.armor, bDef.armorType, this.elapsedTime);
+              if (!b.alive) this.onBuildingDestroyed(b, ae.team);
+            }
+          }
+        } else if (ae.kind === 'healing_ward') {
+          this.spawnVfx({ kind: 'ring', x: ae.x, y: ae.y, color: '#4ade80', size: ae.radius, maxAge: 0.65 });
+          for (const a of this.units) {
+            if (!a.alive || a.team !== ae.team) continue;
+            if (Math.hypot(a.x - ae.x, a.y - ae.y) <= ae.radius) {
+              a.hp = Math.min(a.maxHp, a.hp + ae.healPerTick);
+            }
+          }
+        }
+      }
+
+      if (ae.duration <= 0) {
+        this.areaEffects.splice(i, 1);
+      }
+    }
+  }
+
+  private updateVfx(dt: number): void {
+    for (let i = this.vfx.length - 1; i >= 0; i--) {
+      const v = this.vfx[i];
+      v.age += dt;
+      if (v.vx) v.x += v.vx * dt;
+      if (v.vy) v.y += v.vy * dt;
+      if (v.age >= v.maxAge) {
+        this.vfx.splice(i, 1);
+      }
+    }
+  }
+
+  spawnVfx(spec: Omit<VfxParticle, 'id' | 'age'>): void {
+    if (this.vfx.length > 160) this.vfx.shift();
+    this.vfx.push({
+      id: this.genId('vfx'),
+      age: 0,
+      ...spec,
+    });
+  }
+
+  private checkMatchEnd(): void {
+    if (this.elapsedTime < 3) return;
+    const playerBuildings = this.buildings.some((b) => b.alive && b.team === 0);
+    const enemyBuildings = this.buildings.some((b) => b.alive && b.team === 1);
+    if (!enemyBuildings) {
+      this.matchEnded = true;
+      this.victory = true;
+      this.onSfx?.('victory');
+    } else if (!playerBuildings) {
+      this.matchEnded = true;
+      this.victory = false;
+      this.onSfx?.('defeat');
+    }
+  }
+
+  // ==========================================
+  // QUERIES & HELPERS
+  // ==========================================
+
+  private distToBuildingEdge(x: number, y: number, b: BuildingEntity): number {
+    const hw = (b.tileW * TILE_SIZE) / 2;
+    const hh = (b.tileH * TILE_SIZE) / 2;
+    const dx = Math.max(0, Math.abs(x - b.x) - hw);
+    const dy = Math.max(0, Math.abs(y - b.y) - hh);
+    return Math.hypot(dx, dy);
+  }
+
+  findNearestEnemyUnit(team: TeamId, x: number, y: number, maxRange: number, includeInvisible: boolean): UnitEntity | null {
+    let best: UnitEntity | null = null;
+    let bestD2 = maxRange * maxRange;
+    for (const u of this.units) {
+      if (!u.alive || u.team === team || u.team === 3) continue;
+      // Neutral creeps don't aggro each other
+      if (team === 2 && u.team === 2) continue;
+      if (!includeInvisible && u.buffs.some((b) => b.invisible)) continue;
+      const dx = u.x - x;
+      const dy = u.y - y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  findNearestEnemyBuilding(team: TeamId, x: number, y: number, maxRange: number): BuildingEntity | null {
+    let best: BuildingEntity | null = null;
+    let bestD2 = maxRange * maxRange;
+    for (const b of this.buildings) {
+      if (!b.alive || b.team === team || b.team === 3 || b.team === 2) continue;
+      const dx = b.x - x;
+      const dy = b.y - y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  findNearestGoldMine(x: number, y: number): BuildingEntity | null {
+    let best: BuildingEntity | null = null;
+    let bestD = Infinity;
+    for (const b of this.buildings) {
+      if (!b.alive || !this.getBuildingDef(b.defId).isGoldMine || (b.goldRemaining ?? 0) <= 0) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  findNearestDropOff(team: TeamId, x: number, y: number, goldOnly: boolean): BuildingEntity | null {
+    let best: BuildingEntity | null = null;
+    let bestD = Infinity;
+    for (const b of this.buildings) {
+      if (!b.alive || !b.completed || b.team !== team) continue;
+      const def = this.getBuildingDef(b.defId);
+      if (goldOnly ? !def.isTownHall : !def.isDropOff) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    return best;
+  }
+
+  findNearestTree(x: number, y: number): TreeNode | null {
+    let best: TreeNode | null = null;
+    let bestD = Infinity;
+    for (const t of this.trees) {
+      if (!t.alive) continue;
+      const d = Math.hypot(t.x - x, t.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  getSelectedUnits(): UnitEntity[] {
+    return this.units.filter((u) => u.alive && this.selectedUnitIds.has(u.id));
+  }
+
+  getActiveSubgroupUnits(): UnitEntity[] {
+    const sel = this.getSelectedUnits();
+    if (sel.length === 0) return [];
+    if (!this.activeSubgroupDefId || !sel.some((u) => u.defId === this.activeSubgroupDefId)) {
+      // Prioritize heroes first in subgroup!
+      const hero = sel.find((u) => u.isHero);
+      this.activeSubgroupDefId = hero ? hero.defId : sel[0].defId;
+    }
+    return sel.filter((u) => u.defId === this.activeSubgroupDefId);
+  }
+
+  tabCycleSubgroup(): void {
+    const sel = this.getSelectedUnits();
+    if (sel.length <= 1) return;
+    const types = Array.from(new Set(sel.map((u) => u.defId)));
+    if (types.length <= 1) return;
+    const curIdx = this.activeSubgroupDefId ? types.indexOf(this.activeSubgroupDefId) : 0;
+    this.activeSubgroupDefId = types[(curIdx + 1) % types.length];
+    this.onSfx?.('select');
+  }
+
+  getPlayerHeroes(): UnitEntity[] {
+    return this.units.filter((u) => u.alive && u.team === 0 && u.isHero && !u.isIllusion);
+  }
+
+  saveControlGroup(num: number): void {
+    const sel = this.getSelectedUnits().filter((u) => u.team === 0);
+    if (sel.length > 0) {
+      this.controlGroups[num] = sel.map((u) => u.id);
+    } else if (this.selectedBuildingId) {
+      const b = this.buildings.find((x) => x.id === this.selectedBuildingId && x.alive && x.team === 0);
+      if (b) this.controlGroups[num] = [`B:${b.id}`];
+    }
+  }
+
+  recallControlGroup(num: number): { x: number; y: number } | null {
+    const grp = this.controlGroups[num];
+    if (!grp || grp.length === 0) return null;
+    if (grp[0].startsWith('B:')) {
+      const bid = grp[0].slice(2);
+      const b = this.buildings.find((x) => x.id === bid && x.alive);
+      if (!b) return null;
+      this.selectedUnitIds.clear();
+      this.selectedBuildingId = b.id;
+      return { x: b.x, y: b.y };
+    }
+    const aliveIds = grp.filter((id) => this.units.some((u) => u.id === id && u.alive));
+    if (aliveIds.length === 0) return null;
+    this.selectedBuildingId = null;
+    this.selectedUnitIds = new Set(aliveIds);
+    this.activeSubgroupDefId = null;
+    const units = this.getSelectedUnits();
+    const avgX = units.reduce((s, u) => s + u.x, 0) / units.length;
+    const avgY = units.reduce((s, u) => s + u.y, 0) / units.length;
+    return { x: avgX, y: avgY };
+  }
+}

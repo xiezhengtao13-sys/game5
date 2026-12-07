@@ -1,0 +1,570 @@
+export type FactionId = 'human' | 'orc';
+export type TeamId = 0 | 1 | 2 | 3; // 0=Player, 1=AI Enemy, 2=Neutral Creeps, 3=Neutral Passive
+export type Difficulty = 'easy' | 'normal' | 'hard';
+export type GameMode = 'expedition' | 'skirmish';
+
+export type AttackType = 'normal' | 'pierce' | 'siege' | 'magic' | 'hero' | 'chaos';
+export type ArmorType = 'unarmored' | 'light' | 'medium' | 'heavy' | 'fortified' | 'hero';
+export type HeroPrimaryAttr = 'str' | 'agi' | 'int';
+export type AbilityTargetType = 'none' | 'unit' | 'ally' | 'enemy' | 'point' | 'passive';
+export type ItemRarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+export type GearSlot = 'weapon' | 'armor' | 'accessory';
+export type TileType = 'grass' | 'dirt' | 'stone' | 'water' | 'bridge' | 'forest' | 'blight';
+
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
+export interface AbilityDef {
+  id: string;
+  name: string;
+  icon: string;
+  hotkey: 'Q' | 'W' | 'E' | 'R';
+  description: string;
+  targetType: AbilityTargetType;
+  isUltimate?: boolean;
+  maxLevel: number;
+  manaCost: number[];
+  cooldown: number[];
+  range: number;
+  radius?: number;
+  values: number[];
+  secondaryValues?: number[];
+  duration?: number[];
+}
+
+export interface UnitDef {
+  id: string;
+  faction: FactionId | 'neutral';
+  name: string;
+  title?: string;
+  role: string;
+  hotkey?: string;
+  isWorker?: boolean;
+  isHero?: boolean;
+  primaryAttr?: HeroPrimaryAttr;
+  baseStr?: number;
+  baseAgi?: number;
+  baseInt?: number;
+  strPerLevel?: number;
+  agiPerLevel?: number;
+  intPerLevel?: number;
+  isFlying?: boolean;
+  isMechanical?: boolean;
+  isSummon?: boolean;
+  isCaster?: boolean;
+  autoCastAbility?: string;
+  costGold: number;
+  costLumber: number;
+  foodCost: number;
+  buildTime: number;
+  maxHp: number;
+  maxMana: number;
+  hpRegen: number;
+  manaRegen: number;
+  attackMin: number;
+  attackMax: number;
+  attackCooldown: number;
+  attackRange: number;
+  attackType: AttackType;
+  armor: number;
+  armorType: ArmorType;
+  moveSpeed: number;
+  sightRange: number;
+  radius: number;
+  projectileType?: 'arrow' | 'bullet' | 'fireball' | 'frostbolt' | 'boulder' | 'spear' | 'lightning' | 'holy' | 'axe' | 'venom';
+  splashRadius?: number;
+  abilities?: string[];
+  requiresTier?: 1 | 2 | 3;
+  requiresBuilding?: string;
+  xpBounty: number;
+  goldBounty: number;
+  spriteKey: string;
+}
+
+export interface BuildingDef {
+  id: string;
+  faction: FactionId | 'neutral';
+  name: string;
+  description: string;
+  hotkey?: string;
+  costGold: number;
+  costLumber: number;
+  buildTime: number;
+  maxHp: number;
+  armor: number;
+  armorType: ArmorType;
+  sightRange: number;
+  tileW: number;
+  tileH: number;
+  foodProvided?: number;
+  isTownHall?: boolean;
+  townHallTier?: 1 | 2 | 3;
+  upgradesTo?: string;
+  upgradeGold?: number;
+  upgradeLumber?: number;
+  upgradeTime?: number;
+  isDropOff?: boolean;
+  isGoldMine?: boolean;
+  isShop?: boolean;
+  isFountain?: boolean;
+  isAltar?: boolean;
+  attackMin?: number;
+  attackMax?: number;
+  attackCooldown?: number;
+  attackRange?: number;
+  attackType?: AttackType;
+  projectileType?: 'arrow' | 'fireball' | 'spear' | 'holy';
+  trains?: string[];
+  researches?: string[];
+  requiresTier?: 1 | 2 | 3;
+  requiresBuilding?: string;
+  spriteKey: string;
+}
+
+export interface UpgradeDef {
+  id: string;
+  faction: FactionId;
+  name: string;
+  description: string;
+  hotkey: string;
+  icon: string;
+  maxLevel: number;
+  costGold: number[];
+  costLumber: number[];
+  researchTime: number[];
+  requiresTier: (1 | 2 | 3)[];
+  effectType: 'attack' | 'armor' | 'rangedRange' | 'casterMana' | 'towerPower';
+  valuePerLevel: number;
+}
+
+export interface ItemBonus {
+  attack?: number;
+  armor?: number;
+  maxHp?: number;
+  maxMana?: number;
+  str?: number;
+  agi?: number;
+  int?: number;
+  moveSpeed?: number;
+  attackSpeed?: number;
+  lifesteal?: number;
+  hpRegen?: number;
+  manaRegen?: number;
+}
+
+export interface ItemDef {
+  id: string;
+  name: string;
+  rarity: ItemRarity;
+  category: 'consumable' | 'equipment';
+  slot?: GearSlot;
+  icon: string;
+  description: string;
+  goldCost: number;
+  charges?: number;
+  bonuses: ItemBonus;
+  activeEffect?: 'heal_hp' | 'heal_mana' | 'town_portal' | 'scroll_heal' | 'scroll_speed';
+  activeValue?: number;
+  cooldown?: number;
+}
+
+export interface InventoryItem {
+  instanceId: string;
+  defId: string;
+  charges: number;
+  cooldownRemaining: number;
+}
+
+export interface GroundItem {
+  id: string;
+  defId: string;
+  x: number;
+  y: number;
+  spawnTime: number;
+}
+
+export interface BuffState {
+  id: string;
+  name: string;
+  duration: number;
+  maxDuration: number;
+  attackSpeedMult?: number;
+  moveSpeedMult?: number;
+  armorBonus?: number;
+  attackBonus?: number;
+  invulnerable?: boolean;
+  invisible?: boolean;
+  backstabBonus?: number;
+  slowMult?: number;
+  stunned?: boolean;
+  ensnared?: boolean;
+  bladestorm?: boolean;
+  damagePerSec?: number;
+  healPerSec?: number;
+  sourceTeam?: TeamId;
+}
+
+export type OrderType =
+  | 'idle'
+  | 'move'
+  | 'attackMove'
+  | 'attackUnit'
+  | 'attackBuilding'
+  | 'hold'
+  | 'patrol'
+  | 'gatherGold'
+  | 'gatherLumber'
+  | 'returnResource'
+  | 'build'
+  | 'repair'
+  | 'castAbility'
+  | 'pickupItem'
+  | 'shop';
+
+export interface UnitOrder {
+  type: OrderType;
+  targetX?: number;
+  targetY?: number;
+  targetEntityId?: string;
+  targetTreeId?: string;
+  targetItemId?: string;
+  buildDefId?: string;
+  abilityId?: string;
+  patrolStartX?: number;
+  patrolStartY?: number;
+}
+
+export interface UnitEntity {
+  id: string;
+  defId: string;
+  team: TeamId;
+  faction: FactionId | 'neutral';
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  mana: number;
+  maxMana: number;
+  attackCooldown: number;
+  animTimer: number;
+  attackAnimTimer: number;
+  order: UnitOrder;
+  path: Vec2[];
+  pathIndex: number;
+  repathTimer: number;
+  // Worker resource carry
+  carryType?: 'gold' | 'lumber';
+  carryAmount: number;
+  harvestTimer: number;
+  homeMineId?: string;
+  // Hero progression
+  isHero: boolean;
+  heroLevel: number;
+  heroXp: number;
+  heroXpToNext: number;
+  skillPoints: number;
+  abilityLevels: Record<string, number>;
+  abilityCooldowns: Record<string, number>;
+  inventory: (InventoryItem | null)[]; // 6 slots
+  // Meta gear bonus (from Sanctuary Citadel in Expedition mode)
+  metaBonus?: ItemBonus;
+  // Summon / Illusion
+  summonLifetime?: number;
+  isIllusion?: boolean;
+  // Creep camp leashing
+  campId?: string;
+  guardX?: number;
+  guardY?: number;
+  // Combat & Buffs
+  buffs: BuffState[];
+  lastHitTime: number;
+  alive: boolean;
+  corpseTimer: number;
+}
+
+export interface TrainQueueItem {
+  kind: 'unit' | 'upgrade' | 'reviveHero' | 'tierUpgrade';
+  defId: string;
+  remaining: number;
+  total: number;
+  costGold: number;
+  costLumber: number;
+  heroUnitId?: string;
+}
+
+export interface BuildingEntity {
+  id: string;
+  defId: string;
+  team: TeamId;
+  faction: FactionId | 'neutral';
+  tileX: number;
+  tileY: number;
+  tileW: number;
+  tileH: number;
+  x: number;
+  y: number;
+  hp: number;
+  maxHp: number;
+  completed: boolean;
+  buildProgress: number; // 0..1
+  attackCooldown: number;
+  rallyX: number;
+  rallyY: number;
+  queue: TrainQueueItem[];
+  goldRemaining?: number;
+  alive: boolean;
+  lastHitTime: number;
+}
+
+export interface TreeNode {
+  id: string;
+  tileX: number;
+  tileY: number;
+  x: number;
+  y: number;
+  lumber: number;
+  maxLumber: number;
+  variant: number;
+  alive: boolean;
+}
+
+export interface Projectile {
+  id: string;
+  type: NonNullable<UnitDef['projectileType']>;
+  team: TeamId;
+  sourceId: string;
+  x: number;
+  y: number;
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  targetId?: string;
+  speed: number;
+  damage: number;
+  attackType: AttackType;
+  splashRadius: number;
+  arcHeight: number;
+  progress: number;
+  onHitSlow?: number;
+  alive: boolean;
+}
+
+export interface AreaEffect {
+  id: string;
+  kind: 'blizzard' | 'earthquake' | 'healing_ward' | 'farsight';
+  team: TeamId;
+  sourceId: string;
+  x: number;
+  y: number;
+  radius: number;
+  duration: number;
+  maxDuration: number;
+  tickTimer: number;
+  tickInterval: number;
+  damagePerTick: number;
+  healPerTick: number;
+  slowMult?: number;
+  buildingMult?: number;
+}
+
+export interface VfxParticle {
+  id: string;
+  kind: 'slash' | 'ring' | 'spark' | 'text' | 'bolt' | 'move_ping' | 'attack_ping' | 'heal' | 'levelup' | 'explosion' | 'ice' | 'smoke' | 'gold';
+  x: number;
+  y: number;
+  x2?: number;
+  y2?: number;
+  vx?: number;
+  vy?: number;
+  color: string;
+  size: number;
+  text?: string;
+  age: number;
+  maxAge: number;
+}
+
+export interface CreepCampDef {
+  id: string;
+  tier: 'easy' | 'medium' | 'hard';
+  tileX: number;
+  tileY: number;
+  units: string[];
+  dropRarity: ItemRarity;
+}
+
+export interface MapDef {
+  id: string;
+  name: string;
+  subtitle: string;
+  description: string;
+  width: number;
+  height: number;
+  mode: GameMode;
+  expeditionIndex?: number;
+  recommendedPower?: number;
+  enemyFaction: FactionId;
+  defaultDifficulty: Difficulty;
+  playerStart: { tileX: number; tileY: number };
+  enemyStart: { tileX: number; tileY: number };
+  goldMines: { tileX: number; tileY: number; gold: number; campId?: string }[];
+  fountains: { tileX: number; tileY: number }[];
+  shops: { tileX: number; tileY: number }[];
+  creepCamps: CreepCampDef[];
+  rivers: { x1: number; y1: number; x2: number; y2: number; width: number }[];
+  bridges: { tileX: number; tileY: number; w: number; h: number }[];
+  forestClusters: { tileX: number; tileY: number; rx: number; ry: number; density: number }[];
+  rewards?: {
+    crownGold: number;
+    stone: number;
+    starEssence: number;
+    heroXp: number;
+    guaranteedRarity: ItemRarity;
+  };
+}
+
+export interface TeamState {
+  team: TeamId;
+  faction: FactionId;
+  gold: number;
+  lumber: number;
+  foodUsed: number;
+  foodCap: number;
+  tier: 1 | 2 | 3;
+  upgrades: Record<string, number>;
+  heroesTrained: number;
+  deadHeroes: { unitId: string; defId: string; level: number; xp: number; inventory: (InventoryItem | null)[]; abilityLevels: Record<string, number>; skillPoints: number }[];
+  stats: {
+    goldGathered: number;
+    lumberGathered: number;
+    unitsTrained: number;
+    unitsLost: number;
+    enemiesKilled: number;
+    creepsKilled: number;
+    buildingsConstructed: number;
+    heroMaxLevel: number;
+  };
+}
+
+export interface MatchMetaBonuses {
+  startGoldBonus: number;
+  startLumberBonus: number;
+  gatherSpeedMult: number;
+  buildSpeedMult: number;
+  unitHpMult: number;
+  unitAttackMult: number;
+  heroXpMult: number;
+  startingHeroLevel: number;
+  heroGearBonus: Record<string, ItemBonus>;
+  bonusFootmen: number;
+}
+
+// ==========================================
+// PERSISTENT SANCTUARY CITADEL (局外养成建造)
+// ==========================================
+
+export type CitadelBuildingId =
+  | 'keep'
+  | 'hero_hall'
+  | 'forge'
+  | 'academy'
+  | 'market'
+  | 'war_camp'
+  | 'watchtower'
+  | 'shrine';
+
+export interface CitadelBuildingDef {
+  id: CitadelBuildingId;
+  name: string;
+  icon: string;
+  description: string;
+  role: string;
+  maxLevel: number;
+  slotIndex: number; // Position on the 2.5D Sanctuary Citadel map
+  mapX: number; // 0..1 normalized
+  mapY: number; // 0..1 normalized
+  buildCostGold: number;
+  buildCostStone: number;
+  upgradeCostGold: number[];
+  upgradeCostStone: number[];
+  requireKeepLevel: number[];
+  effectSummary: (level: number) => string;
+}
+
+export interface CitadelTalentDef {
+  id: string;
+  name: string;
+  icon: string;
+  branch: 'economy' | 'military' | 'hero';
+  description: string;
+  maxLevel: number;
+  requireAcademyLevel: number;
+  costGold: number[];
+  costEssence: number[];
+  valuePerLevel: number;
+  unitLabel: string;
+}
+
+export interface ForgeGearInstance {
+  uid: string;
+  name: string;
+  slot: GearSlot;
+  rarity: ItemRarity;
+  icon: string;
+  enhanceLevel: number; // 0..5
+  baseBonuses: ItemBonus;
+  equippedByHeroId?: string;
+}
+
+export interface HeroMetaProgress {
+  heroId: string;
+  faction: FactionId;
+  level: number; // 1..20
+  xp: number;
+  xpToNext: number;
+  rank: number; // Star rank 1..5
+  battlesPlayed: number;
+  totalKills: number;
+}
+
+export interface CitadelSaveState {
+  version: number;
+  kingdomName: string;
+  selectedFaction: FactionId;
+  crownGold: number;
+  stone: number;
+  starEssence: number;
+  buildings: Record<CitadelBuildingId, { built: boolean; level: number }>;
+  talents: Record<string, number>;
+  heroes: Record<string, HeroMetaProgress>;
+  gearBag: ForgeGearInstance[];
+  completedExpeditions: Record<string, { bestDifficulty: Difficulty; bestTimeSec: number; stars: number }>;
+  skirmishWins: number;
+  totalMatches: number;
+  lastClaimTime: number;
+  soundMuted: boolean;
+}
+
+export interface MatchResult {
+  victory: boolean;
+  mode: GameMode;
+  mapId: string;
+  mapName: string;
+  difficulty: Difficulty;
+  durationSec: number;
+  playerFaction: FactionId;
+  stats: TeamState['stats'];
+  rewards?: {
+    crownGold: number;
+    stone: number;
+    starEssence: number;
+    heroXp: number;
+    lootGear?: ForgeGearInstance;
+    stars: number;
+  };
+}
