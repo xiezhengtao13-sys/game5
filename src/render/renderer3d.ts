@@ -4,8 +4,12 @@ import { BUILDINGS } from '../data/factions';
 import { getUnitDef } from '../engine/combat';
 import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
+import { glbRegistry } from './gltfRegistry';
 import {
+  createBoulderMesh3D,
+  createBridge3D,
   createBuildingRig3D,
+  createBushMesh3D,
   createTreeMesh3D,
   createUnitRig3D,
   type BuildingRig3D,
@@ -45,6 +49,8 @@ export class RTSRenderer3D {
   private lootMeshes = new Map<string, THREE.Group>();
   private projectileMeshes = new Map<string, THREE.Mesh>();
   private areaMeshes = new Map<string, THREE.Group>();
+  private waterMeshes: THREE.Mesh[] = [];
+  private envPropsGroup = new THREE.Group();
 
   private buildGhostMesh: THREE.Mesh;
   private spellRingMesh: THREE.Mesh;
@@ -133,6 +139,7 @@ export class RTSRenderer3D {
     this.questBeacon.add(beam, beaconRing);
     this.questBeacon.visible = false;
     this.scene.add(this.questBeacon);
+    this.scene.add(this.envPropsGroup);
 
     // Rally point line + flag
     const lineGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
@@ -316,6 +323,65 @@ export class RTSRenderer3D {
     fogPlane.rotation.x = -Math.PI / 2;
     fogPlane.position.set(w / 2, 1.6, h / 2);
     this.scene.add(fogPlane);
+
+    // 3D Environmental Polish: Arched Wooden Bridges, Shimmering River Water, Mossy Boulders & Bushes!
+    this.envPropsGroup.clear();
+    this.waterMeshes = [];
+
+    // 3D Bridges with railings & bridgehead lanterns
+    for (const br of game.map.bridges) {
+      const bridgeMesh = createBridge3D(br.w * TILE_SIZE, br.h * TILE_SIZE);
+      bridgeMesh.position.set(
+        (br.tileX + br.w / 2) * TILE_SIZE,
+        0,
+        (br.tileY + br.h / 2) * TILE_SIZE
+      );
+      this.envPropsGroup.add(bridgeMesh);
+    }
+
+    // Animated translucent shimmering water planes along rivers
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0x0ea5e9,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.32,
+      roughness: 0.12,
+      metalness: 0.45,
+      transparent: true,
+      opacity: 0.58,
+    });
+    for (const r of game.map.rivers) {
+      const dx = (r.x2 - r.x1) * TILE_SIZE;
+      const dy = (r.y2 - r.y1) * TILE_SIZE;
+      const len = Math.hypot(dx, dy);
+      const wm = new THREE.Mesh(new THREE.PlaneGeometry(len + 48, r.width * TILE_SIZE * 2), waterMat);
+      wm.rotation.x = -Math.PI / 2;
+      wm.rotation.z = -Math.atan2(dy, dx);
+      wm.position.set(((r.x1 + r.x2) / 2) * TILE_SIZE, 0.9, ((r.y1 + r.y2) / 2) * TILE_SIZE);
+      this.waterMeshes.push(wm);
+      this.envPropsGroup.add(wm);
+    }
+
+    // Scatter scenic mossy boulders & flowering bushes along forest edges and roadsides
+    let propSeed = 4207;
+    const pRand = () => {
+      propSeed = (propSeed * 16807) % 2147483647;
+      return (propSeed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 42; i++) {
+      const tx = 3 + Math.floor(pRand() * (game.grid.width - 6));
+      const ty = 3 + Math.floor(pRand() * (game.grid.height - 6));
+      if (game.grid.getTerrain(tx, ty) !== 'grass') continue;
+      if (!game.grid.isWalkable(tx, ty, false)) continue;
+      // Keep clear of starting bases & roads
+      const nearCenter =
+        Math.hypot(tx - game.map.playerStart.tileX, ty - game.map.playerStart.tileY) < 6 ||
+        Math.hypot(tx - game.map.enemyStart.tileX, ty - game.map.enemyStart.tileY) < 8;
+      if (nearCenter) continue;
+      const prop = pRand() < 0.48 ? createBoulderMesh3D(0.75 + pRand() * 0.65) : createBushMesh3D(0.8 + pRand() * 0.5);
+      prop.position.set((tx + 0.5) * TILE_SIZE, 0, (ty + 0.5) * TILE_SIZE);
+      prop.rotation.y = pRand() * Math.PI * 2;
+      this.envPropsGroup.add(prop);
+    }
   }
 
   renderFrame(
@@ -336,6 +402,11 @@ export class RTSRenderer3D {
     this.syncProjectiles(game);
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
+
+    // Subtle animated river shimmer
+    for (const wm of this.waterMeshes) {
+      wm.position.y = 0.85 + Math.sin(game.elapsedTime * 2.4) * 0.25;
+    }
 
     // 1. Render crisp 3D WebGL scene
     this.webgl.render(this.scene, this.camera);
@@ -394,11 +465,12 @@ export class RTSRenderer3D {
 
   private syncBuildings(game: RTSGame): void {
     const aliveIds = new Set<string>();
+    const glbVer = glbRegistry.getVersion();
     for (const b of game.buildings) {
       if (!b.alive) continue;
       aliveIds.add(b.id);
       let entry = this.buildingRigs.get(b.id);
-      if (!entry || entry.defId !== b.defId) {
+      if (!entry || entry.defId !== b.defId || entry.rig.glbVersion !== glbVer) {
         if (entry) this.scene.remove(entry.rig.root);
         const rig = createBuildingRig3D(b);
         rig.root.position.set(b.x, 0, b.y);
@@ -442,11 +514,13 @@ export class RTSRenderer3D {
     const aliveIds = new Set<string>();
     const t = game.elapsedTime;
 
+    const glbVer = glbRegistry.getVersion();
     for (const u of game.units) {
       if (!u.alive) continue;
       aliveIds.add(u.id);
       let rig = this.unitRigs.get(u.id);
-      if (!rig) {
+      if (!rig || rig.glbVersion !== glbVer) {
+        if (rig) this.scene.remove(rig.root);
         rig = createUnitRig3D(u);
         this.scene.add(rig.root);
         this.unitRigs.set(u.id, rig);
@@ -475,6 +549,12 @@ export class RTSRenderer3D {
           rig.armR.rotation.x = -1.6 + Math.sin(u.attackAnimTimer * 24) * 1.4;
         } else {
           rig.armR.rotation.x = moving ? walkCycle * 0.45 : -0.12;
+        }
+      }
+      if (rig.slashArc) {
+        rig.slashArc.visible = u.attackAnimTimer > 0;
+        if (u.attackAnimTimer > 0) {
+          rig.slashArc.rotation.z = (0.25 - u.attackAnimTimer) * 14;
         }
       }
       if (rig.cape) {

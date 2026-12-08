@@ -19,6 +19,8 @@ import {
 import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
 import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
 import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
+import { glbRegistry } from '../render/gltfRegistry';
+import { Showcase3DViewer } from '../render/turntable3d';
 import { resetCitadelSave, saveCitadelState } from '../save/storage';
 import type {
   CitadelBuildingId,
@@ -32,7 +34,7 @@ import type {
   ProtagonistClassId,
 } from '../types';
 
-export type CitadelTab = 'citadel' | 'heroes' | 'forge' | 'academy' | 'campaign';
+export type CitadelTab = 'citadel' | 'heroes' | 'forge' | 'academy' | 'campaign' | 'models3d';
 
 export interface LaunchBattleConfig {
   mode: GameMode;
@@ -62,6 +64,8 @@ export class CitadelHubController {
 
   private rafId = 0;
   private canvas: HTMLCanvasElement | null = null;
+  private showcaseViewer: Showcase3DViewer | null = null;
+  private showcaseModelKey = 'unit:paladin';
   private toastMessage = '';
   private toastTimer = 0;
 
@@ -86,6 +90,8 @@ export class CitadelHubController {
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.showcaseViewer?.dispose();
+    this.showcaseViewer = null;
   }
 
   private showToast(msg: string): void {
@@ -175,6 +181,7 @@ export class CitadelHubController {
             <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英灵养成</button>
             <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 皇家锻造坊</button>
             <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 奥术研究院</button>
+            <button class="nav-tab ${this.activeTab === 'models3d' ? 'active' : ''}" data-tab="models3d">🗿 3D模型工坊</button>
             <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 远征与魔兽3遭遇战</button>
           </div>
 
@@ -241,12 +248,120 @@ export class CitadelHubController {
       });
     });
 
+    this.showcaseViewer?.dispose();
+    this.showcaseViewer = null;
+
     const body = this.container.querySelector('#citadel-body') as HTMLElement;
     if (this.activeTab === 'citadel') this.renderCitadelTab(body);
     else if (this.activeTab === 'heroes') this.renderHeroesTab(body);
     else if (this.activeTab === 'forge') this.renderForgeTab(body);
     else if (this.activeTab === 'academy') this.renderAcademyTab(body);
+    else if (this.activeTab === 'models3d') this.renderModels3DTab(body);
     else this.renderCampaignTab(body);
+  }
+
+  // ==========================================
+  // TAB 6: ZERO-COST 3D MODEL SHOWCASE & FREE .GLB HOT-SWAP WORKSHOP
+  // ==========================================
+
+  private renderModels3DTab(body: HTMLElement): void {
+    const catalog: { key: string; kind: 'unit' | 'building'; defId: string; label: string; tag: string }[] = [
+      { key: 'unit:paladin', kind: 'unit', defId: 'paladin', label: '🛡️ 圣殿领主', tag: '主角英雄' },
+      { key: 'unit:blademaster', kind: 'unit', defId: 'blademaster', label: '⚔️ 烈风剑圣', tag: '主角英雄' },
+      { key: 'unit:archmage', kind: 'unit', defId: 'archmage', label: '🔮 星穹大法师', tag: '主角英雄' },
+      { key: 'unit:warlord_boss', kind: 'unit', defId: 'warlord_boss', label: '👹 铁腕督军', tag: '首章Boss' },
+      { key: 'unit:footman', kind: 'unit', defId: 'footman', label: '🛡️ 圣殿步兵', tag: '精锐战士' },
+      { key: 'unit:knight', kind: 'unit', defId: 'knight', label: '🐎 圣光骑士', tag: '骑兵坐骑' },
+      { key: 'unit:gryphon', kind: 'unit', defId: 'gryphon', label: '🦅 狮鹫骑士', tag: '展翼空军' },
+      { key: 'unit:rifleman', kind: 'unit', defId: 'rifleman', label: '🔫 矮人火枪手', tag: '远程火枪' },
+      { key: 'unit:grunt', kind: 'unit', defId: 'grunt', label: '🪓 血斧步兵', tag: '重斧近战' },
+      { key: 'unit:peasant', kind: 'unit', defId: 'peasant', label: '⛏️ 后勤工人', tag: '非战斗' },
+      { key: 'building:exile_camp', kind: 'building', defId: 'exile_camp', label: '⛺ 流亡起义军帐', tag: '初始营地' },
+      { key: 'building:castle', kind: 'building', defId: 'castle', label: '🏰 圣光城堡', tag: '三本主城' },
+      { key: 'building:warlord_citadel', kind: 'building', defId: 'warlord_citadel', label: '🏯 晨曦总督府', tag: '攻城目标' },
+      { key: 'building:gold_mine', kind: 'building', defId: 'gold_mine', label: '🪙 富饶金矿', tag: '资源矿洞' },
+    ];
+
+    const cur = catalog.find((c) => c.key === this.showcaseModelKey) ?? catalog[0];
+    const customName = glbRegistry.getFileName(cur.defId);
+
+    body.innerHTML = `
+      <div class="citadel-canvas-wrap" style="flex:1.45;display:flex;flex-direction:column">
+        <canvas id="showcase-3d-canvas" style="width:100%;height:100%"></canvas>
+        <div class="citadel-canvas-hint">🔄 按住鼠标左键拖动 360° 检视曲面精雕 3D 建模 · ${cur.label} ${customName ? `(自定义 GLB: ${customName})` : '(零成本程序精雕 PBR 高模)'}</div>
+        <div style="position:absolute;bottom:14px;left:14px;display:flex;gap:8px">
+          ${cur.kind === 'unit' ? `<button class="btn btn-sm" id="btn-demo-attack">⚔️ 演示攻击与3D刀光</button>` : ''}
+          <label class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer">
+            📦 导入免费 .GLB 热替换此模型
+            <input type="file" id="input-glb-file" accept=".glb,.gltf" style="display:none" />
+          </label>
+          ${customName ? `<button class="btn btn-danger btn-sm" id="btn-clear-glb">↩️ 恢复内置3D精雕</button>` : ''}
+        </div>
+      </div>
+
+      <div class="citadel-side">
+        <div class="panel-card gold-border">
+          <div class="panel-title">🗿 3D 模型清单（点击切换检视）</div>
+          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
+            ${catalog
+              .map((c) => {
+                const isCustom = glbRegistry.hasCustomModel(c.defId);
+                return `
+                  <button class="btn btn-ghost btn-sm" data-pick-model="${c.key}" style="text-align:left;border-color:${c.key === cur.key ? '#fbbf24' : ''}">
+                    ${c.label}
+                    <span style="float:right;font-size:10px;color:${isCustom ? '#4ade80' : '#94a3b8'}">${isCustom ? 'GLB' : c.tag}</span>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title" style="font-size:14px">💡 零成本 3D 素材获取指南</div>
+          <div style="font-size:12px;color:#cbd5e1;line-height:1.65">
+            本游戏内置 <b>Lathe/Extrude 曲面雕刻 + 256px PBR 凹凸贴图</b> 零成本 3D 建模，同时也已打通 Three.js <code>GLTFLoader</code> 热替换！<br/>
+            你可以从以下 <b>100% 免费 CC0 开源 3D 库</b> 下载任意 <code>.glb</code> 模型并点击左侧按钮直接替换：<br/>
+            • <b>Quaternius</b>（风格化低模奇幻骑士/兽人/中世纪城堡免费包）<br/>
+            • <b>Kenney Assets</b>（免费开源 RTS / 中世纪建筑 3D 套件）<br/>
+            • <b>Poly.pizza</b>（海量免费 CC0 风格化 GLB）<br/>
+            • <b>Blender</b>（免费开源桌面 3D 建模软件直接导出 .glb）
+          </div>
+        </div>
+      </div>
+    `;
+
+    const canvas = body.querySelector('#showcase-3d-canvas') as HTMLCanvasElement;
+    if (canvas) {
+      this.showcaseViewer = new Showcase3DViewer(canvas, cur.defId, cur.kind);
+    }
+
+    body.querySelectorAll<HTMLElement>('[data-pick-model]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.showcaseModelKey = el.dataset.pickModel!;
+        this.render();
+      });
+    });
+
+    body.querySelector('#btn-demo-attack')?.addEventListener('click', () => {
+      this.showcaseViewer?.triggerAttackDemo();
+    });
+
+    body.querySelector('#input-glb-file')?.addEventListener('change', async (e) => {
+      const file = (e.target as HTMLInputElement).files?.[0];
+      if (!file) return;
+      try {
+        await glbRegistry.loadFromFile(cur.defId, file, cur.kind === 'building' ? 62 : 38);
+        this.showToast(`✅ 已成功将【${cur.label}】热替换为自定义 3D 模型：${file.name}！进入战场立刻生效！`);
+      } catch {
+        this.showToast('❌ GLB 文件解析失败，请确认是有效的二进制 .glb 模型文件。');
+      }
+    });
+
+    body.querySelector('#btn-clear-glb')?.addEventListener('click', () => {
+      glbRegistry.clearCustomModel(cur.defId);
+      this.showToast(`↩️ 【${cur.label}】已恢复为内置 PBR 曲面精雕 3D 模型！`);
+    });
   }
 
   // ==========================================

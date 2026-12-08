@@ -6,6 +6,7 @@ import { canLearnAbility, computeUnitEffectiveStats, getUnitDef } from '../engin
 import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
 import { RTSRenderer3D, type Camera3DState } from '../render/renderer3d';
+import { Portrait3DViewer } from '../render/turntable3d';
 import type { MatchResult, UnitEntity } from '../types';
 
 export interface BattleViewCallbacks {
@@ -35,8 +36,10 @@ export class RTSBattleController {
   private game: RTSGame;
   private callbacks: BattleViewCallbacks;
   private renderer!: RTSRenderer3D;
+  private portrait3d!: Portrait3DViewer;
 
   private canvas3d!: HTMLCanvasElement;
+  private portraitCanvas!: HTMLCanvasElement;
   private overlayCanvas!: HTMLCanvasElement;
   private overlayCtx!: CanvasRenderingContext2D;
   private minimapCanvas!: HTMLCanvasElement;
@@ -129,7 +132,13 @@ export class RTSBattleController {
           <div class="console-minimap">
             <canvas id="rts-minimap" width="196" height="196"></canvas>
           </div>
-          <div class="console-center" id="rts-center"></div>
+          <div class="console-center" style="align-items:stretch">
+            <div style="width:104px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-right:1px solid rgba(217,169,78,0.35);padding-right:10px">
+              <canvas id="rts-portrait-3d" width="96" height="96" style="width:92px;height:92px;border-radius:8px;border:2px solid rgba(251,191,36,0.65);background:#090f1d;box-shadow:inset 0 0 12px rgba(0,0,0,0.8)"></canvas>
+              <span style="font-size:10px;color:#fde68a;font-weight:700">3D 动态肖像</span>
+            </div>
+            <div id="rts-center" style="flex:1;display:flex;gap:12px;min-width:0;overflow:hidden"></div>
+          </div>
           <div class="console-commands">
             <div class="cmd-header" id="rts-cmd-header"></div>
             <div class="cmd-grid" id="rts-cmd-grid"></div>
@@ -141,6 +150,7 @@ export class RTSBattleController {
     `;
 
     this.canvas3d = this.container.querySelector('#rts-3d-canvas')!;
+    this.portraitCanvas = this.container.querySelector('#rts-portrait-3d')!;
     this.overlayCanvas = this.container.querySelector('#rts-2d-overlay')!;
     this.overlayCtx = this.overlayCanvas.getContext('2d')!;
     this.minimapCanvas = this.container.querySelector('#rts-minimap')!;
@@ -159,6 +169,7 @@ export class RTSBattleController {
     this.modalEl = this.container.querySelector('#rts-modal')!;
 
     this.renderer = new RTSRenderer3D(this.canvas3d);
+    this.portrait3d = new Portrait3DViewer(this.portraitCanvas);
     this.handleResize();
     this.renderStoryBanner();
     this.refreshHUD();
@@ -281,6 +292,7 @@ export class RTSBattleController {
   destroy(): void {
     cancelAnimationFrame(this.rafId);
     this.renderer.dispose();
+    this.portrait3d.dispose();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -818,6 +830,17 @@ export class RTSBattleController {
       spellTarget,
     });
     this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
+
+    // Live Warcraft III Animated 3D Portrait!
+    const leadSub = this.game.getActiveSubgroupUnits()[0];
+    if (leadSub) {
+      this.portrait3d.renderPortrait(leadSub.defId, now / 1000, false);
+    } else if (this.game.selectedBuildingId) {
+      const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive);
+      if (sb) this.portrait3d.renderPortrait(sb.defId, now / 1000, true);
+    } else {
+      this.portrait3d.renderPortrait(this.game.protagonistClass, now / 1000, false);
+    }
 
     this.hudRefreshTimer -= rawDt;
     if (this.hudRefreshTimer <= 0) {
