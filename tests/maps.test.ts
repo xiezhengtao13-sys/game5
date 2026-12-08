@@ -22,7 +22,7 @@ describe('All Maps Integrity & Dual-Loop Reward Settlement', () => {
       expect(playerHall).toBeDefined();
       expect(enemyHall).toBeDefined();
       expect(game.trees.length).toBeGreaterThan(15);
-      expect(game.units.filter((u) => u.team === 2).length).toBeGreaterThan(4);
+      expect(game.units.filter((u) => u.team === 1 || u.team === 2).length).toBeGreaterThan(4);
 
       // Verify pathfinder connects player start to enemy start across rivers & bridges
       const path = game.grid.findPath(

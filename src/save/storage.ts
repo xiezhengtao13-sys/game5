@@ -70,7 +70,7 @@ export function applyMatchResultToCitadel(
     state.crownGold += crownGold;
     state.stone += stone;
     state.starEssence += starEssence;
-    grantFactionHeroMetaXp(state, result.playerFaction, heroXp, result.stats.enemiesKilled + result.stats.creepsKilled);
+    grantFactionHeroMetaXp(state, result.playerFaction, heroXp, result.stats.enemiesKilled + result.stats.creepsKilled, result.protagonistClass);
 
     result.rewards = {
       crownGold,
@@ -138,13 +138,14 @@ function grantFactionHeroMetaXp(
   state: CitadelSaveState,
   faction: 'human' | 'orc',
   xp: number,
-  kills: number
+  kills: number,
+  protagonistClass?: string
 ): void {
   for (const hero of Object.values(state.heroes)) {
-    if (hero.faction !== faction) continue;
+    if (hero.faction !== faction && hero.heroId !== protagonistClass) continue;
     hero.battlesPlayed += 1;
     hero.totalKills += Math.round(kills / 2);
-    hero.xp += xp;
+    hero.xp += hero.heroId === protagonistClass ? Math.round(xp * 1.25) : xp;
     while (hero.level < 20 && hero.xp >= hero.xpToNext) {
       hero.xp -= hero.xpToNext;
       hero.level += 1;

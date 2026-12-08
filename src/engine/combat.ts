@@ -218,34 +218,43 @@ export function grantHeroXp(
   hero: UnitEntity,
   amount: number,
   xpMult = 1,
-  onLevelUp?: (h: UnitEntity) => void
+  onLevelUp?: (h: UnitEntity) => void,
+  onHitCap?: (h: UnitEntity) => void
 ): boolean {
-  if (!hero.isHero || !hero.alive || hero.isIllusion || hero.heroLevel >= 10) return false;
+  const cap = Math.min(10, hero.heroLevelCap || 10);
+  if (!hero.isHero || !hero.alive || hero.isIllusion) return false;
+  if (hero.heroLevel >= cap) {
+    onHitCap?.(hero);
+    return false;
+  }
   hero.heroXp += Math.round(amount * xpMult);
   let leveled = false;
-  while (hero.heroLevel < 10 && hero.heroXp >= hero.heroXpToNext) {
+  while (hero.heroLevel < cap && hero.heroXp >= hero.heroXpToNext) {
     hero.heroXp -= hero.heroXpToNext;
     hero.heroLevel += 1;
     hero.skillPoints += 1;
     hero.heroXpToNext = getHeroXpToNext(hero.heroLevel);
-    hero.hp = Math.min(hero.maxHp + 100, hero.hp + 120);
+    hero.hp = Math.min(hero.maxHp + 110, hero.hp + 130);
     hero.mana = Math.min(hero.maxMana + 60, hero.mana + 80);
     leveled = true;
     onLevelUp?.(hero);
   }
+  if (hero.heroLevel >= cap) {
+    hero.heroXp = Math.min(hero.heroXp, hero.heroXpToNext);
+  }
   return leveled;
 }
 
-export function canLearnAbility(hero: UnitEntity, abilityId: string): boolean {
+export function canLearnAbility(hero: UnitEntity, abilityId: string, skillRankCap = 3): boolean {
   if (!hero.isHero || hero.skillPoints <= 0) return false;
   const ab = ABILITIES[abilityId];
   if (!ab) return false;
   const curLv = hero.abilityLevels[abilityId] ?? 0;
-  if (curLv >= ab.maxLevel) return false;
+  const maxAllowed = ab.isUltimate ? ab.maxLevel : Math.min(ab.maxLevel, skillRankCap);
+  if (curLv >= maxAllowed) return false;
   if (ab.isUltimate) {
     return hero.heroLevel >= 6;
   }
-  // Classic WC3 rule: Lv1 at Hero 1, Lv2 at Hero 3, Lv3 at Hero 5
   const minHeroLv = curLv * 2 + 1;
   return hero.heroLevel >= minHeroLv;
 }

@@ -2,10 +2,12 @@ import {
   CITADEL_BUILDINGS,
   CITADEL_BUILDING_LIST,
   CITADEL_TALENTS,
+  PROTAGONIST_CLASSES,
   RARITY_COLORS,
   RARITY_LABELS,
   computeCitadelPower,
   computeExpeditionBonuses,
+  computeMetaCaps,
   computePendingTax,
   getEffectiveGearBonuses,
   getEnhanceCost,
@@ -27,6 +29,7 @@ import type {
   GameMode,
   ItemBonus,
   MapDef,
+  ProtagonistClassId,
 } from '../types';
 
 export type CitadelTab = 'citadel' | 'heroes' | 'forge' | 'academy' | 'campaign';
@@ -36,6 +39,7 @@ export interface LaunchBattleConfig {
   map: MapDef;
   playerFaction: FactionId;
   enemyFaction: FactionId;
+  protagonistClass: ProtagonistClassId;
   difficulty: Difficulty;
 }
 
@@ -46,7 +50,7 @@ export class CitadelHubController {
   private onToggleMute: () => boolean;
   private isMuted: () => boolean;
 
-  private activeTab: CitadelTab = 'citadel';
+  private activeTab: CitadelTab = 'campaign';
   private selectedPlot: CitadelBuildingId = 'keep';
   private hoveredPlot: CitadelBuildingId | null = null;
   private selectedHeroId = 'paladin';
@@ -178,7 +182,7 @@ export class CitadelHubController {
             <span style="font-size:12px;color:#94a3b8">主战阵营：</span>
             <button class="faction-btn human ${this.save.selectedFaction === 'human' ? 'active' : ''}" data-pick-faction="human">🛡️ 圣光人族</button>
             <button class="faction-btn orc ${this.save.selectedFaction === 'orc' ? 'active' : ''}" data-pick-faction="orc">🪓 血斧兽族</button>
-            <button class="btn btn-primary btn-sm" id="btn-quick-start">⚔️ 立即出征 (${fMeta.name})</button>
+            <button class="btn btn-primary btn-sm" id="btn-quick-start">⚔️ 开始序章：晨曦城之战</button>
           </div>
         </div>
 
@@ -226,8 +230,15 @@ export class CitadelHubController {
     });
 
     this.container.querySelector('#btn-quick-start')?.addEventListener('click', () => {
-      this.activeTab = 'campaign';
-      this.render();
+      const ch1 = EXPEDITION_MAPS[0];
+      this.onLaunchBattle({
+        mode: 'expedition',
+        map: ch1,
+        playerFaction: this.save.selectedFaction,
+        enemyFaction: ch1.enemyFaction,
+        protagonistClass: this.save.protagonistClass ?? 'paladin',
+        difficulty: ch1.defaultDifficulty,
+      });
     });
 
     const body = this.container.querySelector('#citadel-body') as HTMLElement;
@@ -313,16 +324,14 @@ export class CitadelHubController {
         </div>
 
         <div class="panel-card">
-          <div class="panel-title" style="font-size:14px">🔥 当前远征全局领地加成</div>
+          <div class="panel-title" style="font-size:14px">🔓 局外成长已解锁的局内上限</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            <span class="stat-chip">🪙 开局金 +${bonuses.startGoldBonus}</span>
-            <span class="stat-chip">🪵 开局木 +${bonuses.startLumberBonus}</span>
-            <span class="stat-chip">⛏️ 采集 +${Math.round((bonuses.gatherSpeedMult - 1) * 100)}%</span>
-            <span class="stat-chip">🏗️ 建造 +${Math.round((bonuses.buildSpeedMult - 1) * 100)}%</span>
-            <span class="stat-chip">❤️ 部队血 +${Math.round((bonuses.unitHpMult - 1) * 100)}%</span>
-            <span class="stat-chip">⚔️ 部队攻 +${Math.round((bonuses.unitAttackMult - 1) * 100)}%</span>
-            <span class="stat-chip">👑 英雄开局 Lv.${bonuses.startingHeroLevel}</span>
-            ${bonuses.bonusFootmen > 0 ? `<span class="stat-chip">🛡️ 开局赠 ${bonuses.bonusFootmen} 精锐兵</span>` : ''}
+            <span class="stat-chip" style="border-color:#facc15;color:#fef08a">👑 英雄等级上限 Lv.${bonuses.caps.heroLevelCap}/10</span>
+            <span class="stat-chip" style="border-color:#38bdf8;color:#7dd3fc">✨ 技能阶数上限 Lv.${bonuses.caps.skillRankCap}/3</span>
+            <span class="stat-chip" style="border-color:#4ade80;color:#86efac">🍗 战场人口上限 ${bonuses.caps.armySupplyCap}</span>
+            <span class="stat-chip">🏰 科技上限 ${bonuses.caps.techTierCap}本</span>
+            <span class="stat-chip">🎒 圣物槽上限 ${bonuses.caps.relicSlotCap}/3格</span>
+            <span class="stat-chip">🪙 军饷 +${bonuses.startGoldBonus}金/${bonuses.startLumberBonus}木</span>
           </div>
         </div>
       </div>
@@ -720,16 +729,63 @@ export class CitadelHubController {
 
   private renderCampaignTab(body: HTMLElement): void {
     const power = computeCitadelPower(this.save);
+    const caps = computeMetaCaps(this.save);
     const fName = FACTION_META[this.save.selectedFaction].name;
+    const pickedCls = this.save.protagonistClass ?? 'paladin';
 
     body.innerHTML = `
       <div class="grid-scroll" style="width:100%">
         <div class="panel-card gold-border">
           <div class="panel-title">
-            <span>⚔️ 经典魔兽3遭遇战（公平纯竞技 · 零领地加成）</span>
+            <span>👑 选择你的乱世主角职业（局内主角死亡即失败 · 局外成长解锁上限！）</span>
+            <span class="stat-chip" style="color:#fde047">当前解锁上限：英雄 Lv.${caps.heroLevelCap} · 人口 ${caps.armySupplyCap} · ${caps.techTierCap}本</span>
+          </div>
+          <p class="panel-desc" style="margin-bottom:10px">在帝国崩解的乱世，你将化身一位传奇英雄从流亡军帐起兵：招募不参与战斗的后勤工人与精锐战士，左键框选编队、右键框选集火，抢夺第一座金矿基地，最终攻陷晨曦旧城作为自己的大本营！</p>
+          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
+            {CLASS_CARDS}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>🛡️ 乱世建国远征战役（首章为完整新手引导：有限分区守军 · 夺基地 · 攻陷晨曦城！）</span>
+            <span class="stat-chip">领地战力：⚡ ${power}</span>
+          </div>
+          <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
+            ${EXPEDITION_MAPS.map((m) => {
+              const rec = this.save.completedExpeditions[m.id];
+              const rew = m.rewards!;
+              const readyColor = power >= (m.recommendedPower ?? 100) ? '#4ade80' : '#fbbf24';
+              return `
+                <div class="panel-card ${m.isStoryTutorial || rec ? 'gold-border' : ''}">
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                    <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
+                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : m.isStoryTutorial ? '⭐ 推荐首战' : '未通关'}</span>
+                  </div>
+                  <div style="font-size:11.5px;color:${readyColor};margin-bottom:6px">
+                    ${m.subtitle}
+                  </div>
+                  <p class="panel-desc">${m.description}</p>
+                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+                    <span class="stat-chip">👑 ${rew.crownGold}</span>
+                    <span class="stat-chip">🪨 ${rew.stone}</span>
+                    <span class="stat-chip">✨ ${rew.starEssence}</span>
+                    <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 必掉${RARITY_LABELS[rew.guaranteedRarity]}圣物</span>
+                  </div>
+                  <button class="btn ${m.isStoryTutorial ? 'btn-primary' : ''}" style="width:100%" data-launch-exp="${m.id}">
+                    ⚔️ 扮演【${PROTAGONIST_CLASSES[pickedCls].name}】出征此章
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <div class="panel-title">
+            <span>⚔️ 经典魔兽3遭遇战（公平纯竞技 · 3D 全地图对决）</span>
             <span class="stat-chip">胜场：${this.save.skirmishWins}</span>
           </div>
-          <p class="panel-desc">原汁原味对标《魔兽争霸3》1v1 遭遇战：双方公平资源起步，拼采金伐木、开分矿、英雄打野练级捡宝物、三本科技与兵种克制微操！</p>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <label style="font-size:12.5px">地图：
               <select id="sk-map" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
@@ -744,45 +800,12 @@ export class CitadelHubController {
             </label>
             <label style="font-size:12.5px">AI 难度：
               <select id="sk-diff" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
-                <option value="easy" ${this.skirmishDiff === 'easy' ? 'selected' : ''}>简单 (休闲练手)</option>
-                <option value="normal" ${this.skirmishDiff === 'normal' ? 'selected' : ''}>普通 (标准魔兽3)</option>
-                <option value="hard" ${this.skirmishDiff === 'hard' ? 'selected' : ''}>困难 (高强度进攻)</option>
+                <option value="easy" ${this.skirmishDiff === 'easy' ? 'selected' : ''}>简单</option>
+                <option value="normal" ${this.skirmishDiff === 'normal' ? 'selected' : ''}>普通</option>
+                <option value="hard" ${this.skirmishDiff === 'hard' ? 'selected' : ''}>困难</option>
               </select>
             </label>
-            <button class="btn btn-primary" id="btn-start-skirmish">🎮 开始经典遭遇战 (${fName})</button>
-          </div>
-        </div>
-
-        <div class="panel-card">
-          <div class="panel-title">
-            <span>🛡️ 圣域远征战役（携带领地加成 + 英雄神装出战，赢取城建资源与传世神装！）</span>
-            <span class="stat-chip">当前领地战力：⚡ ${power}</span>
-          </div>
-          <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
-            ${EXPEDITION_MAPS.map((m) => {
-              const rec = this.save.completedExpeditions[m.id];
-              const rew = m.rewards!;
-              const readyColor = power >= (m.recommendedPower ?? 100) ? '#4ade80' : '#fbbf24';
-              return `
-                <div class="panel-card ${rec ? 'gold-border' : ''}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                    <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
-                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : '未通关'}</span>
-                  </div>
-                  <div style="font-size:11.5px;color:${readyColor};margin-bottom:6px">
-                    ${m.subtitle} · 敌军：${FACTION_META[m.enemyFaction].name} (${m.defaultDifficulty === 'easy' ? '简单' : m.defaultDifficulty === 'normal' ? '普通' : '困难'})
-                  </div>
-                  <p class="panel-desc">${m.description}</p>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
-                    <span class="stat-chip">👑 ${rew.crownGold}</span>
-                    <span class="stat-chip">🪨 ${rew.stone}</span>
-                    <span class="stat-chip">✨ ${rew.starEssence}</span>
-                    <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 必掉${RARITY_LABELS[rew.guaranteedRarity]}装</span>
-                  </div>
-                  <button class="btn" style="width:100%" data-launch-exp="${m.id}">⚔️ 率领 ${fName} 远征此战区</button>
-                </div>
-              `;
-            }).join('')}
+            <button class="btn" id="btn-start-skirmish">🎮 开始经典遭遇战 (${fName})</button>
           </div>
         </div>
 
@@ -790,7 +813,37 @@ export class CitadelHubController {
           <button class="btn btn-ghost btn-sm" id="btn-reset-save">🗑️ 重置领地存档</button>
         </div>
       </div>
-    `;
+    `.replace(
+      '{CLASS_CARDS}',
+      (['paladin', 'blademaster', 'archmage'] as ProtagonistClassId[])
+        .map((cid) => {
+          const c = PROTAGONIST_CLASSES[cid];
+          const active = cid === pickedCls;
+          const hm = this.save.heroes[cid];
+          return `
+            <button class="panel-card ${active ? 'gold-border' : ''}" data-pick-class="${cid}" style="text-align:left;cursor:pointer;background:${active ? 'rgba(180,83,9,0.2)' : 'rgba(15,23,42,0.75)'}">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+                <span style="font-size:15px;font-weight:900;color:${active ? '#fde047' : '#f1f5f9'}">${c.badge} ${c.name}</span>
+                <span class="stat-chip" style="color:${active ? '#4ade80' : '#94a3b8'}">${active ? '✓ 已选主角' : `Lv.${hm?.level ?? 1}`}</span>
+              </div>
+              <div style="font-size:11.5px;color:#7dd3fc;margin-bottom:5px">${c.title} · ${c.archetype}</div>
+              <div style="font-size:11.5px;color:#cbd5e1;line-height:1.45;margin-bottom:6px">${c.playstyle}</div>
+              <div style="display:flex;gap:4px;flex-wrap:wrap">
+                ${c.skillsPreview.map((s) => `<span class="stat-chip" style="font-size:10.5px">${s}</span>`).join('')}
+              </div>
+            </button>
+          `;
+        })
+        .join('')
+    );
+
+    body.querySelectorAll<HTMLElement>('[data-pick-class]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.save.protagonistClass = el.dataset.pickClass as ProtagonistClassId;
+        saveCitadelState(this.save);
+        this.render();
+      });
+    });
 
     body.querySelector('#sk-map')?.addEventListener('change', (e) => {
       this.skirmishMapId = (e.target as HTMLSelectElement).value;
@@ -809,6 +862,7 @@ export class CitadelHubController {
         map,
         playerFaction: this.save.selectedFaction,
         enemyFaction: this.skirmishEnemyFaction,
+        protagonistClass: this.save.protagonistClass ?? 'paladin',
         difficulty: this.skirmishDiff,
       });
     });
@@ -822,6 +876,7 @@ export class CitadelHubController {
           map,
           playerFaction: this.save.selectedFaction,
           enemyFaction: map.enemyFaction,
+          protagonistClass: this.save.protagonistClass ?? 'paladin',
           difficulty: map.defaultDifficulty,
         });
       });

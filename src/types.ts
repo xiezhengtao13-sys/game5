@@ -1,5 +1,6 @@
 export type FactionId = 'human' | 'orc';
-export type TeamId = 0 | 1 | 2 | 3; // 0=Player, 1=AI Enemy, 2=Neutral Creeps, 3=Neutral Passive
+export type ProtagonistClassId = 'paladin' | 'blademaster' | 'archmage';
+export type TeamId = 0 | 1 | 2 | 3; // 0=Player, 1=Enemy/Warlord, 2=Neutral Creeps, 3=Neutral Passive
 export type Difficulty = 'easy' | 'normal' | 'hard';
 export type GameMode = 'expedition' | 'skirmish';
 
@@ -20,7 +21,7 @@ export interface AbilityDef {
   id: string;
   name: string;
   icon: string;
-  hotkey: 'Q' | 'W' | 'E' | 'R';
+  hotkey: 'Q' | 'E' | 'R' | 'F';
   description: string;
   targetType: AbilityTargetType;
   isUltimate?: boolean;
@@ -42,6 +43,7 @@ export interface UnitDef {
   role: string;
   hotkey?: string;
   isWorker?: boolean;
+  isNonCombatant?: boolean;
   isHero?: boolean;
   primaryAttr?: HeroPrimaryAttr;
   baseStr?: number;
@@ -110,6 +112,9 @@ export interface BuildingDef {
   isShop?: boolean;
   isFountain?: boolean;
   isAltar?: boolean;
+  isWall?: boolean;
+  isCapturableOutpost?: boolean;
+  isCityKeep?: boolean;
   attackMin?: number;
   attackMax?: number;
   attackCooldown?: number;
@@ -212,6 +217,7 @@ export type OrderType =
   | 'attackMove'
   | 'attackUnit'
   | 'attackBuilding'
+  | 'attackAreaTargets'
   | 'hold'
   | 'patrol'
   | 'gatherGold'
@@ -234,6 +240,7 @@ export interface UnitOrder {
   abilityId?: string;
   patrolStartX?: number;
   patrolStartY?: number;
+  priorityTargetIds?: string[];
 }
 
 export interface UnitEntity {
@@ -257,29 +264,31 @@ export interface UnitEntity {
   path: Vec2[];
   pathIndex: number;
   repathTimer: number;
-  // Worker resource carry
   carryType?: 'gold' | 'lumber';
   carryAmount: number;
   harvestTimer: number;
   homeMineId?: string;
-  // Hero progression
+  // Hero & Protagonist progression
   isHero: boolean;
+  isProtagonist?: boolean;
   heroLevel: number;
+  heroLevelCap: number;
   heroXp: number;
   heroXpToNext: number;
   skillPoints: number;
   abilityLevels: Record<string, number>;
   abilityCooldowns: Record<string, number>;
-  inventory: (InventoryItem | null)[]; // 6 slots
-  // Meta gear bonus (from Sanctuary Citadel in Expedition mode)
+  inventory: (InventoryItem | null)[];
   metaBonus?: ItemBonus;
   // Summon / Illusion
   summonLifetime?: number;
   isIllusion?: boolean;
-  // Creep camp leashing
+  // Creep camp / Campaign garrison zone leashing
   campId?: string;
+  zoneId?: string;
   guardX?: number;
   guardY?: number;
+  zoneRadius?: number;
   // Combat & Buffs
   buffs: BuffState[];
   lastHitTime: number;
@@ -311,12 +320,13 @@ export interface BuildingEntity {
   hp: number;
   maxHp: number;
   completed: boolean;
-  buildProgress: number; // 0..1
+  buildProgress: number;
   attackCooldown: number;
   rallyX: number;
   rallyY: number;
   queue: TrainQueueItem[];
   goldRemaining?: number;
+  zoneId?: string;
   alive: boolean;
   lastHitTime: number;
 }
@@ -375,7 +385,7 @@ export interface AreaEffect {
 
 export interface VfxParticle {
   id: string;
-  kind: 'slash' | 'ring' | 'spark' | 'text' | 'bolt' | 'move_ping' | 'attack_ping' | 'heal' | 'levelup' | 'explosion' | 'ice' | 'smoke' | 'gold';
+  kind: 'slash' | 'ring' | 'spark' | 'text' | 'bolt' | 'move_ping' | 'attack_ping' | 'heal' | 'levelup' | 'explosion' | 'ice' | 'smoke' | 'gold' | 'target_lock';
   x: number;
   y: number;
   x2?: number;
@@ -398,24 +408,51 @@ export interface CreepCampDef {
   dropRarity: ItemRarity;
 }
 
+export interface CampaignZoneDef {
+  id: string;
+  name: string;
+  tileX: number;
+  tileY: number;
+  guardRadiusTiles: number;
+  units: string[];
+  dropItemId?: string;
+  buildings?: { defId: string; tileX: number; tileY: number }[];
+}
+
+export interface CampaignQuestStep {
+  id: string;
+  title: string;
+  detail: string;
+  hint: string;
+  targetTileX?: number;
+  targetTileY?: number;
+  completed: boolean;
+  progressText?: string;
+}
+
 export interface MapDef {
   id: string;
   name: string;
   subtitle: string;
   description: string;
+  storyIntro?: string;
   width: number;
   height: number;
   mode: GameMode;
+  isStoryTutorial?: boolean;
   expeditionIndex?: number;
   recommendedPower?: number;
   enemyFaction: FactionId;
   defaultDifficulty: Difficulty;
   playerStart: { tileX: number; tileY: number };
   enemyStart: { tileX: number; tileY: number };
+  outpostCaptureTile?: { tileX: number; tileY: number };
   goldMines: { tileX: number; tileY: number; gold: number; campId?: string }[];
   fountains: { tileX: number; tileY: number }[];
   shops: { tileX: number; tileY: number }[];
   creepCamps: CreepCampDef[];
+  storyZones?: CampaignZoneDef[];
+  wallSegments?: { tileX: number; tileY: number }[];
   rivers: { x1: number; y1: number; x2: number; y2: number; width: number }[];
   bridges: { tileX: number; tileY: number; w: number; h: number }[];
   forestClusters: { tileX: number; tileY: number; rx: number; ry: number; density: number }[];
@@ -451,7 +488,20 @@ export interface TeamState {
   };
 }
 
+/**
+ * Meta progression primarily unlocks IN-MATCH CAPS (hero level cap, skill rank cap,
+ * army supply cap, tech tier cap, relic carry slots) plus modest starter logistics.
+ */
+export interface MetaCapUnlocks {
+  heroLevelCap: number; // 5 -> 6 -> 8 -> 10
+  skillRankCap: number; // 2 -> 3 (plus Lv.6 Ultimate when heroLevelCap >= 6)
+  armySupplyCap: number; // 30 -> 44 -> 60 -> 80 -> 100
+  techTierCap: 1 | 2 | 3; // 2 -> 3
+  relicSlotCap: number; // 1 -> 2 -> 3
+}
+
 export interface MatchMetaBonuses {
+  caps: MetaCapUnlocks;
   startGoldBonus: number;
   startLumberBonus: number;
   gatherSpeedMult: number;
@@ -485,9 +535,9 @@ export interface CitadelBuildingDef {
   description: string;
   role: string;
   maxLevel: number;
-  slotIndex: number; // Position on the 2.5D Sanctuary Citadel map
-  mapX: number; // 0..1 normalized
-  mapY: number; // 0..1 normalized
+  slotIndex: number;
+  mapX: number;
+  mapY: number;
   buildCostGold: number;
   buildCostStone: number;
   upgradeCostGold: number[];
@@ -516,7 +566,7 @@ export interface ForgeGearInstance {
   slot: GearSlot;
   rarity: ItemRarity;
   icon: string;
-  enhanceLevel: number; // 0..5
+  enhanceLevel: number;
   baseBonuses: ItemBonus;
   equippedByHeroId?: string;
 }
@@ -524,10 +574,10 @@ export interface ForgeGearInstance {
 export interface HeroMetaProgress {
   heroId: string;
   faction: FactionId;
-  level: number; // 1..20
+  level: number;
   xp: number;
   xpToNext: number;
-  rank: number; // Star rank 1..5
+  rank: number;
   battlesPlayed: number;
   totalKills: number;
 }
@@ -536,6 +586,7 @@ export interface CitadelSaveState {
   version: number;
   kingdomName: string;
   selectedFaction: FactionId;
+  protagonistClass: ProtagonistClassId;
   crownGold: number;
   stone: number;
   starEssence: number;
@@ -552,12 +603,14 @@ export interface CitadelSaveState {
 
 export interface MatchResult {
   victory: boolean;
+  defeatReason?: 'hero_died' | 'base_destroyed';
   mode: GameMode;
   mapId: string;
   mapName: string;
   difficulty: Difficulty;
   durationSec: number;
   playerFaction: FactionId;
+  protagonistClass?: ProtagonistClassId;
   stats: TeamState['stats'];
   rewards?: {
     crownGold: number;

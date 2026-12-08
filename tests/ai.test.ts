@@ -5,7 +5,7 @@ import { RTSGame } from '../src/engine/game';
 describe('Tactical RTS AI Simulation', () => {
   it('runs 90 seconds smoothly: AI gathers, constructs Altar/Barracks, and trains units', () => {
     const game = new RTSGame({
-      map: EXPEDITION_MAPS[0],
+      map: EXPEDITION_MAPS[1],
       mode: 'expedition',
       playerFaction: 'human',
       enemyFaction: 'orc',

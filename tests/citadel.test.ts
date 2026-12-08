@@ -17,22 +17,24 @@ describe('Sanctuary Citadel Progression & Forge', () => {
 
     // Upgrade Keep, build War Camp & Shrine, upgrade talent
     state.buildings.keep = { built: true, level: 3 };
+    state.buildings.hero_hall = { built: true, level: 3 };
     state.buildings.war_camp = { built: true, level: 2 };
     state.buildings.shrine = { built: true, level: 3 };
     state.talents['t_army_hp'] = 3;
 
     const bonuses = computeExpeditionBonuses(state);
-    expect(bonuses.startGoldBonus).toBe(180);
-    expect(bonuses.unitHpMult).toBeCloseTo(1 + 0.1 + 0.18, 4);
-    expect(bonuses.startingHeroLevel).toBe(3);
-    expect(bonuses.bonusFootmen).toBe(1);
+    expect(bonuses.startGoldBonus).toBe(120);
+    expect(bonuses.unitHpMult).toBeCloseTo(1 + 0.08 + 0.15, 4);
+    expect(bonuses.caps.heroLevelCap).toBeGreaterThanOrEqual(8);
+    expect(bonuses.caps.techTierCap).toBe(3);
+    expect(bonuses.caps.armySupplyCap).toBeGreaterThan(60);
     expect(bonuses.heroGearBonus['paladin'].attack).toBeGreaterThan(0);
 
     // Skirmish neutral bonuses remain strictly fair (no boosts)
     const neutral = neutralMetaBonuses();
     expect(neutral.startGoldBonus).toBe(0);
     expect(neutral.unitHpMult).toBe(1);
-    expect(neutral.startingHeroLevel).toBe(1);
+    expect(neutral.caps.heroLevelCap).toBe(10);
   });
 
   it('rolls, enhances, and salvages Forge gear cleanly', () => {

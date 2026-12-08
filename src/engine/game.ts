@@ -6,6 +6,7 @@ import type {
   AreaEffect,
   BuildingDef,
   BuildingEntity,
+  CampaignQuestStep,
   Difficulty,
   FactionId,
   GameMode,
@@ -14,6 +15,7 @@ import type {
   MapDef,
   MatchMetaBonuses,
   Projectile,
+  ProtagonistClassId,
   TeamId,
   TeamState,
   TreeNode,
@@ -64,6 +66,7 @@ export interface RTSGameOptions {
   mode: GameMode;
   playerFaction: FactionId;
   enemyFaction?: FactionId;
+  protagonistClass?: ProtagonistClassId;
   difficulty: Difficulty;
   metaBonuses?: MatchMetaBonuses;
   onSfx?: SfxCallback;
@@ -73,6 +76,7 @@ export class RTSGame {
   readonly map: MapDef;
   readonly mode: GameMode;
   readonly difficulty: Difficulty;
+  readonly protagonistClass: ProtagonistClassId;
   readonly metaBonuses: MatchMetaBonuses;
   readonly grid: PathGrid;
   readonly fog: FogOfWar;
@@ -88,7 +92,7 @@ export class RTSGame {
   vfx: VfxParticle[] = [];
   alerts: GameAlert[] = [];
 
-  // Selection & Control Groups
+  // Selection & Squad Control Groups
   selectedUnitIds: Set<string> = new Set();
   selectedBuildingId: string | null = null;
   activeSubgroupDefId: string | null = null;
@@ -100,7 +104,15 @@ export class RTSGame {
   gameSpeed = 1;
   matchEnded = false;
   victory = false;
+  defeatReason?: 'hero_died' | 'base_destroyed';
   lastAlertPos: { x: number; y: number } | null = null;
+
+  // Story campaign dynamic state
+  protagonistId: string | null = null;
+  outpostCaptured = false;
+  storyBannerText: string | null = null;
+  private capWarningShown = false;
+  private lowHpWarningTime = -20;
 
   private nextId = 1;
   private fogTimer = 0;
@@ -115,6 +127,7 @@ export class RTSGame {
     this.map = opts.map;
     this.mode = opts.mode;
     this.difficulty = opts.difficulty;
+    this.protagonistClass = opts.protagonistClass ?? 'paladin';
     this.metaBonuses = opts.mode === 'expedition' && opts.metaBonuses ? opts.metaBonuses : neutralMetaBonuses();
     this.onSfx = opts.onSfx;
 
@@ -147,8 +160,8 @@ export class RTSGame {
       },
     });
 
-    const pGold = 500 + this.metaBonuses.startGoldBonus;
-    const pLumber = 150 + this.metaBonuses.startLumberBonus;
+    const pGold = (opts.map.isStoryTutorial ? 320 : 500) + this.metaBonuses.startGoldBonus;
+    const pLumber = (opts.map.isStoryTutorial ? 130 : 150) + this.metaBonuses.startLumberBonus;
     const aiGold = opts.difficulty === 'hard' ? 620 : opts.difficulty === 'normal' ? 500 : 420;
     const aiLumber = opts.difficulty === 'hard' ? 200 : 150;
 
@@ -237,6 +250,7 @@ export class RTSGame {
       ...m.fountains.map((f) => ({ x: f.tileX + 1, y: f.tileY + 1, r: 4 })),
       ...m.shops.map((s) => ({ x: s.tileX + 1, y: s.tileY + 1, r: 4 })),
       ...m.creepCamps.map((c) => ({ x: c.tileX, y: c.tileY, r: 4 })),
+      ...(m.storyZones ?? []).map((z) => ({ x: z.tileX, y: z.tileY, r: 6 })),
     ];
 
     const isInClearZone = (tx: number, ty: number) =>
@@ -304,9 +318,78 @@ export class RTSGame {
       });
     }
 
-    // 8. Spawn Player & Enemy Starting Bases + Workers
-    this.setupStartingBase(0, m.playerStart.tileX, m.playerStart.tileY);
-    this.setupStartingBase(1, m.enemyStart.tileX, m.enemyStart.tileY);
+    // 8. Spawn Player & Enemy Starting Bases OR Story Campaign Tutorial!
+    if (m.isStoryTutorial) {
+      this.setupStoryTutorialMap();
+    } else {
+      this.setupStartingBase(0, m.playerStart.tileX, m.playerStart.tileY);
+      this.setupStartingBase(1, m.enemyStart.tileX, m.enemyStart.tileY);
+    }
+  }
+
+  private setupStoryTutorialMap(): void {
+    const m = this.map;
+    const fId = this.teams[0].faction;
+
+    // Paint stone courtyard around Dawnspire City
+    for (let dy = -9; dy <= 10; dy++) {
+      for (let dx = -10; dx <= 10; dx++) {
+        const tx = m.enemyStart.tileX + dx;
+        const ty = m.enemyStart.tileY + dy;
+        if (this.grid.inBounds(tx, ty) && this.grid.getTerrain(tx, ty) !== 'water') {
+          this.grid.setTerrain(tx, ty, 'stone');
+        }
+      }
+    }
+
+    // 1. Player Exile Command Camp (can recruit initial Workers & Warriors!)
+    const camp = this.spawnBuilding('exile_camp', 0, 'human', m.playerStart.tileX, m.playerStart.tileY, true);
+    camp.rallyX = camp.x + 88;
+    camp.rallyY = camp.y - 48;
+
+    // 2. Protagonist Hero (Chosen Class — if they die, GAME OVER!)
+    const hero = this.spawnUnit(this.protagonistClass, 0, fId, camp.x + 84, camp.y - 38, {
+      isProtagonist: true,
+      startingLevel: 1,
+    });
+    this.protagonistId = hero.id;
+    // Auto-select protagonist + starting guards so player can command right away!
+    const g1 = this.spawnUnit(fId === 'orc' ? 'grunt' : 'footman', 0, fId, camp.x + 114, camp.y - 16);
+    const g2 = this.spawnUnit(fId === 'orc' ? 'grunt' : 'footman', 0, fId, camp.x + 76, camp.y - 72);
+    this.selectedUnitIds = new Set([hero.id, g1.id, g2.id]);
+    this.controlGroups[1] = [hero.id, g1.id, g2.id];
+
+    // 3. Stone City Walls framing Dawnspire City
+    for (const seg of m.wallSegments ?? []) {
+      this.spawnBuilding('stone_wall', 1, 'neutral', seg.tileX, seg.tileY, true);
+    }
+
+    // 4. Strictly Zone-Bounded Finite Enemy Garrisons!
+    for (const zone of m.storyZones ?? []) {
+      const zcx = (zone.tileX + 0.5) * TILE_SIZE;
+      const zcy = (zone.tileY + 0.5) * TILE_SIZE;
+      const zRad = zone.guardRadiusTiles * TILE_SIZE;
+
+      for (const zb of zone.buildings ?? []) {
+        const b = this.spawnBuilding(zb.defId, 1, 'orc', zb.tileX, zb.tileY, true);
+        b.zoneId = zone.id;
+      }
+
+      zone.units.forEach((uDefId, idx) => {
+        const ang = (idx / Math.max(1, zone.units.length)) * Math.PI * 2;
+        const dist = idx === 0 ? 0 : 44;
+        const wx = zcx + Math.cos(ang) * dist;
+        const wy = zcy + Math.sin(ang) * dist;
+        const eu = this.spawnUnit(uDefId, 1, 'orc', wx, wy);
+        eu.zoneId = zone.id;
+        eu.guardX = wx;
+        eu.guardY = wy;
+        eu.zoneRadius = zRad;
+      });
+    }
+
+    this.storyBannerText = m.storyIntro ?? null;
+    this.pushAlert('序章开启：左键框选战士编队，右键框选消灭林道斥候！切记：主角阵亡则战役失败！', '#fde047', hero.x, hero.y);
   }
 
   private paintRoad(x0: number, y0: number, x1: number, y1: number, width: number): void {
@@ -408,7 +491,7 @@ export class RTSGame {
     faction: FactionId | 'neutral',
     x: number,
     y: number,
-    opts?: { isIllusion?: boolean; summonLifetime?: number; startingLevel?: number }
+    opts?: { isIllusion?: boolean; summonLifetime?: number; startingLevel?: number; isProtagonist?: boolean }
   ): UnitEntity {
     const def = getUnitDef(defId);
     const safeTile = this.grid.findNearestWalkableTile(
@@ -428,6 +511,7 @@ export class RTSGame {
       def.isHero && !opts?.isIllusion
         ? Math.max(1, opts?.startingLevel ?? (team === 0 && this.mode === 'expedition' ? this.metaBonuses.startingHeroLevel : 1))
         : 1;
+    const heroCap = team === 0 ? this.metaBonuses.caps.heroLevelCap : 10;
 
     const u: UnitEntity = {
       id: this.genId('u'),
@@ -453,10 +537,12 @@ export class RTSGame {
       carryAmount: 0,
       harvestTimer: 0,
       isHero: !!def.isHero && !opts?.isIllusion,
-      heroLevel: startLv,
+      isProtagonist: !!opts?.isProtagonist,
+      heroLevel: Math.min(startLv, heroCap),
+      heroLevelCap: heroCap,
       heroXp: 0,
-      heroXpToNext: getHeroXpToNext(startLv),
-      skillPoints: def.isHero && !opts?.isIllusion ? startLv : 0,
+      heroXpToNext: getHeroXpToNext(Math.min(startLv, heroCap)),
+      skillPoints: def.isHero && !opts?.isIllusion ? Math.min(startLv, heroCap) : 0,
       abilityLevels: {},
       abilityCooldowns: {},
       inventory: [null, null, null, null, null, null],
@@ -512,7 +598,8 @@ export class RTSGame {
         }
       }
     }
-    t.foodCap = Math.min(100, cap);
+    const maxCap = team === 0 ? this.metaBonuses.caps.armySupplyCap : 100;
+    t.foodCap = Math.min(maxCap, cap);
     t.foodUsed = used;
     t.tier = maxTier;
   }
@@ -576,23 +663,106 @@ export class RTSGame {
   }
 
   issueAttackMove(unitIds: string[], x: number, y: number, showPing = false): void {
-    const list = this.getUnitsByIds(unitIds);
+    const list = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
     if (list.length === 0) return;
-    list.forEach((u) => {
-      u.order = { type: 'attackMove', targetX: x, targetY: y };
-      u.path = this.grid.findPath(u.x, u.y, x, y, !!getUnitDef(u.defId).isFlying);
+    const cols = Math.ceil(Math.sqrt(list.length));
+    list.forEach((u, i) => {
+      const offsetX = list.length === 1 ? 0 : ((i % cols) - (cols - 1) / 2) * 28;
+      const offsetY = list.length === 1 ? 0 : (Math.floor(i / cols) - Math.floor(list.length / cols) / 2) * 28;
+      const tx = Math.max(24, Math.min(this.worldWidth - 24, x + offsetX));
+      const ty = Math.max(24, Math.min(this.worldHeight - 24, y + offsetY));
+      u.order = { type: 'attackMove', targetX: tx, targetY: ty };
+      u.path = this.grid.findPath(u.x, u.y, tx, ty, !!getUnitDef(u.defId).isFlying);
       u.pathIndex = 0;
     });
     if (showPing) {
-      this.spawnVfx({ kind: 'attack_ping', x, y, color: '#f87171', size: 24, maxAge: 0.5 });
-      this.onSfx?.('attack');
+      this.spawnVfx({ kind: 'attack_ping', x, y, color: '#fbbf24', size: 24, maxAge: 0.5 });
+      this.onSfx?.('order');
     }
+  }
+
+  /**
+   * Streamlined Right-Click Drag-Box Command:
+   * - If hostile units or enemy buildings exist inside the box -> lock onto all enemies in the box & auto-attack them!
+   * - If NO enemies exist inside the box -> march to the box center point (attack-move so warriors auto-defend)!
+   */
+  issueRightBoxCommand(
+    unitIds: string[],
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    showPing = true
+  ): { mode: 'attack' | 'move'; targetCount: number; centerX: number; centerY: number } {
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    const fighters = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
+    if (fighters.length === 0) {
+      return { mode: 'move', targetCount: 0, centerX: cx, centerY: cy };
+    }
+
+    const enemyUnits = this.units.filter(
+      (e) =>
+        e.alive &&
+        (e.team === 1 || e.team === 2) &&
+        !e.buffs.some((b) => b.invisible) &&
+        this.fog.isWorldVisible(e.x, e.y) &&
+        e.x >= minX &&
+        e.x <= maxX &&
+        e.y >= minY &&
+        e.y <= maxY
+    );
+    const enemyBuildings = this.buildings.filter(
+      (b) =>
+        b.alive &&
+        b.team === 1 &&
+        !this.getBuildingDef(b.defId).isWall &&
+        this.fog.isWorldExplored(b.x, b.y) &&
+        b.x >= minX - 24 &&
+        b.x <= maxX + 24 &&
+        b.y >= minY - 24 &&
+        b.y <= maxY + 24
+    );
+
+    const priorityIds = [...enemyUnits.map((e) => e.id), ...enemyBuildings.map((b) => b.id)];
+
+    if (priorityIds.length > 0) {
+      for (const u of fighters) {
+        u.order = {
+          type: 'attackAreaTargets',
+          priorityTargetIds: priorityIds,
+          targetX: cx,
+          targetY: cy,
+        };
+        u.repathTimer = 0;
+      }
+      if (showPing) {
+        for (const e of enemyUnits) {
+          this.spawnVfx({ kind: 'target_lock', x: e.x, y: e.y, color: '#ef4444', size: 22, maxAge: 0.65 });
+        }
+        for (const b of enemyBuildings) {
+          this.spawnVfx({ kind: 'target_lock', x: b.x, y: b.y, color: '#ef4444', size: 32, maxAge: 0.65 });
+        }
+        this.onSfx?.('attack');
+      }
+      return { mode: 'attack', targetCount: priorityIds.length, centerX: cx, centerY: cy };
+    }
+
+    // No enemies inside right-drag box -> move to center of box & auto-attack on the way!
+    this.issueAttackMove(
+      fighters.map((u) => u.id),
+      cx,
+      cy,
+      showPing
+    );
+    return { mode: 'move', targetCount: 0, centerX: cx, centerY: cy };
   }
 
   issueAttackUnit(unitIds: string[], targetUnitId: string, showPing = false): void {
     const target = this.units.find((u) => u.id === targetUnitId && u.alive);
     if (!target) return;
-    const list = this.getUnitsByIds(unitIds);
+    const list = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
+    if (list.length === 0) return;
     for (const u of list) {
       if (u.id === targetUnitId) continue;
       u.order = { type: 'attackUnit', targetEntityId: targetUnitId };
@@ -607,7 +777,8 @@ export class RTSGame {
   issueAttackBuilding(unitIds: string[], targetBuildingId: string, showPing = false): void {
     const target = this.buildings.find((b) => b.id === targetBuildingId && b.alive);
     if (!target) return;
-    const list = this.getUnitsByIds(unitIds);
+    const list = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
+    if (list.length === 0) return;
     for (const u of list) {
       u.order = { type: 'attackBuilding', targetEntityId: targetBuildingId };
       u.repathTimer = 0;
@@ -725,12 +896,12 @@ export class RTSGame {
     if (!uDef) return false;
     const team = this.teams[b.team];
 
-    // Check tier & building prerequisites
+    // Check tier & building prerequisites (Exile Camp lets player recruit basic Rifleman early without Blacksmith!)
     if (uDef.requiresTier && team.tier < uDef.requiresTier) {
       if (b.team === 0) this.pushAlert(`需要升级主城至 ${uDef.requiresTier} 本才能训练 ${uDef.name}！`, '#f87171');
       return false;
     }
-    if (uDef.requiresBuilding) {
+    if (uDef.requiresBuilding && b.defId !== 'exile_camp') {
       const hasReq = this.buildings.some((x) => x.alive && x.completed && x.team === b.team && x.defId === uDef.requiresBuilding);
       if (!hasReq) {
         const reqName = BUILDINGS[uDef.requiresBuilding]?.name ?? uDef.requiresBuilding;
@@ -823,6 +994,11 @@ export class RTSGame {
     if (!b || b.queue.length > 0) return false;
     const def = this.getBuildingDef(b.defId);
     if (!def.upgradesTo) return false;
+    const nextDef = BUILDINGS[def.upgradesTo];
+    if (b.team === 0 && nextDef?.townHallTier && nextDef.townHallTier > this.metaBonuses.caps.techTierCap) {
+      this.pushAlert(`当前局外科技时代上限为 ${this.metaBonuses.caps.techTierCap} 本（升级圣域领主堡可突破至三本）！`, '#fbbf24');
+      return false;
+    }
     const team = this.teams[b.team];
     const gold = def.upgradeGold ?? 320;
     const lumber = def.upgradeLumber ?? 200;
@@ -896,7 +1072,8 @@ export class RTSGame {
 
   issueLearnAbility(heroId: string, abilityId: string): boolean {
     const hero = this.units.find((u) => u.id === heroId && u.alive && u.isHero);
-    if (!hero || !canLearnAbility(hero, abilityId)) return false;
+    const rankCap = hero?.team === 0 ? this.metaBonuses.caps.skillRankCap : 3;
+    if (!hero || !canLearnAbility(hero, abilityId, rankCap)) return false;
     hero.abilityLevels[abilityId] = (hero.abilityLevels[abilityId] ?? 0) + 1;
     hero.skillPoints -= 1;
     if (hero.team === 0) {
@@ -1497,8 +1674,10 @@ export class RTSGame {
     this.updateAreaEffects(dt);
     this.updateVfx(dt);
 
-    // 5. AI decision tick
-    this.ai.update(this, dt);
+    // 5. AI decision tick (disabled in Story Tutorial where enemy garrisons are finite & zone-bounded!)
+    if (!this.map.isStoryTutorial) {
+      this.ai.update(this, dt);
+    }
 
     // 6. Fog of War refresh
     this.fogTimer -= dt;
@@ -1615,18 +1794,16 @@ export class RTSGame {
         this.onSfx?.('complete');
       }
 
-      // Send newly trained unit to rally point
+      // Send newly trained unit to rally point (workers automatically gather nearby resources!)
       if (uDef.isWorker) {
-        const mineNearRally = this.buildings.find(
-          (m) => m.alive && this.getBuildingDef(m.defId).isGoldMine && Math.hypot(m.x - b.rallyX, m.y - b.rallyY) < 95
+        const ownedMine = this.buildings.find(
+          (m) => m.alive && this.getBuildingDef(m.defId).isGoldMine && Math.hypot(m.x - b.x, m.y - b.y) < 360
         );
-        const treeNearRally = this.trees.find(
-          (t) => t.alive && Math.hypot(t.x - b.rallyX, t.y - b.rallyY) < 70
-        );
-        if (mineNearRally) {
-          this.issueGatherGold([u.id], mineNearRally.id);
-        } else if (treeNearRally) {
-          this.issueGatherLumber([u.id], treeNearRally.id);
+        const treeNear = this.findNearestTree(b.x, b.y);
+        if (ownedMine && (this.outpostCaptured || !this.map.isStoryTutorial)) {
+          this.issueGatherGold([u.id], ownedMine.id);
+        } else if (treeNear) {
+          this.issueGatherLumber([u.id], treeNear.id);
         } else {
           this.issueMove([u.id], b.rallyX, b.rallyY);
         }
@@ -1747,15 +1924,23 @@ export class RTSGame {
         this.tryAutoCast(u, def);
       }
 
-      // Neutral Creep Leashing
-      if (u.team === 2 && u.guardX !== undefined && u.guardY !== undefined) {
+      // Neutral Creep & Campaign Garrison Zone Leashing (keeps tutorial enemies strictly inside their territory!)
+      if (u.guardX !== undefined && u.guardY !== undefined) {
+        const maxDist = u.zoneRadius ? u.zoneRadius * 1.25 : 360;
         const distGuard = Math.hypot(u.x - u.guardX, u.y - u.guardY);
-        if (distGuard > 360) {
+        if (distGuard > maxDist) {
           u.order = { type: 'move', targetX: u.guardX, targetY: u.guardY };
           u.path = this.grid.findPath(u.x, u.y, u.guardX, u.guardY, !!def.isFlying);
           u.pathIndex = 0;
-          u.hp = Math.min(u.maxHp, u.hp + 40 * dt);
+          u.hp = Math.min(u.maxHp, u.hp + 35 * dt);
         }
+      }
+
+      // Protagonist low HP alert!
+      if (u.isProtagonist && u.hp < u.maxHp * 0.3 && this.elapsedTime - this.lowHpWarningTime > 12) {
+        this.lowHpWarningTime = this.elapsedTime;
+        this.pushAlert('⚠️ 危险！主角英雄血量危急（阵亡即失败），请迅速治疗或后撤！', '#ef4444', u.x, u.y);
+        this.onSfx?.('alert');
       }
 
       // Execute current order
@@ -1816,8 +2001,15 @@ export class RTSGame {
     if (order.type === 'idle' || order.type === 'hold') {
       u.vx = 0;
       u.vy = 0;
-      if (!def.isWorker && !isBladestorm) {
-        const scanRadius = order.type === 'hold' ? stats.attackRange + 12 : u.team === 2 ? 195 : Math.max(225, stats.attackRange + 45);
+      if (!def.isWorker && !def.isNonCombatant && !isBladestorm) {
+        const scanRadius =
+          order.type === 'hold'
+            ? stats.attackRange + 12
+            : u.zoneRadius
+              ? Math.min(u.zoneRadius, 240)
+              : u.team === 2
+                ? 195
+                : Math.max(230, stats.attackRange + 45);
         const foe = this.findNearestEnemyUnit(u.team, u.x, u.y, scanRadius, false);
         if (foe) {
           if (order.type === 'hold') {
@@ -1827,13 +2019,79 @@ export class RTSGame {
           }
           return;
         }
-        if (order.type === 'idle' && u.team !== 2) {
+        if (order.type === 'idle' && u.team !== 2 && !u.zoneId) {
           const foeB = this.findNearestEnemyBuilding(u.team, u.x, u.y, 205);
           if (foeB) {
             u.order = { type: 'attackBuilding', targetEntityId: foeB.id };
           }
         }
       }
+      return;
+    }
+
+    // Right-drag tactical target-lock order! Focuses all locked enemies inside the right-drag box!
+    if (order.type === 'attackAreaTargets') {
+      const ids = order.priorityTargetIds ?? [];
+      // Find closest alive unit among locked targets first, then locked buildings
+      let targetU: UnitEntity | null = null;
+      let bestD = Infinity;
+      for (const id of ids) {
+        const cand = this.units.find((e) => e.id === id && e.alive && !e.buffs.some((b) => b.invisible));
+        if (cand) {
+          const d = Math.hypot(cand.x - u.x, cand.y - u.y);
+          if (d < bestD) {
+            bestD = d;
+            targetU = cand;
+          }
+        }
+      }
+      if (targetU) {
+        const reach = stats.attackRange + getUnitDef(targetU.defId).radius + def.radius * 0.4;
+        if (bestD <= reach) {
+          u.path = [];
+          if (!isBladestorm) this.performAttackUnit(u, def, stats, targetU);
+        } else {
+          if (u.repathTimer <= 0 || u.pathIndex >= u.path.length) {
+            u.path = this.grid.findPath(u.x, u.y, targetU.x, targetU.y, !!def.isFlying);
+            u.pathIndex = 0;
+            u.repathTimer = 0.45;
+          }
+          this.followPath(u, stats.moveSpeed, dt);
+        }
+        return;
+      }
+
+      // Check locked buildings
+      let targetB: BuildingEntity | null = null;
+      bestD = Infinity;
+      for (const id of ids) {
+        const cand = this.buildings.find((b) => b.id === id && b.alive);
+        if (cand) {
+          const d = this.distToBuildingEdge(u.x, u.y, cand);
+          if (d < bestD) {
+            bestD = d;
+            targetB = cand;
+          }
+        }
+      }
+      if (targetB) {
+        const reach = stats.attackRange + def.radius + 14;
+        if (bestD <= reach) {
+          u.path = [];
+          if (!isBladestorm) this.performAttackBuilding(u, def, stats, targetB);
+        } else {
+          if (u.repathTimer <= 0 || u.pathIndex >= u.path.length) {
+            u.path = this.grid.findPath(u.x, u.y, targetB.x, targetB.y, !!def.isFlying);
+            u.pathIndex = 0;
+            u.repathTimer = 0.55;
+          }
+          this.followPath(u, stats.moveSpeed, dt);
+        }
+        return;
+      }
+
+      // All locked targets eliminated -> stay alert at center!
+      u.order = { type: 'idle' };
       return;
     }
 
@@ -2422,10 +2680,11 @@ export class RTSGame {
       });
     }
 
-    // Wake up neutral creep campmates if attacked!
-    if (target.team === 2 && target.campId && attacker) {
+    // Wake up neutral creep campmates OR same campaign zone allies if attacked!
+    if (attacker && (target.campId || target.zoneId)) {
       for (const mate of this.units) {
-        if (mate.alive && mate.team === 2 && mate.campId === target.campId && mate.order.type === 'idle') {
+        if (!mate.alive || mate.team !== target.team || mate.order.type !== 'idle') continue;
+        if ((target.campId && mate.campId === target.campId) || (target.zoneId && mate.zoneId === target.zoneId)) {
           mate.order = { type: 'attackUnit', targetEntityId: attacker.id };
         }
       }
@@ -2453,7 +2712,18 @@ export class RTSGame {
 
     if (victim.team === 0 || victim.team === 1) {
       this.teams[victim.team].stats.unitsLost += 1;
-      // Record hero for Altar revival!
+
+      // PROTAGONIST HERO DEATH => IMMEDIATE GAME OVER!
+      if (victim.isProtagonist) {
+        this.matchEnded = true;
+        this.victory = false;
+        this.defeatReason = 'hero_died';
+        this.pushAlert(`💀 领主陨落！主角英雄 ${vDef.name} 已阵亡，本次起兵失败！`, '#ef4444', victim.x, victim.y);
+        this.onSfx?.('defeat');
+        return;
+      }
+
+      // Record secondary hero for Altar revival!
       if (victim.isHero && !victim.isIllusion) {
         this.teams[victim.team].deadHeroes.push({
           unitId: victim.id,
@@ -2492,22 +2762,62 @@ export class RTSGame {
         const share = Math.round(vDef.xpBounty / nearbyHeroes.length);
         const xpMult = killerTeam === 0 ? this.metaBonuses.heroXpMult : 1;
         for (const h of nearbyHeroes) {
-          grantHeroXp(h, share, xpMult, (leveledHero) => {
-            kt.stats.heroMaxLevel = Math.max(kt.stats.heroMaxLevel, leveledHero.heroLevel);
-            this.spawnVfx({
-              kind: 'levelup',
-              x: leveledHero.x,
-              y: leveledHero.y,
-              color: '#fde047',
-              size: 46,
-              text: `LV.${leveledHero.heroLevel} 升级!`,
-              maxAge: 1.3,
-            });
-            if (killerTeam === 0) {
-              this.pushAlert(`英雄 ${UNITS[leveledHero.defId].name} 升至 Lv.${leveledHero.heroLevel}！获得 1 点技能点`, '#fde047', leveledHero.x, leveledHero.y);
-              this.onSfx?.('levelup');
+          grantHeroXp(
+            h,
+            share,
+            xpMult,
+            (leveledHero) => {
+              kt.stats.heroMaxLevel = Math.max(kt.stats.heroMaxLevel, leveledHero.heroLevel);
+              this.spawnVfx({
+                kind: 'levelup',
+                x: leveledHero.x,
+                y: leveledHero.y,
+                color: '#fde047',
+                size: 46,
+                text: `LV.${leveledHero.heroLevel} 升级!`,
+                maxAge: 1.3,
+              });
+              if (killerTeam === 0) {
+                this.pushAlert(
+                  `英雄 ${UNITS[leveledHero.defId].name} 升至 Lv.${leveledHero.heroLevel}/${leveledHero.heroLevelCap}！获得 1 点技能点`,
+                  '#fde047',
+                  leveledHero.x,
+                  leveledHero.y
+                );
+                this.onSfx?.('levelup');
+              }
+            },
+            (cappedHero) => {
+              if (killerTeam === 0 && !this.capWarningShown) {
+                this.capWarningShown = true;
+                this.pushAlert(
+                  `英雄已达当前局内上限 Lv.${cappedHero.heroLevelCap}（战后在圣域【英灵圣殿】可突破至 Lv.10）！`,
+                  '#38bdf8',
+                  cappedHero.x,
+                  cappedHero.y
+                );
+              }
             }
+          );
+        }
+      }
+    }
+
+    // Story zone cleared -> drop story treasure item!
+    if (victim.zoneId && this.map.storyZones) {
+      const stillAlive = this.units.some((u) => u.alive && u.zoneId === victim.zoneId);
+      if (!stillAlive) {
+        const z = this.map.storyZones.find((sz) => sz.id === victim.zoneId);
+        if (z?.dropItemId) {
+          this.groundItems.push({
+            id: this.genId('gi'),
+            defId: z.dropItemId,
+            x: victim.x,
+            y: victim.y,
+            spawnTime: this.elapsedTime,
           });
+          const iName = ITEMS[z.dropItemId]?.name ?? '战利品';
+          this.pushAlert(`区域清空【${z.name}】！掉落宝物【${iName}】，英雄右键拾取！`, '#c084fc', victim.x, victim.y);
         }
       }
     }
@@ -2545,9 +2855,44 @@ export class RTSGame {
   }
 
   private onBuildingDestroyed(b: BuildingEntity, _killerTeam?: TeamId): void {
+    const bDef = this.getBuildingDef(b.defId);
     this.grid.markBuildingFootprint(b.tileX, b.tileY, b.tileW, b.tileH, false);
     if (this.selectedBuildingId === b.id) this.selectedBuildingId = null;
     this.spawnVfx({ kind: 'explosion', x: b.x, y: b.y, color: '#f97316', size: 68, maxAge: 0.85 });
+
+    // Story Chapter 1: Capturing the Bandit Outpost establishes Player's FIRST BASE + Gold Mine!
+    if (this.map.isStoryTutorial && bDef.isCapturableOutpost && !this.outpostCaptured) {
+      this.outpostCaptured = true;
+      const pFac = this.teams[0].faction;
+      const hallId = FACTION_META[pFac].townHallId;
+      const workerId = FACTION_META[pFac].workerId;
+      const hall = this.spawnBuilding(hallId, 0, pFac, b.tileX, b.tileY, true);
+      this.teams[0].gold += 180;
+      this.teams[0].lumber += 100;
+
+      const mine = this.findNearestGoldMine(hall.x, hall.y);
+      const tree = this.findNearestTree(hall.x, hall.y);
+      const w1 = this.spawnUnit(workerId, 0, pFac, hall.x + 68, hall.y + 42);
+      const w2 = this.spawnUnit(workerId, 0, pFac, hall.x - 68, hall.y + 42);
+      if (mine) this.issueGatherGold([w1.id], mine.id);
+      if (tree) this.issueGatherLumber([w2.id], tree.id);
+
+      this.spawnVfx({ kind: 'levelup', x: hall.x, y: hall.y, color: '#fde047', size: 75, text: '夺下第一座基地!', maxAge: 1.5 });
+      this.pushAlert('🎉 黑狼矿谷已收复！你的第一座主城拔地而起，归顺工人已开始采金伐木（+180金/+100木）！', '#4ade80', hall.x, hall.y);
+      this.onSfx?.('levelup');
+      this.recomputeSupply(0);
+      return;
+    }
+
+    // Story Chapter 1: Destroying Warlord Citadel conquers Dawnspire City -> VICTORY!
+    if (this.map.isStoryTutorial && bDef.isCityKeep) {
+      this.matchEnded = true;
+      this.victory = true;
+      this.pushAlert('🏆 晨曦城已归顺你的旗帜！从此这里成为你的永久王权大本营！', '#fde047', b.x, b.y);
+      this.onSfx?.('victory');
+      return;
+    }
+
     if (b.team === 0 || b.team === 1) {
       this.recomputeSupply(b.team);
     }
@@ -2691,7 +3036,18 @@ export class RTSGame {
   }
 
   private checkMatchEnd(): void {
-    if (this.elapsedTime < 3) return;
+    if (this.elapsedTime < 3 || this.matchEnded) return;
+    if (this.map.isStoryTutorial) {
+      // Story tutorial ends on Protagonist Hero Death (handled immediately in handleUnitDeath)
+      // OR Warlord Citadel Destruction (handled immediately in onBuildingDestroyed)!
+      const citadelAlive = this.buildings.some((b) => b.alive && this.getBuildingDef(b.defId).isCityKeep);
+      if (!citadelAlive) {
+        this.matchEnded = true;
+        this.victory = true;
+        this.onSfx?.('victory');
+      }
+      return;
+    }
     const playerBuildings = this.buildings.some((b) => b.alive && b.team === 0);
     const enemyBuildings = this.buildings.some((b) => b.alive && b.team === 1);
     if (!enemyBuildings) {
@@ -2701,8 +3057,86 @@ export class RTSGame {
     } else if (!playerBuildings) {
       this.matchEnded = true;
       this.victory = false;
+      this.defeatReason = 'base_destroyed';
       this.onSfx?.('defeat');
     }
+  }
+
+  getCampaignQuests(): CampaignQuestStep[] {
+    if (!this.map.isStoryTutorial) return [];
+    const scoutsAlive = this.units.filter((u) => u.alive && u.zoneId === 'zone_scouts').length;
+    const scoutsDone = scoutsAlive === 0;
+
+    const myWorkers = this.units.filter((u) => u.alive && u.team === 0 && getUnitDef(u.defId).isWorker).length;
+    const myFighters = this.units.filter((u) => u.alive && u.team === 0 && !getUnitDef(u.defId).isWorker && !u.isIllusion).length;
+    const recruitDone = this.outpostCaptured || (myWorkers >= 1 && myFighters >= 4);
+
+    const outpostDone = this.outpostCaptured;
+
+    const hasBarracks = this.buildings.some(
+      (b) => b.alive && b.team === 0 && b.completed && (b.defId === 'h_barracks' || b.defId === 'o_barracks')
+    );
+    const growDone = outpostDone && (hasBarracks || myFighters >= 8);
+
+    const cityDone = !this.buildings.some((b) => b.alive && this.getBuildingDef(b.defId).isCityKeep);
+
+    return [
+      {
+        id: 'q1_scouts',
+        title: '1. 乱世试锋 · 清剿林道斥候',
+        detail: '左键框选英雄与战士，右键框选敌人自动集火消灭！',
+        hint: '提示：右键框选无敌人时会集结至框选中心点',
+        targetTileX: 20,
+        targetTileY: 48,
+        completed: scoutsDone,
+        progressText: `${3 - scoutsAlive}/3`,
+      },
+      {
+        id: 'q2_recruit',
+        title: '2. 招兵买马 · 扩充起义队伍',
+        detail: '点击流亡军帐，招募工人（不参与战斗）与更多战士。',
+        hint: '目标：至少拥有 1 名工人与 4 名战斗单位',
+        targetTileX: this.map.playerStart.tileX + 1,
+        targetTileY: this.map.playerStart.tileY + 1,
+        completed: recruitDone,
+        progressText: `工${myWorkers}/1 · 战${myFighters}/4`,
+      },
+      {
+        id: 'q3_outpost',
+        title: '3. 夺取首城 · 占领黑狼矿谷',
+        detail: '击败黑狼匪首并摧毁矿谷营寨，建立你的第一座主城与金矿！',
+        hint: '敌军仅限矿谷区域内防守，绝不会偷袭大后方',
+        targetTileX: 26,
+        targetTileY: 50,
+        completed: outpostDone,
+        progressText: outpostDone ? '已夺取' : '待夺取',
+      },
+      {
+        id: 'q4_grow',
+        title: '4. 屯田壮大 · 建造兵营扩军',
+        detail: '选中工人按 B 建造兵营与农舍，继续采金伐木壮大军团！',
+        hint: '可顺路在生命之泉回血、在乱世商队给英雄买药水',
+        targetTileX: 37,
+        targetTileY: 30,
+        completed: growDone,
+        progressText: hasBarracks ? '兵营已成' : `战力 ${myFighters}/8`,
+      },
+      {
+        id: 'q5_city',
+        title: '5. 终局攻城 · 攻陷晨曦旧城',
+        detail: '率军突破铁桥，击败铁腕督军并摧毁【军阀总督府】定鼎建国！',
+        hint: '⚠️ 主角英雄阵亡将直接失败，善用 Q/E/R/F 技能与血瓶！',
+        targetTileX: 53,
+        targetTileY: 11,
+        completed: cityDone,
+        progressText: cityDone ? '已光复' : '攻城中',
+      },
+    ];
+  }
+
+  getActiveQuestStep(): CampaignQuestStep | null {
+    const list = this.getCampaignQuests();
+    return list.find((q) => !q.completed) ?? null;
   }
 
   // ==========================================
@@ -2718,22 +3152,26 @@ export class RTSGame {
   }
 
   findNearestEnemyUnit(team: TeamId, x: number, y: number, maxRange: number, includeInvisible: boolean): UnitEntity | null {
-    let best: UnitEntity | null = null;
-    let bestD2 = maxRange * maxRange;
+    let bestCombat: UnitEntity | null = null;
+    let bestCombatD2 = maxRange * maxRange;
+    let bestAny: UnitEntity | null = null;
+    let bestAnyD2 = maxRange * maxRange;
     for (const u of this.units) {
       if (!u.alive || u.team === team || u.team === 3) continue;
-      // Neutral creeps don't aggro each other
       if (team === 2 && u.team === 2) continue;
       if (!includeInvisible && u.buffs.some((b) => b.invisible)) continue;
       const dx = u.x - x;
       const dy = u.y - y;
       const d2 = dx * dx + dy * dy;
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        best = u;
+      if (d2 >= bestAnyD2) continue;
+      bestAnyD2 = d2;
+      bestAny = u;
+      if (!getUnitDef(u.defId).isNonCombatant && d2 < bestCombatD2) {
+        bestCombatD2 = d2;
+        bestCombat = u;
       }
     }
-    return best;
+    return bestCombat ?? bestAny;
   }
 
   findNearestEnemyBuilding(team: TeamId, x: number, y: number, maxRange: number): BuildingEntity | null {

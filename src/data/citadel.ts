@@ -8,15 +8,66 @@ import type {
   ItemBonus,
   ItemRarity,
   MatchMetaBonuses,
+  MetaCapUnlocks,
+  ProtagonistClassId,
 } from '../types';
+
+export const PROTAGONIST_CLASSES: Record<
+  ProtagonistClassId,
+  {
+    id: ProtagonistClassId;
+    name: string;
+    title: string;
+    archetype: string;
+    badge: string;
+    color: string;
+    lore: string;
+    playstyle: string;
+    skillsPreview: string[];
+  }
+> = {
+  paladin: {
+    id: 'paladin',
+    name: '圣殿领主',
+    title: '亚瑟·晨光',
+    archetype: '力量近战 · 圣盾领袖',
+    badge: '🛡️',
+    color: '#3b82f6',
+    lore: '原王室近卫骑士团副统领。帝国崩塌后誓言护佑流民，手执晨光圣锤在乱世立旗建国。',
+    playstyle: '生存力最强，圣光术回血 + 无敌圣盾极难阵亡，专注光环大幅强化身旁所有战士护甲，新手最稳推荐！',
+    skillsPreview: ['[Q] 圣光术', '[E] 不屈圣盾', '[R] 统帅光环', '[F] 英灵降临'],
+  },
+  blademaster: {
+    id: 'blademaster',
+    name: '烈风剑圣',
+    title: '格罗姆·烈风',
+    archetype: '敏捷刺客 · 爆发先锋',
+    badge: '⚔️',
+    color: '#ef4444',
+    lore: '流浪东境的断刃浪客，厌倦了军阀鱼肉乡里。挥舞双刃长刀孤身切入敌阵，一刀定鼎战局。',
+    playstyle: '超高移速与单体爆发！疾风步隐身偷袭敌方弓手与首领，镜像分身抗伤，Lv.6 剑刃风暴一秒清场。',
+    skillsPreview: ['[Q] 疾风步', '[E] 镜像分身', '[R] 致命一击', '[F] 剑刃风暴'],
+  },
+  archmage: {
+    id: 'archmage',
+    name: '星穹大法师',
+    title: '艾瑞丝·星穹',
+    archetype: '智力法王 · 冰霜召唤',
+    badge: '🔮',
+    color: '#8b5cf6',
+    lore: '昔日皇家奥术塔首席学徒，携残存星辉典籍南下乱世。挥手招来暴风雪与水元素，以智谋统御千军。',
+    playstyle: '超强远程清群与召唤推进！暴风雪持续重创密集敌阵，召唤水元素协同抗线输出，辉煌光环永不断蓝。',
+    skillsPreview: ['[Q] 暴风雪', '[E] 召唤水元素', '[R] 辉煌光环', '[F] 群体传送'],
+  },
+};
 
 export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = {
   keep: {
     id: 'keep',
     name: '圣域领主堡',
     icon: '🏰',
-    description: '圣域领地的权力中枢。升级领主堡可提升所有其他建筑的最高等级，并增加远征开局黄金储备与领地每分钟税收。',
-    role: '领地核心 · 决定上限与税收',
+    description: '领地核心。升级领主堡可解锁更高战场人口上限与三本科技时代上限，并提高领地税收。',
+    role: '上限核心 · 人口与时代上限',
     maxLevel: 5,
     slotIndex: 0,
     mapX: 0.5,
@@ -26,14 +77,14 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 260, 520, 900, 1450],
     upgradeCostStone: [0, 150, 320, 580, 950],
     requireKeepLevel: [1, 1, 2, 3, 4],
-    effectSummary: (lv) => `远征开局黄金 +${lv * 60} · 税收 ${lv * 25}金/${lv * 12}石`,
+    effectSummary: (lv) => `战场人口上限 ${24 + lv * 14} · 科技上限 ${lv >= 2 ? '三本' : '二本'} · 税收 ${lv * 25}金/${lv * 12}石`,
   },
   hero_hall: {
     id: 'hero_hall',
     name: '英灵圣殿',
     icon: '👑',
-    description: '供奉并历练你麾下的四位传奇英雄。升级可提升远征时英雄经验获取速率，并允许英雄突破更高星阶！',
-    role: '英雄养成 · 升星与经验加成',
+    description: '英雄局外成长中枢！升级英灵圣殿可直接突破英雄局内等级上限（Lv.5→Lv.10，Lv.6解锁终极技）与技能等级上限！',
+    role: '英雄上限 · 局内等级与终极技解锁',
     maxLevel: 5,
     slotIndex: 1,
     mapX: 0.28,
@@ -43,14 +94,14 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 220, 440, 760, 1200],
     upgradeCostStone: [0, 130, 260, 460, 750],
     requireKeepLevel: [1, 1, 2, 3, 4],
-    effectSummary: (lv) => `英雄获取经验 +${lv * 14}% · 最高英雄星阶 ${Math.min(5, lv)}★`,
+    effectSummary: (lv) => `英雄局内等级上限 Lv.${Math.min(10, 4 + lv)} · 技能阶数上限 Lv.${lv >= 2 ? 3 : 2}`,
   },
   forge: {
     id: 'forge',
     name: '皇家锻造坊',
     icon: '⚒️',
-    description: '使用王冠金币与星辉精粹锻造、强化（+1~+5）英雄专属传世神装，大幅增强英雄在远征战场的初始战力！',
-    role: '装备锻造 · 强化与分解',
+    description: '锻造与强化英雄传世圣物，并随等级解锁英雄可携带入战的圣物槽位上限（1格→3格）！',
+    role: '圣物上限 · 锻造强化与槽位解锁',
     maxLevel: 5,
     slotIndex: 2,
     mapX: 0.72,
@@ -60,13 +111,13 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 240, 480, 820, 1300],
     upgradeCostStone: [0, 140, 290, 500, 800],
     requireKeepLevel: [1, 1, 2, 3, 4],
-    effectSummary: (lv) => `解锁更高史诗/传说锻造概率 · 最高强化 +${lv}`,
+    effectSummary: (lv) => `可携带圣物槽位 ${lv >= 4 ? 3 : lv >= 2 ? 2 : 1} 格 · 最高强化 +${lv}`,
   },
   academy: {
     id: 'academy',
     name: '奥术研究院',
     icon: '📘',
-    description: '研习跨越战局的永恒王国科技树，全面提升采集效率、建造速度、部队生命攻击与英雄成长。',
+    description: '研习跨越战局的永恒王国科技树，提升采集效率、建造速度与军团综合素质。',
     role: '永恒科技 · 三系王国天赋',
     maxLevel: 5,
     slotIndex: 3,
@@ -83,8 +134,8 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     id: 'war_camp',
     name: '皇家演武场',
     icon: '⚔️',
-    description: '操练圣光与血斧精锐军团。建造后远征开局即自带额外精锐护卫步兵，每级进一步强化全军血量与攻击！',
-    role: '军团强训 · 开局增援与全军增益',
+    description: '扩编常备军团编制！每级额外增加战场人口上限并强化全军生命与攻击。',
+    role: '军团上限 · 扩充人口与精锐强训',
     maxLevel: 5,
     slotIndex: 4,
     mapX: 0.76,
@@ -94,14 +145,14 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 260, 520, 880, 1380],
     upgradeCostStone: [0, 160, 320, 540, 860],
     requireKeepLevel: [1, 2, 3, 4, 5],
-    effectSummary: (lv) => `全军生命/攻击 +${lv * 5}% · 远征开局附赠 ${Math.min(3, Math.ceil(lv / 2))} 名精锐步兵`,
+    effectSummary: (lv) => `人口上限额外 +${lv * 4} · 全军血攻 +${lv * 4}%`,
   },
   market: {
     id: 'market',
     name: '炼金贸易集市',
     icon: '⚖️',
-    description: '繁荣的领地商业与矿脉补给站。大幅增加远征开局木材与黄金储备，并提高领地税收产出。',
-    role: '领地经济 · 开局资源与税收倍增',
+    description: '打通乱世商路，提高远征开局军饷储备与领地挂机税收。',
+    role: '领地经济 · 军饷补给与税收倍增',
     maxLevel: 5,
     slotIndex: 5,
     mapX: 0.42,
@@ -111,13 +162,13 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 200, 420, 720, 1150],
     upgradeCostStone: [0, 120, 250, 440, 700],
     requireKeepLevel: [1, 1, 2, 3, 4],
-    effectSummary: (lv) => `远征开局木材 +${lv * 45} · 税收产量 +${lv * 25}%`,
+    effectSummary: (lv) => `远征开局木材 +${lv * 40} · 税收产量 +${lv * 25}%`,
   },
   watchtower: {
     id: 'watchtower',
     name: '星辉哨堡',
     icon: '🗼',
-    description: '领地边疆的坚固石塔。提升远征中我方建筑建造速度与基础防御韧性。',
+    description: '提升前线工程效率，让工人建造基地与兵营更快成型。',
     role: '工程城防 · 建造提速',
     maxLevel: 5,
     slotIndex: 6,
@@ -134,8 +185,8 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     id: 'shrine',
     name: '远古祈愿祭坛',
     icon: '🌟',
-    description: '汇聚星辉灵力的远古圣坛。提高英雄远征起始等级，且每次领地征税附赠星辉精粹！',
-    role: '圣物祝福 · 英雄初始等级与精粹产出',
+    description: '汇聚乱世气运，进一步突破英雄等级上限并使领地税收额外产出星辉精粹！',
+    role: '气运上限 · 额外突破英雄等级与精粹产出',
     maxLevel: 5,
     slotIndex: 7,
     mapX: 0.5,
@@ -145,7 +196,7 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 340, 660, 1100, 1650],
     upgradeCostStone: [0, 200, 400, 680, 1050],
     requireKeepLevel: [2, 2, 3, 4, 5],
-    effectSummary: (lv) => `远征英雄开局 Lv.${1 + Math.floor((lv + 1) / 2)} · 税收额外 +${lv * 10} 精粹`,
+    effectSummary: (lv) => `英雄等级上限额外 +${Math.ceil(lv / 2)} · 税收额外 +${lv * 10} 精粹`,
   },
 };
 
@@ -166,7 +217,7 @@ export const CITADEL_TALENTS: CitadelTalentDef[] = [
     name: '高效采矿术',
     icon: '⛏️',
     branch: 'economy',
-    description: '农民采集金矿与伐木的效率永久提升。',
+    description: '工人采集金矿与伐木的效率永久提升。',
     maxLevel: 5,
     requireAcademyLevel: 1,
     costGold: [100, 180, 280, 420, 620],
@@ -179,20 +230,20 @@ export const CITADEL_TALENTS: CitadelTalentDef[] = [
     name: '远征军需库',
     icon: '💰',
     branch: 'economy',
-    description: '每次远征开局获得额外黄金与木材补给。',
+    description: '每次远征开局获得额外黄金与木材军饷。',
     maxLevel: 5,
     requireAcademyLevel: 1,
     costGold: [120, 210, 320, 480, 700],
     costEssence: [15, 30, 55, 85, 130],
-    valuePerLevel: 55,
-    unitLabel: ' 开局黄金 (+25木)',
+    valuePerLevel: 50,
+    unitLabel: ' 开局黄金 (+20木)',
   },
   {
     id: 't_fast_build',
     name: '皇家建筑学',
     icon: '🏗️',
     branch: 'economy',
-    description: '农夫与苦工建造与修理速度永久提升。',
+    description: '工人建造与修复建筑的速度永久提升。',
     maxLevel: 5,
     requireAcademyLevel: 2,
     costGold: [150, 250, 380, 550, 780],
@@ -205,33 +256,33 @@ export const CITADEL_TALENTS: CitadelTalentDef[] = [
     name: '钢铁战魂',
     icon: '🛡️',
     branch: 'military',
-    description: '远征中所有友方战斗单位最大生命值永久提升。',
+    description: '远征中所有友方战士最大生命值永久提升。',
     maxLevel: 5,
     requireAcademyLevel: 1,
     costGold: [130, 230, 360, 520, 760],
     costEssence: [20, 35, 60, 95, 140],
-    valuePerLevel: 6,
-    unitLabel: '% 部队生命',
+    valuePerLevel: 5,
+    unitLabel: '% 战士生命',
   },
   {
     id: 't_army_atk',
     name: '利刃统帅',
     icon: '⚔️',
     branch: 'military',
-    description: '远征中所有友方战斗单位攻击力永久提升。',
+    description: '远征中所有友方战士攻击力永久提升。',
     maxLevel: 5,
     requireAcademyLevel: 2,
     costGold: [150, 260, 400, 580, 840],
     costEssence: [25, 45, 75, 115, 165],
-    valuePerLevel: 6,
-    unitLabel: '% 部队攻击',
+    valuePerLevel: 5,
+    unitLabel: '% 战士攻击',
   },
   {
     id: 't_hero_xp',
     name: '贤者启迪',
     icon: '✨',
     branch: 'hero',
-    description: '英雄在战场中击杀野怪与敌军获得的经验值永久提升。',
+    description: '主角英雄在局内战斗中获得的经验值速率提升。',
     maxLevel: 5,
     requireAcademyLevel: 1,
     costGold: [120, 220, 350, 500, 720],
@@ -241,16 +292,16 @@ export const CITADEL_TALENTS: CitadelTalentDef[] = [
   },
   {
     id: 't_hero_power',
-    name: '传奇血脉',
+    name: '王者血脉',
     icon: '👑',
     branch: 'hero',
-    description: '远征中所有己方英雄基础攻击与生命大幅增长。',
+    description: '提升英雄生命与攻击成长潜力。',
     maxLevel: 5,
     requireAcademyLevel: 3,
     costGold: [200, 340, 520, 760, 1080],
     costEssence: [35, 60, 95, 140, 200],
-    valuePerLevel: 5,
-    unitLabel: ' 英雄全攻击 (+40血)',
+    valuePerLevel: 4,
+    unitLabel: ' 英雄攻击 (+35血)',
   },
 ];
 
@@ -402,19 +453,30 @@ export function createInitialCitadelState(): CitadelSaveState {
   };
   const starterAxe: ForgeGearInstance = {
     uid: 'starter_axe_1',
-    name: '血斧试炼战刃',
+    name: '烈风浪客太刀',
     slot: 'weapon',
     rarity: 'uncommon',
-    icon: '🪓',
+    icon: '⚔️',
     enhanceLevel: 0,
     baseBonuses: { attack: 7, agi: 2 },
     equippedByHeroId: 'blademaster',
   };
+  const starterStaff: ForgeGearInstance = {
+    uid: 'starter_staff_1',
+    name: '星穹学徒法杖',
+    slot: 'weapon',
+    rarity: 'uncommon',
+    icon: '🪄',
+    enhanceLevel: 0,
+    baseBonuses: { attack: 5, int: 3, maxMana: 35 },
+    equippedByHeroId: 'archmage',
+  };
 
   return {
-    version: 1,
+    version: 2,
     kingdomName: '晨曦圣域',
     selectedFaction: 'human',
+    protagonistClass: 'paladin',
     crownGold: 280,
     stone: 160,
     starEssence: 60,
@@ -435,12 +497,36 @@ export function createInitialCitadelState(): CitadelSaveState {
       blademaster: { heroId: 'blademaster', faction: 'orc', level: 1, xp: 0, xpToNext: 200, rank: 1, battlesPlayed: 0, totalKills: 0 },
       farseer: { heroId: 'farseer', faction: 'orc', level: 1, xp: 0, xpToNext: 200, rank: 1, battlesPlayed: 0, totalKills: 0 },
     },
-    gearBag: [starterSword, starterAxe],
+    gearBag: [starterSword, starterAxe, starterStaff],
     completedExpeditions: {},
     skirmishWins: 0,
     totalMatches: 0,
     lastClaimTime: Date.now(),
     soundMuted: false,
+  };
+}
+
+export function computeMetaCaps(state: CitadelSaveState): MetaCapUnlocks {
+  const keepLv = state.buildings.keep?.level ?? 1;
+  const heroHallLv = state.buildings.hero_hall?.built ? state.buildings.hero_hall.level : 1;
+  const forgeLv = state.buildings.forge?.built ? state.buildings.forge.level : 0;
+  const warCampLv = state.buildings.war_camp?.built ? state.buildings.war_camp.level : 0;
+  const shrineLv = state.buildings.shrine?.built ? state.buildings.shrine.level : 0;
+  const heroRank = state.heroes[state.protagonistClass]?.rank ?? 1;
+
+  // Meta growth primarily unlocks IN-MATCH CAPS!
+  const heroLevelCap = Math.min(10, 4 + heroHallLv + Math.max(0, heroRank - 1) + Math.ceil(shrineLv / 2));
+  const skillRankCap = heroHallLv >= 2 || heroRank >= 2 ? 3 : 2;
+  const armySupplyCap = Math.min(100, 24 + keepLv * 14 + warCampLv * 4);
+  const techTierCap: 1 | 2 | 3 = keepLv >= 2 ? 3 : 2;
+  const relicSlotCap = forgeLv >= 4 ? 3 : forgeLv >= 2 ? 2 : 1;
+
+  return {
+    heroLevelCap,
+    skillRankCap,
+    armySupplyCap,
+    techTierCap,
+    relicSlotCap,
   };
 }
 
@@ -475,7 +561,7 @@ export function computePendingTax(state: CitadelSaveState, now: number = Date.no
   const marketLv = state.buildings.market?.built ? state.buildings.market.level : 0;
   const shrineLv = state.buildings.shrine?.built ? state.buildings.shrine.level : 0;
   const marketMult = 1 + marketLv * 0.25;
-  const factor = Math.max(1, Math.min(24, elapsedMin / 5)); // At least 1 cycle when newly available if elapsed >= 1 min
+  const factor = Math.max(1, Math.min(24, elapsedMin / 5));
   if (elapsedMin < 1) return { gold: 0, stone: 0, essence: 0, minutes: 0 };
   return {
     gold: Math.round(keepLv * 18 * marketMult * factor),
@@ -486,58 +572,59 @@ export function computePendingTax(state: CitadelSaveState, now: number = Date.no
 }
 
 export function computeExpeditionBonuses(state: CitadelSaveState): MatchMetaBonuses {
+  const caps = computeMetaCaps(state);
   const keepLv = state.buildings.keep?.level ?? 1;
   const heroHallLv = state.buildings.hero_hall?.built ? state.buildings.hero_hall.level : 0;
   const warCampLv = state.buildings.war_camp?.built ? state.buildings.war_camp.level : 0;
   const marketLv = state.buildings.market?.built ? state.buildings.market.level : 0;
   const watchtowerLv = state.buildings.watchtower?.built ? state.buildings.watchtower.level : 0;
-  const shrineLv = state.buildings.shrine?.built ? state.buildings.shrine.level : 0;
 
   const t = (id: string) => state.talents[id] ?? 0;
 
-  const startGoldBonus = keepLv * 60 + t('t_war_chest') * 55;
-  const startLumberBonus = marketLv * 45 + t('t_war_chest') * 25;
+  const startGoldBonus = (keepLv - 1) * 60 + t('t_war_chest') * 50;
+  const startLumberBonus = marketLv * 40 + t('t_war_chest') * 20;
   const gatherSpeedMult = 1 + t('t_gold_mine') * 0.08;
   const buildSpeedMult = 1 + watchtowerLv * 0.1 + t('t_fast_build') * 0.09;
-  const unitHpMult = 1 + warCampLv * 0.05 + t('t_army_hp') * 0.06;
-  const unitAttackMult = 1 + warCampLv * 0.05 + t('t_army_atk') * 0.06;
-  const heroXpMult = 1 + heroHallLv * 0.14 + t('t_hero_xp') * 0.12;
-  const startingHeroLevel = 1 + (shrineLv > 0 ? Math.floor((shrineLv + 1) / 2) : 0);
-  const bonusFootmen = warCampLv > 0 ? Math.min(3, Math.ceil(warCampLv / 2)) : 0;
+  const unitHpMult = 1 + warCampLv * 0.04 + t('t_army_hp') * 0.05;
+  const unitAttackMult = 1 + warCampLv * 0.04 + t('t_army_atk') * 0.05;
+  const heroXpMult = 1 + heroHallLv * 0.1 + t('t_hero_xp') * 0.12;
+  const startingHeroLevel = 1; // Always level up inside battle up to caps.heroLevelCap!
+  const bonusFootmen = 0;
 
   const heroGearBonus: Record<string, ItemBonus> = {};
   for (const heroId of Object.keys(state.heroes)) {
     const h = state.heroes[heroId];
+    // Respect unlocked relicSlotCap!
+    const equippedGear = state.gearBag
+      .filter((g) => g.equippedByHeroId === heroId)
+      .slice(0, caps.relicSlotCap);
+
     const agg: ItemBonus = {
-      attack: (h.level - 1) * 2 + (h.rank - 1) * 5 + t('t_hero_power') * 5,
-      maxHp: (h.level - 1) * 22 + (h.rank - 1) * 55 + t('t_hero_power') * 40,
+      attack: (h.level - 1) * 1 + (h.rank - 1) * 4 + t('t_hero_power') * 4,
+      maxHp: (h.level - 1) * 15 + (h.rank - 1) * 40 + t('t_hero_power') * 35,
       armor: h.rank - 1,
-      maxMana: (h.level - 1) * 12,
-      str: h.rank - 1,
-      agi: h.rank - 1,
-      int: h.rank - 1,
+      maxMana: (h.level - 1) * 8,
     };
-    for (const gear of state.gearBag) {
-      if (gear.equippedByHeroId === heroId) {
-        const eff = getEffectiveGearBonuses(gear);
-        agg.attack = (agg.attack ?? 0) + (eff.attack ?? 0);
-        agg.armor = (agg.armor ?? 0) + (eff.armor ?? 0);
-        agg.maxHp = (agg.maxHp ?? 0) + (eff.maxHp ?? 0);
-        agg.maxMana = (agg.maxMana ?? 0) + (eff.maxMana ?? 0);
-        agg.str = (agg.str ?? 0) + (eff.str ?? 0);
-        agg.agi = (agg.agi ?? 0) + (eff.agi ?? 0);
-        agg.int = (agg.int ?? 0) + (eff.int ?? 0);
-        agg.moveSpeed = (agg.moveSpeed ?? 0) + (eff.moveSpeed ?? 0);
-        agg.attackSpeed = (agg.attackSpeed ?? 0) + (eff.attackSpeed ?? 0);
-        agg.hpRegen = (agg.hpRegen ?? 0) + (eff.hpRegen ?? 0);
-        agg.manaRegen = (agg.manaRegen ?? 0) + (eff.manaRegen ?? 0);
-        agg.lifesteal = Math.min(0.5, (agg.lifesteal ?? 0) + (eff.lifesteal ?? 0));
-      }
+    for (const gear of equippedGear) {
+      const eff = getEffectiveGearBonuses(gear);
+      agg.attack = (agg.attack ?? 0) + (eff.attack ?? 0);
+      agg.armor = (agg.armor ?? 0) + (eff.armor ?? 0);
+      agg.maxHp = (agg.maxHp ?? 0) + (eff.maxHp ?? 0);
+      agg.maxMana = (agg.maxMana ?? 0) + (eff.maxMana ?? 0);
+      agg.str = (agg.str ?? 0) + (eff.str ?? 0);
+      agg.agi = (agg.agi ?? 0) + (eff.agi ?? 0);
+      agg.int = (agg.int ?? 0) + (eff.int ?? 0);
+      agg.moveSpeed = (agg.moveSpeed ?? 0) + (eff.moveSpeed ?? 0);
+      agg.attackSpeed = (agg.attackSpeed ?? 0) + (eff.attackSpeed ?? 0);
+      agg.hpRegen = (agg.hpRegen ?? 0) + (eff.hpRegen ?? 0);
+      agg.manaRegen = (agg.manaRegen ?? 0) + (eff.manaRegen ?? 0);
+      agg.lifesteal = Math.min(0.5, (agg.lifesteal ?? 0) + (eff.lifesteal ?? 0));
     }
     heroGearBonus[heroId] = agg;
   }
 
   return {
+    caps,
     startGoldBonus,
     startLumberBonus,
     gatherSpeedMult,
@@ -553,6 +640,13 @@ export function computeExpeditionBonuses(state: CitadelSaveState): MatchMetaBonu
 
 export function neutralMetaBonuses(): MatchMetaBonuses {
   return {
+    caps: {
+      heroLevelCap: 10,
+      skillRankCap: 3,
+      armySupplyCap: 100,
+      techTierCap: 3,
+      relicSlotCap: 3,
+    },
     startGoldBonus: 0,
     startLumberBonus: 0,
     gatherSpeedMult: 1,

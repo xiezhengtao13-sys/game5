@@ -52,6 +52,7 @@ export class CrownfallApp {
       mode: cfg.mode,
       playerFaction: cfg.playerFaction,
       enemyFaction: cfg.enemyFaction,
+      protagonistClass: cfg.protagonistClass,
       difficulty: cfg.difficulty,
       metaBonuses,
       onSfx: this.sfx.play,
@@ -60,6 +61,7 @@ export class CrownfallApp {
     this.battleCtrl = new RTSBattleController(this.root, game, {
       onMatchFinish: (result) => applyMatchResultToCitadel(this.save, result),
       onExitToCitadel: () => this.showCitadelHub(),
+      onRestartMatch: () => this.startBattle(cfg),
       onToggleMute: this.toggleMute,
       isMuted: this.isMuted,
     });
