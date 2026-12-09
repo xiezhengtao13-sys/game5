@@ -45,6 +45,12 @@ export interface LaunchBattleConfig {
   difficulty: Difficulty;
 }
 
+const SKIRMISH_DIFF_NOTES: Record<Difficulty, string> = {
+  easy: '🌱 <b>简单</b>：电脑约 7 分钟后才首次进攻，部队规模小，不会资源加成。推荐第一次玩 RTS 的玩家。',
+  normal: '⚔️ <b>普通</b>：电脑约 4~5 分钟首次进攻，会练级打野、升级科技。熟悉操作后的标准挑战。',
+  hard: '🔥 <b>困难</b>：电脑享有采集加成，约 2.5 分钟即开始施压，兵力上限更高。',
+};
+
 export class CitadelHubController {
   private container: HTMLElement;
   private save: CitadelSaveState;
@@ -84,6 +90,8 @@ export class CitadelHubController {
     this.onToggleMute = callbacks.onToggleMute;
     this.isMuted = callbacks.isMuted;
     this.skirmishEnemyFaction = save.selectedFaction === 'human' ? 'orc' : 'human';
+    // First-timers start on Easy until they win a skirmish
+    this.skirmishDiff = save.skirmishWins > 0 ? 'normal' : 'easy';
     this.render();
     this.startCanvasLoop();
   }
@@ -921,6 +929,7 @@ export class CitadelHubController {
             </label>
             <button class="btn" id="btn-start-skirmish">🎮 开始经典遭遇战 (${fName})</button>
           </div>
+          <div id="sk-diff-note" class="sk-diff-note">${SKIRMISH_DIFF_NOTES[this.skirmishDiff]}</div>
         </div>
 
         <div style="display:flex;justify-content:flex-end">
@@ -967,6 +976,8 @@ export class CitadelHubController {
     });
     body.querySelector('#sk-diff')?.addEventListener('change', (e) => {
       this.skirmishDiff = (e.target as HTMLSelectElement).value as Difficulty;
+      const note = body.querySelector('#sk-diff-note');
+      if (note) note.innerHTML = SKIRMISH_DIFF_NOTES[this.skirmishDiff];
     });
 
     body.querySelector('#btn-start-skirmish')?.addEventListener('click', () => {

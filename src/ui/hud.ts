@@ -1,4 +1,4 @@
-import { ARMOR_TYPE_LABELS, ATTACK_TYPE_LABELS } from '../data/armor';
+import { ARMOR_TYPE_LABELS, ATTACK_TYPE_LABELS, describeMatchup } from '../data/armor';
 import { ITEMS, SHOP_CATALOG } from '../data/creeps';
 import { ABILITIES, BUILDINGS, FACTION_META, UNITS, UPGRADES } from '../data/factions';
 import { PROTAGONIST_CLASSES, RARITY_COLORS, RARITY_LABELS, getEffectiveGearBonuses } from '../data/citadel';
@@ -8,6 +8,8 @@ import type { RTSGame } from '../engine/game';
 import { RTSRenderer3D, type Camera3DState } from '../render/renderer3d';
 import { Portrait3DViewer } from '../render/turntable3d';
 import type { MatchResult, UnitEntity } from '../types';
+import type { GameSettings } from '../save/settings';
+import { Advisor } from './advisor';
 
 export interface BattleViewCallbacks {
   onMatchFinish: (result: MatchResult) => MatchResult;
@@ -15,7 +17,11 @@ export interface BattleViewCallbacks {
   onRestartMatch: () => void;
   onToggleMute: () => boolean;
   isMuted: () => boolean;
+  settings: GameSettings;
+  onSettingsChange: (patch: Partial<GameSettings>) => GameSettings;
 }
+
+type MenuPage = 'main' | 'settings' | 'confirm-restart' | 'confirm-quit';
 
 interface CommandButtonSpec {
   icon: string;
@@ -98,7 +104,17 @@ export class RTSBattleController {
   private questCollapsed = false;
   private currentCommands: CommandButtonSpec[] = [];
   private hudPointerDown = false;
-  private edgeScrollEnabled = true;
+  private get edgeScrollEnabled(): boolean {
+    return this.callbacks.settings.edgeScroll;
+  }
+  private menuOpen = false;
+  private menuPage: MenuPage = 'main';
+  private pausedBeforeMenu = false;
+  private menuEl!: HTMLElement;
+  private advisorEl!: HTMLElement;
+  private advisor!: Advisor;
+  private advisorHtml = '';
+  private lastSpaceAlertId = -1;
   private lastHtml = {
     topbar: '',
     heroDock: '',
@@ -118,6 +134,12 @@ export class RTSBattleController {
     if (this.storyIntroOpen) {
       this.game.paused = true;
     }
+    this.advisor = new Advisor(
+      game,
+      () => this.callbacks.settings.showTips,
+      (id) => this.callbacks.settings.seenTips.includes(id),
+      (id) => this.callbacks.onSettingsChange({ seenTips: [...this.callbacks.settings.seenTips, id] })
+    );
     this.mountDOM();
     // Debug handle for automated playtesting from the browser console
     (window as unknown as { __crownfall?: unknown }).__crownfall = { game, ctrl: this };
@@ -138,6 +160,7 @@ export class RTSBattleController {
         <div class="rts-alerts" id="rts-alerts"></div>
         <div id="rts-story-banner"></div>
         <div class="rts-squad-bar" id="rts-squad-bar"></div>
+        <div class="rts-advisor" id="rts-advisor"></div>
         <div class="rts-console">
           <div class="console-minimap">
             <canvas id="rts-minimap" width="196" height="196"></canvas>
@@ -156,6 +179,7 @@ export class RTSBattleController {
         </div>
         <div class="rts-tooltip" id="rts-tooltip" style="display:none"></div>
         <div id="rts-modal"></div>
+        <div id="rts-menu"></div>
       </div>
     `;
 
@@ -177,6 +201,8 @@ export class RTSBattleController {
     this.cmdGridEl = this.container.querySelector('#rts-cmd-grid')!;
     this.tooltipEl = this.container.querySelector('#rts-tooltip')!;
     this.modalEl = this.container.querySelector('#rts-modal')!;
+    this.menuEl = this.container.querySelector('#rts-menu')!;
+    this.advisorEl = this.container.querySelector('#rts-advisor')!;
 
     this.renderer = new RTSRenderer3D(this.canvas3d);
     this.portrait3d = new Portrait3DViewer(this.portraitCanvas);
@@ -330,6 +356,19 @@ export class RTSBattleController {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     if (this.resultShown) return;
+    if (e.key === 'F10') {
+      e.preventDefault();
+      if (this.menuOpen) this.closeMenu();
+      else this.openMenu();
+      return;
+    }
+    if (this.menuOpen) {
+      if (e.key === 'Escape') {
+        if (this.menuPage === 'main') this.closeMenu();
+        else this.renderMenu('main');
+      }
+      return;
+    }
     const key = e.key.toLowerCase();
     this.keysDown.add(key);
 
@@ -345,6 +384,8 @@ export class RTSBattleController {
       } else if (this.mode.kind !== 'normal') {
         this.mode = { kind: 'normal' };
         this.refreshHUD();
+      } else {
+        this.openMenu();
       }
       return;
     }
@@ -358,7 +399,14 @@ export class RTSBattleController {
 
     if (e.key === ' ') {
       e.preventDefault();
-      this.centerCameraOnHeroOrBase();
+      // Space: jump to the latest alert if it is fresh (attack, building done...), otherwise to the hero/base
+      const last = [...this.game.alerts].reverse().find((a) => a.x !== undefined && a.y !== undefined);
+      if (last && this.game.elapsedTime - last.time < 8 && this.lastSpaceAlertId !== last.id) {
+        this.lastSpaceAlertId = last.id;
+        this.centerCameraOn(last.x!, last.y!);
+      } else {
+        this.centerCameraOnHeroOrBase();
+      }
       return;
     }
 
@@ -942,6 +990,9 @@ export class RTSBattleController {
       }
     }
 
+    if (!this.storyIntroOpen) this.advisor.update();
+    this.renderAdvisor();
+
     if (this.game.matchEnded && !this.resultShown) {
       this.resultShown = true;
       this.showMatchEndModal();
@@ -995,7 +1046,8 @@ export class RTSBattleController {
   }
 
   private updateCameraPan(dt: number): void {
-    const panSpeed = 640 / this.cam.zoom;
+    if (this.menuOpen) return;
+    const panSpeed = (640 * this.callbacks.settings.scrollSpeed) / this.cam.zoom;
     let dx = 0;
     let dy = 0;
     if (this.keysDown.has('a') || this.keysDown.has('arrowleft')) dx -= 1;
@@ -1051,11 +1103,10 @@ export class RTSBattleController {
         <div class="res-pill" style="color:#4ade80;border-color:rgba(74,222,128,0.45)">🪵 ${Math.floor(pTeam.lumber)}</div>
         <div class="res-pill" style="color:${foodColor};border-color:${foodColor}">🍗 ${pTeam.foodUsed}/${pTeam.foodCap}</div>
         <button class="btn btn-ghost btn-sm" id="btn-speed">${this.game.gameSpeed}x</button>
-        <button class="btn btn-ghost btn-sm" id="btn-pause">${this.game.paused ? '▶' : '⏸'}</button>
-        <button class="btn btn-ghost btn-sm" id="btn-edge" title="边缘滚屏开关">🖱️${this.edgeScrollEnabled ? '开' : '关'}</button>
-        <button class="btn btn-ghost btn-sm" id="btn-mute">${this.callbacks.isMuted() ? '🔇' : '🔊'}</button>
-        <button class="btn btn-ghost btn-sm" id="btn-help">❔</button>
-        <button class="btn btn-danger btn-sm" id="btn-retreat">回圣域</button>
+        <button class="btn btn-ghost btn-sm" id="btn-pause" title="暂停 / 继续">${this.game.paused ? '▶' : '⏸'}</button>
+        <button class="btn btn-ghost btn-sm" id="btn-mute" title="静音">${this.callbacks.isMuted() ? '🔇' : '🔊'}</button>
+        <button class="btn btn-ghost btn-sm" id="btn-help" title="操作指南">❔</button>
+        <button class="btn btn-sm" id="btn-menu" title="游戏菜单 (Esc / F10)">☰ 菜单</button>
       </div>
     `;
     if (topbarHtml !== this.lastHtml.topbar) {
@@ -1069,10 +1120,6 @@ export class RTSBattleController {
         this.game.paused = !this.game.paused;
         this.refreshHUD();
       });
-      this.topbarEl.querySelector('#btn-edge')?.addEventListener('click', () => {
-        this.edgeScrollEnabled = !this.edgeScrollEnabled;
-        this.refreshHUD();
-      });
       this.topbarEl.querySelector('#btn-mute')?.addEventListener('click', () => {
         this.callbacks.onToggleMute();
         this.refreshHUD();
@@ -1081,8 +1128,9 @@ export class RTSBattleController {
         this.showHelpModal = !this.showHelpModal;
         this.renderHelpModal();
       });
-      this.topbarEl.querySelector('#btn-retreat')?.addEventListener('click', () => {
-        this.callbacks.onExitToCitadel();
+      this.topbarEl.querySelector('#btn-menu')?.addEventListener('click', () => {
+        if (this.menuOpen) this.closeMenu();
+        else this.openMenu();
       });
     }
 
@@ -1239,13 +1287,24 @@ export class RTSBattleController {
     }
 
     // 5. Alerts
+    // Alerts fade after a few seconds; those with a location can be clicked to jump there
     const alertsHtml = this.game.alerts
+      .filter((a) => this.game.elapsedTime - a.time < 7)
       .slice(-3)
-      .map((a) => `<div class="rts-alert-line" style="color:${a.color}">${a.text}</div>`)
+      .map(
+        (a) =>
+          `<div class="rts-alert-line ${a.x !== undefined ? 'jump' : ''}" data-alert-id="${a.id}" style="color:${a.color}">${a.text}${a.x !== undefined ? ' <span class="alert-jump">📍</span>' : ''}</div>`
+      )
       .join('');
     if (alertsHtml !== this.lastHtml.alerts) {
       this.lastHtml.alerts = alertsHtml;
       this.alertsEl.innerHTML = alertsHtml;
+      this.alertsEl.querySelectorAll<HTMLElement>('.rts-alert-line.jump').forEach((el) => {
+        el.addEventListener('click', () => {
+          const a = this.game.alerts.find((x) => x.id === Number(el.dataset.alertId));
+          if (a && a.x !== undefined && a.y !== undefined) this.centerCameraOn(a.x, a.y);
+        });
+      });
     }
 
     this.renderCenterPanel();
@@ -1337,6 +1396,7 @@ export class RTSBattleController {
             <span class="stat-chip">👟 ${Math.round(stats.moveSpeed)}</span>
             ${u.isHero ? `<span class="stat-chip" style="color:#fca5a5">力 ${stats.str}</span><span class="stat-chip" style="color:#86efac">敏 ${stats.agi}</span><span class="stat-chip" style="color:#93c5fd">智 ${stats.int}</span>` : ''}
           </div>
+          ${matchupLine(def)}
         </div>
         ${
           u.isHero
@@ -1763,7 +1823,7 @@ export class RTSBattleController {
             costText: `${gCost}g${lCost > 0 ? `/${lCost}w` : ''}`,
             disabled: !!lockedTier,
             tooltipTitle: `招募 ${uDef.name} (${gCost}金 ${lCost}木 · ${uDef.foodCost}人口)`,
-            tooltipBody: `${uDef.role}${lockedTier ? ` [需主城 ${uDef.requiresTier} 本]` : ''}`,
+            tooltipBody: `${uDef.role}${lockedTier ? ` <span style="color:#fca5a5">[需主城 ${uDef.requiresTier} 本]</span>` : ''}${unitStatsTooltip(uDef)}`,
             onClick: () => this.game.issueTrainUnit(selBuilding.id, uId),
           });
         }
@@ -1867,6 +1927,145 @@ export class RTSBattleController {
         });
       });
     }
+  }
+
+  private renderAdvisor(): void {
+    const tip = this.resultShown ? null : this.advisor.current;
+    const html = tip
+      ? `<div class="advisor-card ${tip.urgent ? 'urgent' : ''}">
+           <div class="advisor-head"><span class="advisor-icon">${tip.icon}</span><span class="advisor-title">${tip.title}</span><span class="advisor-tag">顾问</span></div>
+           <div class="advisor-text">${tip.text}</div>
+           <div class="advisor-actions">
+             ${tip.focus ? '<button class="btn btn-sm" data-adv="focus">📍 查看位置</button>' : ''}
+             <button class="btn btn-sm btn-primary" data-adv="ok">知道了</button>
+             <button class="advisor-off" data-adv="off">不再显示提示</button>
+           </div>
+         </div>`
+      : '';
+    if (html === this.advisorHtml) return;
+    this.advisorHtml = html;
+    this.advisorEl.innerHTML = html;
+    this.advisorEl.querySelectorAll<HTMLElement>('[data-adv]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const act = el.dataset.adv;
+        if (act === 'focus' && tip?.focus) {
+          this.centerCameraOn(tip.focus.x, tip.focus.y);
+          return;
+        }
+        if (act === 'off') {
+          this.callbacks.onSettingsChange({ showTips: false });
+          this.game.pushAlert('已关闭新手提示，可在 Esc 菜单 → 设置中重新开启', '#94a3b8');
+        }
+        this.advisor.dismiss();
+      });
+    });
+  }
+
+  // ==========================================
+  // GAME MENU (Esc / F10)
+  // ==========================================
+
+  private openMenu(): void {
+    if (this.resultShown || this.menuOpen) return;
+    this.menuOpen = true;
+    this.pausedBeforeMenu = this.game.paused;
+    this.game.paused = true;
+    this.mode = { kind: 'normal' };
+    this.keysDown.clear();
+    this.tooltipEl.style.display = 'none';
+    this.renderMenu('main');
+    this.refreshHUD();
+  }
+
+  private closeMenu(): void {
+    if (!this.menuOpen) return;
+    this.menuOpen = false;
+    this.game.paused = this.storyIntroOpen ? true : this.pausedBeforeMenu;
+    this.menuEl.innerHTML = '';
+    this.refreshHUD();
+  }
+
+  private renderMenu(page: MenuPage): void {
+    this.menuPage = page;
+    const st = this.callbacks.settings;
+    const g = this.game;
+    const mins = Math.floor(g.elapsedTime / 60);
+    const secs = Math.floor(g.elapsedTime % 60).toString().padStart(2, '0');
+    const diffLabel = { easy: '简单', normal: '普通', hard: '困难' }[g.difficulty];
+    let body = '';
+    if (page === 'main') {
+      body = `
+        <button class="menu-btn primary" data-menu="resume">▶ 继续游戏 <kbd>Esc</kbd></button>
+        <button class="menu-btn" data-menu="settings">⚙️ 设置</button>
+        <button class="menu-btn" data-menu="help">🎮 操作指南</button>
+        <button class="menu-btn" data-menu="restart">🔄 重新开始本局</button>
+        <button class="menu-btn danger" data-menu="quit">🏳️ 放弃本局，返回圣域</button>`;
+    } else if (page === 'settings') {
+      const pct = (v: number) => Math.round(v * 100);
+      body = `
+        <div class="menu-setting"><span>🔊 音效音量</span><input type="range" min="0" max="100" value="${pct(st.sfxVolume)}" data-set="sfxVolume"><b>${pct(st.sfxVolume)}%</b></div>
+        <div class="menu-setting"><span>🎵 音乐音量</span><input type="range" min="0" max="100" value="${pct(st.musicVolume)}" data-set="musicVolume"><b>${pct(st.musicVolume)}%</b></div>
+        <div class="menu-setting"><span>🎥 镜头速度</span><input type="range" min="50" max="200" step="10" value="${pct(st.scrollSpeed)}" data-set="scrollSpeed"><b>${pct(st.scrollSpeed)}%</b></div>
+        <label class="menu-check"><input type="checkbox" data-check="edgeScroll" ${st.edgeScroll ? 'checked' : ''}> 鼠标移到屏幕边缘时滚动镜头</label>
+        <label class="menu-check"><input type="checkbox" data-check="showTips" ${st.showTips ? 'checked' : ''}> 显示新手顾问提示</label>
+        <button class="menu-btn small" data-menu="reset-tips">↺ 重新显示所有提示（已看过 ${st.seenTips.length} 条）</button>
+        <button class="menu-btn" data-menu="main">← 返回</button>`;
+    } else if (page === 'confirm-restart') {
+      body = `
+        <p class="menu-note">重新开始会丢弃当前对局的全部进度，确定吗？</p>
+        <button class="menu-btn danger" data-menu="do-restart">🔄 确定重新开始</button>
+        <button class="menu-btn" data-menu="main">← 取消</button>`;
+    } else {
+      body = `
+        <p class="menu-note">放弃后本局不计胜负、不获得奖励，直接返回圣域。确定吗？</p>
+        <button class="menu-btn danger" data-menu="do-quit">🏳️ 确定放弃</button>
+        <button class="menu-btn" data-menu="main">← 取消</button>`;
+    }
+    this.menuEl.innerHTML = `
+      <div class="modal-backdrop menu-backdrop">
+        <div class="game-menu">
+          <div class="menu-title">${page === 'settings' ? '⚙️ 设置' : '⏸ 游戏已暂停'}</div>
+          <div class="menu-sub">${g.map.name} · ${diffLabel} · ⏱️ ${mins}:${secs}</div>
+          ${body}
+        </div>
+      </div>`;
+
+    this.menuEl.querySelectorAll<HTMLElement>('[data-menu]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const act = el.dataset.menu;
+        if (act === 'resume') this.closeMenu();
+        else if (act === 'settings' || act === 'main') this.renderMenu(act);
+        else if (act === 'help') {
+          this.closeMenu();
+          this.showHelpModal = true;
+          this.renderHelpModal();
+        } else if (act === 'restart') this.renderMenu('confirm-restart');
+        else if (act === 'quit') this.renderMenu('confirm-quit');
+        else if (act === 'do-restart') this.callbacks.onRestartMatch();
+        else if (act === 'do-quit') this.callbacks.onExitToCitadel();
+        else if (act === 'reset-tips') {
+          this.callbacks.onSettingsChange({ seenTips: [] });
+          this.renderMenu('settings');
+        }
+      });
+    });
+    this.menuEl.querySelectorAll<HTMLInputElement>('input[data-set]').forEach((el) => {
+      el.addEventListener('input', () => {
+        const v = Number(el.value) / 100;
+        this.callbacks.onSettingsChange({ [el.dataset.set as 'sfxVolume']: v });
+        const label = el.nextElementSibling;
+        if (label) label.textContent = `${el.value}%`;
+      });
+    });
+    this.menuEl.querySelectorAll<HTMLInputElement>('input[data-check]').forEach((el) => {
+      el.addEventListener('change', () => {
+        this.callbacks.onSettingsChange({ [el.dataset.check as 'edgeScroll']: el.checked });
+      });
+    });
+    // Clicking the dimmed backdrop resumes
+    this.menuEl.querySelector('.menu-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) this.closeMenu();
+    });
   }
 
   private renderHelpModal(): void {
@@ -2053,4 +2252,30 @@ function unitGlyph(def: ReturnType<typeof getUnitDef>): string {
   if (def.attackRange >= 150) return '🏹';
   if (def.moveSpeed >= 128) return '🐎';
   return '⚔️';
+}
+
+/** Stat block + counter summary appended to recruit tooltips. */
+function unitStatsTooltip(def: ReturnType<typeof getUnitDef>): string {
+  const ranged = def.attackRange > 80;
+  const dps = ((def.attackMin + def.attackMax) / 2 / Math.max(0.1, def.attackCooldown)).toFixed(1);
+  const combat = def.isNonCombatant
+    ? '<div class="tt-row">⛏️ 非战斗单位：采金、伐木、建造与修理</div>'
+    : `<div class="tt-row">⚔️ ${def.attackMin}-${def.attackMax} ${ATTACK_TYPE_LABELS[def.attackType]}（每秒约 ${dps}）· ${ranged ? `远程 ${def.attackRange}` : '近战'}${def.isFlying ? ' · ✈️ 飞行' : ''}</div>`;
+  return `
+    <div class="tt-stats">
+      <div class="tt-row">❤️ ${def.maxHp} 生命 · 🛡️ ${def.armor} ${ARMOR_TYPE_LABELS[def.armorType]} · 👟 ${def.moveSpeed}</div>
+      ${combat}
+      ${matchupLine(def)}
+    </div>`;
+}
+
+/** "Good against / weak against" line derived from the attack & armor tables. */
+function matchupLine(def: ReturnType<typeof getUnitDef>): string {
+  const m = describeMatchup(def.isNonCombatant ? undefined : def.attackType, def.armorType);
+  const parts: string[] = [];
+  if (m.strongVs.length) parts.push(`<span class="mu-good">✅ 克制 ${m.strongVs.join('、')}</span>`);
+  if (m.weakVs.length) parts.push(`<span class="mu-weak">➖ 难打 ${m.weakVs.join('、')}</span>`);
+  if (m.fears.length) parts.push(`<span class="mu-bad">⚠️ 怕 ${m.fears.join('、')}</span>`);
+  if (m.resists.length) parts.push(`<span class="mu-res">🛡️ 抗 ${m.resists.join('、')}</span>`);
+  return parts.length ? `<div class="matchup">${parts.join('')}</div>` : '';
 }

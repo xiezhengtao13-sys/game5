@@ -96,3 +96,32 @@ export function computeFinalDamage(
   const armorFactor = computeArmorFactor(armor);
   return Math.max(1, Math.round(rawDamage * typeMult * armorFactor));
 }
+
+const MATCHUP_ARMORS: ArmorType[] = ['unarmored', 'light', 'medium', 'heavy', 'fortified'];
+const MATCHUP_ATTACKS: AttackType[] = ['normal', 'pierce', 'siege', 'magic'];
+
+/** Plain-language counter summary for tooltips: what this unit hits hard / poorly, and what hurts it. */
+export function describeMatchup(attackType: AttackType | undefined, armorType: ArmorType): {
+  strongVs: string[];
+  weakVs: string[];
+  fears: string[];
+  resists: string[];
+} {
+  const strongVs: string[] = [];
+  const weakVs: string[] = [];
+  if (attackType) {
+    for (const a of MATCHUP_ARMORS) {
+      const m = DAMAGE_MULTIPLIERS[attackType][a];
+      if (m >= 1.5) strongVs.push(`${ARMOR_TYPE_LABELS[a]} ${Math.round(m * 100)}%`);
+      else if (m <= 0.75) weakVs.push(`${ARMOR_TYPE_LABELS[a]} ${Math.round(m * 100)}%`);
+    }
+  }
+  const fears: string[] = [];
+  const resists: string[] = [];
+  for (const t of MATCHUP_ATTACKS) {
+    const m = DAMAGE_MULTIPLIERS[t][armorType];
+    if (m >= 1.5) fears.push(`${ATTACK_TYPE_LABELS[t]} ${Math.round(m * 100)}%`);
+    else if (m <= 0.75) resists.push(`${ATTACK_TYPE_LABELS[t]} ${Math.round(m * 100)}%`);
+  }
+  return { strongVs, weakVs, fears, resists };
+}

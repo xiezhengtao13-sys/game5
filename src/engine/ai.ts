@@ -4,6 +4,13 @@ import { TILE_SIZE } from './fog';
 import { canLearnAbility } from './combat';
 import type { RTSGame } from './game';
 
+/** Attack pacing per difficulty: earliest first wave (seconds), first wave size and wave size cap. */
+export const AI_PACING: Record<Difficulty, { firstAttackSec: number; firstWave: number; waveCap: number }> = {
+  easy: { firstAttackSec: 420, firstWave: 4, waveCap: 10 },
+  normal: { firstAttackSec: 270, firstWave: 6, waveCap: 14 },
+  hard: { firstAttackSec: 150, firstWave: 7, waveCap: 18 },
+};
+
 export class RTSAI {
   private decisionTimer = 1.5;
   private attackWaveCount = 0;
@@ -382,20 +389,16 @@ export class RTSAI {
     }
 
     // 3. Decide between Creeping (early Hero leveling) and Attack Wave!
-    const waveSize =
-      this.difficulty === 'easy'
-        ? 5 + this.attackWaveCount * 2
-        : this.difficulty === 'normal'
-          ? 6 + this.attackWaveCount * 2
-          : 5 + this.attackWaveCount * 2;
-    const cappedWaveSize = Math.min(14, waveSize);
+    // Easy gives a new player ~7 minutes of peace and small waves; Hard pressures from ~2.5 minutes
+    const pacing = AI_PACING[this.difficulty];
+    const cappedWaveSize = Math.min(pacing.waveCap, pacing.firstWave + this.attackWaveCount * 2);
 
     const readyArmy = army.filter((u) => u.hp > u.maxHp * 0.35);
     // Units not already marching on the enemy base are available for a new wave
     const available = readyArmy.filter((u) => u.order.type !== 'attackMove' || !this.waveUnitIds.has(u.id));
 
     // Launch attack wave against the enemy base (wave count only grows when a new wave actually leaves)
-    if (available.length >= cappedWaveSize && game.elapsedTime > (this.difficulty === 'easy' ? 115 : 70)) {
+    if (available.length >= cappedWaveSize && game.elapsedTime > pacing.firstAttackSec) {
       const enemyTarget =
         game.buildings.find((b) => b.alive && b.team === foeTeam && BUILDINGS[b.defId]?.isTownHall) ??
         game.buildings.find((b) => b.alive && b.team === foeTeam && !BUILDINGS[b.defId]?.isWall);

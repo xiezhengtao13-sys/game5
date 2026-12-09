@@ -1014,6 +1014,24 @@ export class RTSRenderer3D {
     });
     ctx.closePath();
     ctx.stroke();
+
+    // Alert pings: expanding rings where something important just happened (attacks in red)
+    for (const a of game.alerts) {
+      if (a.x === undefined || a.y === undefined) continue;
+      const age = game.elapsedTime - a.time;
+      if (age < 0 || age > 4) continue;
+      const ax = a.x * scaleX;
+      const ay = a.y * scaleY;
+      const danger = a.color === '#ef4444' || a.color === '#f87171';
+      for (let k = 0; k < 2; k++) {
+        const ph = ((age * 1.4 + k * 0.5) % 1 + 1) % 1;
+        ctx.strokeStyle = danger ? `rgba(248, 113, 113, ${(1 - ph) * 0.95})` : `rgba(250, 204, 21, ${(1 - ph) * 0.8})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(ax, ay, 3 + ph * 14, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
   }
 }
 
