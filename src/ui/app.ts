@@ -55,6 +55,8 @@ export class CrownfallApp {
       onLaunchBattle: (cfg) => this.startBattle(cfg),
       onToggleMute: this.toggleMute,
       isMuted: this.isMuted,
+      settings: this.settings,
+      onSettingsChange: this.updateSettings,
     });
   }
 

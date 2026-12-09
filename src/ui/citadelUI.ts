@@ -1,3 +1,5 @@
+import type { GameSettings } from '../save/settings';
+import { bindSettingsPanel, settingsPanelHtml } from './settingsPanel';
 import {
   CITADEL_BUILDINGS,
   CITADEL_BUILDING_LIST,
@@ -45,6 +47,8 @@ export interface LaunchBattleConfig {
   difficulty: Difficulty;
 }
 
+const DIFF_LABELS: Record<Difficulty, string> = { easy: '简单', normal: '普通', hard: '困难' };
+
 const SKIRMISH_DIFF_NOTES: Record<Difficulty, string> = {
   easy: '🌱 <b>简单</b>：电脑约 7 分钟后才首次进攻，部队规模小，不会资源加成。推荐第一次玩 RTS 的玩家。',
   normal: '⚔️ <b>普通</b>：电脑约 4~5 分钟首次进攻，会练级打野、升级科技。熟悉操作后的标准挑战。',
@@ -57,6 +61,8 @@ export class CitadelHubController {
   private onLaunchBattle: (cfg: LaunchBattleConfig) => void;
   private onToggleMute: () => boolean;
   private isMuted: () => boolean;
+  private settings: GameSettings;
+  private onSettingsChange: (patch: Partial<GameSettings>) => void;
 
   private activeTab: CitadelTab = 'campaign';
   private selectedPlot: CitadelBuildingId = 'keep';
@@ -67,6 +73,8 @@ export class CitadelHubController {
   private skirmishMapId = SKIRMISH_MAPS[0].id;
   private skirmishEnemyFaction: FactionId = 'orc';
   private skirmishDiff: Difficulty = 'normal';
+  /** Relaxed expeditions face an enemy AI one step weaker (and pay the matching lower rewards). */
+  private expeditionRelaxed = true;
 
   private rafId = 0;
   private canvas: HTMLCanvasElement | null = null;
@@ -82,6 +90,8 @@ export class CitadelHubController {
       onLaunchBattle: (cfg: LaunchBattleConfig) => void;
       onToggleMute: () => boolean;
       isMuted: () => boolean;
+      settings: GameSettings;
+      onSettingsChange: (patch: Partial<GameSettings>) => void;
     }
   ) {
     this.container = container;
@@ -89,11 +99,42 @@ export class CitadelHubController {
     this.onLaunchBattle = callbacks.onLaunchBattle;
     this.onToggleMute = callbacks.onToggleMute;
     this.isMuted = callbacks.isMuted;
+    this.settings = callbacks.settings;
+    this.onSettingsChange = callbacks.onSettingsChange;
     this.skirmishEnemyFaction = save.selectedFaction === 'human' ? 'orc' : 'human';
     // First-timers start on Easy until they win a skirmish
     this.skirmishDiff = save.skirmishWins > 0 ? 'normal' : 'easy';
+    this.expeditionRelaxed = !save.completedExpeditions[EXPEDITION_MAPS[1].id];
     this.render();
     this.startCanvasLoop();
+  }
+
+  private expeditionDifficulty(map: MapDef): Difficulty {
+    if (!this.expeditionRelaxed || map.isStoryTutorial) return map.defaultDifficulty;
+    return map.defaultDifficulty === 'hard' ? 'normal' : 'easy';
+  }
+
+  /** Same settings panel as the in-battle menu, so players can set volume before their first match. */
+  private openSettings(): void {
+    this.container.querySelector('.hub-settings-layer')?.remove();
+    const layer = document.createElement('div');
+    layer.className = 'hub-settings-layer';
+    layer.innerHTML = `
+      <div class="modal-backdrop menu-backdrop">
+        <div class="game-menu">
+          <div class="menu-title">⚙️ 设置</div>
+          <div class="menu-sub">设置会自动保存，也可在对局中按 Esc 打开菜单修改</div>
+          ${settingsPanelHtml(this.settings)}
+          <button class="menu-btn primary" data-close>完成</button>
+        </div>
+      </div>`;
+    this.container.appendChild(layer);
+    bindSettingsPanel(layer, this.onSettingsChange, () => this.openSettings());
+    const close = () => layer.remove();
+    layer.querySelector('[data-close]')?.addEventListener('click', close);
+    layer.querySelector('.menu-backdrop')?.addEventListener('click', (e) => {
+      if (e.target === e.currentTarget) close();
+    });
   }
 
   destroy(): void {
@@ -178,7 +219,8 @@ export class CitadelHubController {
             <button class="btn btn-emerald btn-sm" id="btn-claim-tax" ${pendingTax.gold <= 0 ? 'disabled' : ''}>
               💰 征收领地税${pendingTax.gold > 0 ? ` (+${pendingTax.gold}金/${pendingTax.stone}石)` : ' (积蓄中)'}
             </button>
-            <button class="btn btn-ghost btn-sm" id="btn-hub-mute">${this.isMuted() ? '🔇' : '🔊'}</button>
+            <button class="btn btn-ghost btn-sm" id="btn-hub-mute" title="静音 / 取消静音">${this.isMuted() ? '🔇' : '🔊'}</button>
+            <button class="btn btn-ghost btn-sm" id="btn-hub-settings" title="音量、镜头与新手提示">⚙️ 设置</button>
           </div>
         </div>
 
@@ -242,6 +284,8 @@ export class CitadelHubController {
       this.onToggleMute();
       this.render();
     });
+
+    this.container.querySelector('#btn-hub-settings')?.addEventListener('click', () => this.openSettings());
 
     this.container.querySelector('#btn-quick-start')?.addEventListener('click', () => {
       const ch1 = EXPEDITION_MAPS[0];
@@ -871,7 +915,13 @@ export class CitadelHubController {
         <div class="panel-card">
           <div class="panel-title">
             <span>🛡️ 乱世建国远征战役（首章为完整新手引导：有限分区守军 · 夺基地 · 攻陷晨曦城！）</span>
-            <span class="stat-chip">领地战力：⚡ ${power}</span>
+            <span style="display:flex;gap:8px;align-items:center">
+              <span class="seg-toggle" title="轻松：敌军 AI 降低一档，奖励相应减少约 25%">
+                <button class="${this.expeditionRelaxed ? 'active' : ''}" data-exp-mode="relaxed">🌱 轻松</button>
+                <button class="${this.expeditionRelaxed ? '' : 'active'}" data-exp-mode="standard">⚔️ 标准</button>
+              </span>
+              <span class="stat-chip">领地战力：⚡ ${power}</span>
+            </span>
           </div>
           <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
             ${EXPEDITION_MAPS.map((m) => {
@@ -885,8 +935,15 @@ export class CitadelHubController {
                     <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : m.isStoryTutorial ? '⭐ 推荐首战' : '未通关'}</span>
                   </div>
                   <div style="font-size:11.5px;color:${readyColor};margin-bottom:6px">
-                    ${m.subtitle}
+                    ${m.subtitle}${m.isStoryTutorial ? '' : ` · 敌军 AI：<b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b>`}
                   </div>
+                  ${
+                    !m.isStoryTutorial && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
+                      ? '<div class="exp-hint">💡 建议先完成序章，熟悉操作后再来挑战</div>'
+                      : !rec && power < (m.recommendedPower ?? 0)
+                        ? '<div class="exp-hint">💡 战力低于推荐值：可先在「圣域城建」「英灵养成」中强化</div>'
+                        : ''
+                  }
                   <p class="panel-desc">${m.description}</p>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
                     <span class="stat-chip">👑 ${rew.crownGold}</span>
@@ -1002,7 +1059,20 @@ export class CitadelHubController {
           playerFaction: this.save.selectedFaction,
           enemyFaction: map.enemyFaction,
           protagonistClass: this.save.protagonistClass ?? 'paladin',
-          difficulty: map.defaultDifficulty,
+          difficulty: this.expeditionDifficulty(map),
+        });
+      });
+    });
+
+    body.querySelectorAll<HTMLElement>('[data-exp-mode]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.expeditionRelaxed = el.dataset.expMode === 'relaxed';
+        body.querySelectorAll<HTMLElement>('[data-exp-mode]').forEach((b) =>
+          b.classList.toggle('active', (b.dataset.expMode === 'relaxed') === this.expeditionRelaxed)
+        );
+        body.querySelectorAll<HTMLElement>('[data-exp-diff]').forEach((label) => {
+          const m = EXPEDITION_MAPS.find((x) => x.id === label.dataset.expDiff);
+          if (m) label.textContent = DIFF_LABELS[this.expeditionDifficulty(m)];
         });
       });
     });

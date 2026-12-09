@@ -11,6 +11,7 @@ import type { MatchResult, UnitEntity } from '../types';
 import type { GameSettings } from '../save/settings';
 import { Advisor } from './advisor';
 import { debriefRows, debriefTips } from './debrief';
+import { bindSettingsPanel, settingsPanelHtml } from './settingsPanel';
 
 export interface BattleViewCallbacks {
   onMatchFinish: (result: MatchResult) => MatchResult;
@@ -2010,14 +2011,7 @@ export class RTSBattleController {
         <button class="menu-btn" data-menu="restart">🔄 重新开始本局</button>
         <button class="menu-btn danger" data-menu="quit">🏳️ 放弃本局，返回圣域</button>`;
     } else if (page === 'settings') {
-      const pct = (v: number) => Math.round(v * 100);
-      body = `
-        <div class="menu-setting"><span>🔊 音效音量</span><input type="range" min="0" max="100" value="${pct(st.sfxVolume)}" data-set="sfxVolume"><b>${pct(st.sfxVolume)}%</b></div>
-        <div class="menu-setting"><span>🎵 音乐音量</span><input type="range" min="0" max="100" value="${pct(st.musicVolume)}" data-set="musicVolume"><b>${pct(st.musicVolume)}%</b></div>
-        <div class="menu-setting"><span>🎥 镜头速度</span><input type="range" min="50" max="200" step="10" value="${pct(st.scrollSpeed)}" data-set="scrollSpeed"><b>${pct(st.scrollSpeed)}%</b></div>
-        <label class="menu-check"><input type="checkbox" data-check="edgeScroll" ${st.edgeScroll ? 'checked' : ''}> 鼠标移到屏幕边缘时滚动镜头</label>
-        <label class="menu-check"><input type="checkbox" data-check="showTips" ${st.showTips ? 'checked' : ''}> 显示新手顾问提示</label>
-        <button class="menu-btn small" data-menu="reset-tips">↺ 重新显示所有提示（已看过 ${st.seenTips.length} 条）</button>
+      body = `${settingsPanelHtml(st)}
         <button class="menu-btn" data-menu="main">← 返回</button>`;
     } else if (page === 'confirm-restart') {
       body = `
@@ -2052,25 +2046,9 @@ export class RTSBattleController {
         else if (act === 'quit') this.renderMenu('confirm-quit');
         else if (act === 'do-restart') this.callbacks.onRestartMatch();
         else if (act === 'do-quit') this.callbacks.onExitToCitadel();
-        else if (act === 'reset-tips') {
-          this.callbacks.onSettingsChange({ seenTips: [] });
-          this.renderMenu('settings');
-        }
       });
     });
-    this.menuEl.querySelectorAll<HTMLInputElement>('input[data-set]').forEach((el) => {
-      el.addEventListener('input', () => {
-        const v = Number(el.value) / 100;
-        this.callbacks.onSettingsChange({ [el.dataset.set as 'sfxVolume']: v });
-        const label = el.nextElementSibling;
-        if (label) label.textContent = `${el.value}%`;
-      });
-    });
-    this.menuEl.querySelectorAll<HTMLInputElement>('input[data-check]').forEach((el) => {
-      el.addEventListener('change', () => {
-        this.callbacks.onSettingsChange({ [el.dataset.check as 'edgeScroll']: el.checked });
-      });
-    });
+    bindSettingsPanel(this.menuEl, this.callbacks.onSettingsChange, () => this.renderMenu('settings'));
     // Clicking the dimmed backdrop resumes
     this.menuEl.querySelector('.menu-backdrop')?.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) this.closeMenu();

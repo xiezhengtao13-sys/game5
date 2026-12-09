@@ -1,0 +1,35 @@
+import type { GameSettings } from '../save/settings';
+
+/** Settings controls shared by the in-battle menu and the citadel hub. */
+export function settingsPanelHtml(st: GameSettings): string {
+  const pct = (v: number) => Math.round(v * 100);
+  return `
+    <div class="menu-setting"><span>🔊 音效音量</span><input type="range" min="0" max="100" value="${pct(st.sfxVolume)}" data-set="sfxVolume"><b>${pct(st.sfxVolume)}%</b></div>
+    <div class="menu-setting"><span>🎵 音乐音量</span><input type="range" min="0" max="100" value="${pct(st.musicVolume)}" data-set="musicVolume"><b>${pct(st.musicVolume)}%</b></div>
+    <div class="menu-setting"><span>🎥 镜头速度</span><input type="range" min="50" max="200" step="10" value="${pct(st.scrollSpeed)}" data-set="scrollSpeed"><b>${pct(st.scrollSpeed)}%</b></div>
+    <label class="menu-check"><input type="checkbox" data-check="edgeScroll" ${st.edgeScroll ? 'checked' : ''}> 鼠标移到屏幕边缘时滚动镜头</label>
+    <label class="menu-check"><input type="checkbox" data-check="showTips" ${st.showTips ? 'checked' : ''}> 显示新手顾问提示</label>
+    <button class="menu-btn small" data-reset-tips>↺ 重新显示所有提示（已看过 ${st.seenTips.length} 条）</button>`;
+}
+
+/** Wires the controls rendered by `settingsPanelHtml` inside `root`. */
+export function bindSettingsPanel(
+  root: HTMLElement,
+  onChange: (patch: Partial<GameSettings>) => void,
+  rerender: () => void
+): void {
+  root.querySelectorAll<HTMLInputElement>('input[data-set]').forEach((el) => {
+    el.addEventListener('input', () => {
+      onChange({ [el.dataset.set as 'sfxVolume']: Number(el.value) / 100 });
+      const label = el.nextElementSibling;
+      if (label) label.textContent = `${el.value}%`;
+    });
+  });
+  root.querySelectorAll<HTMLInputElement>('input[data-check]').forEach((el) => {
+    el.addEventListener('change', () => onChange({ [el.dataset.check as 'edgeScroll']: el.checked }));
+  });
+  root.querySelector('[data-reset-tips]')?.addEventListener('click', () => {
+    onChange({ seenTips: [] });
+    rerender();
+  });
+}

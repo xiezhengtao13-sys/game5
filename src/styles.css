@@ -1320,3 +1320,38 @@ kbd {
   line-height: 1.7;
   color: #e2e8f0;
 }
+
+.exp-hint {
+  margin: -2px 0 8px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.08);
+  border: 1px solid rgba(251, 191, 36, 0.22);
+}
+
+.seg-toggle {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
+.seg-toggle button {
+  padding: 4px 12px;
+  border: 0;
+  border-radius: 6px;
+  font: 600 12px/1.4 var(--font-ui);
+  color: #94a3b8;
+  background: transparent;
+  cursor: pointer;
+}
+
+.seg-toggle button:hover { color: #e2e8f0; }
+
+.seg-toggle button.active {
+  color: #1c1206;
+  background: linear-gradient(180deg, #fcd34d, #d97706);
+}
