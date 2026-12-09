@@ -955,7 +955,7 @@ export class CitadelHubController {
                     <span class="stat-chip">✨ ${rew.starEssence}</span>
                     <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 必掉${RARITY_LABELS[rew.guaranteedRarity]}圣物</span>
                   </div>
-                  <button class="btn ${m.isStoryTutorial ? 'btn-primary' : ''}" style="width:100%" data-launch-exp="${m.id}">
+                  <button class="btn ${m.isStoryTutorial ? 'btn-primary' : ''} ${m.isStoryTutorial && !rec ? 'pulse-cta' : ''}" style="width:100%" data-launch-exp="${m.id}">
                     ${PROTAGONIST_CLASSES[pickedCls].badge} 出征
                   </button>
                 </div>
