@@ -128,7 +128,7 @@ export const CITADEL_BUILDINGS: Record<CitadelBuildingId, CitadelBuildingDef> = 
     upgradeCostGold: [0, 250, 500, 850, 1350],
     upgradeCostStone: [0, 150, 300, 520, 840],
     requireKeepLevel: [1, 2, 3, 4, 5],
-    effectSummary: (lv) => `解锁 Lv.${lv} 阶级王国天赋研发`,
+    effectSummary: (lv) => `天赋研究等级 Lv.${lv}`,
   },
   war_camp: {
     id: 'war_camp',

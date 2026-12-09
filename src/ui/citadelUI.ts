@@ -21,6 +21,7 @@ import {
 import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
 import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
 import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
+import { portraitIcon } from '../render/iconSnapshots';
 import { Citadel3DView } from '../render/citadel3d';
 import { drawMapPreview } from '../render/mapPreview';
 import type { SfxCallback } from '../engine/game';
@@ -57,6 +58,35 @@ const SKIRMISH_DIFF_NOTES: Record<Difficulty, string> = {
   normal: '⚔️ <b>普通</b>：电脑约 4~5 分钟首次进攻，会练级打野、升级科技。熟悉操作后的标准挑战。',
   hard: '🔥 <b>困难</b>：电脑享有采集加成，约 2.5 分钟即开始施压，兵力上限更高。',
 };
+
+/**
+ * Turns two effect summaries ("人口上限 38 · 科技上限 二本") into rows of
+ * "label  current → next", so an upgrade reads as numbers rather than sentences.
+ */
+function effectRows(cur: string | null, next: string | null): string {
+  const curParts = cur ? cur.split(' · ') : [];
+  const nextParts = next ? next.split(' · ') : [];
+  const n = Math.max(curParts.length, nextParts.length);
+  const rows: string[] = [];
+  // "税收额外 +10 精粹" → ["税收额外", "+10 精粹"]: the value starts at the first number-ish token
+  const split = (t: string): [string, string] => {
+    const m = /^(.*?)\s*((?:[+＋]|Lv\.)?[\d一二三四五].*)$/.exec(t);
+    return m ? [m[1], m[2]] : ['', t];
+  };
+  for (let i = 0; i < n; i++) {
+    const [ka, va] = curParts[i] ? split(curParts[i]) : ['', ''];
+    const [kb, vb] = nextParts[i] ? split(nextParts[i]) : ['', ''];
+    const label = ka || kb;
+    const changed = va !== vb;
+    rows.push(`
+      <div class="fx-row">
+        <span class="fx-k">${label}</span>
+        ${va ? `<span class="fx-v">${va}</span>` : ''}
+        ${vb && changed ? `${va ? '<span class="fx-arrow">➜</span>' : ''}<span class="fx-n">${vb}</span>` : ''}
+      </div>`);
+  }
+  return `<div class="fx-rows">${rows.join('')}</div>`;
+}
 
 export class CitadelHubController {
   private container: HTMLElement;
@@ -526,49 +556,38 @@ export class CitadelHubController {
 
       <div class="citadel-side">
         <div class="panel-card gold-border">
-          <div class="panel-title">
+          <div class="panel-title" title="${def.description}">
             <span>${def.icon} ${def.name}</span>
-            <span class="stat-chip">${st.built ? `Lv.${st.level} / ${def.maxLevel}` : '未建造'}</span>
+            <span class="lv-pips" title="${st.built ? `Lv.${st.level} / ${def.maxLevel}` : '未建造'}">${Array.from({ length: def.maxLevel }, (_, i) => `<i class="${i < (st.built ? st.level : 0) ? 'on' : ''}"></i>`).join('')}</span>
           </div>
-          <div style="font-size:11.5px;color:#7dd3fc;margin-bottom:6px">${def.role}</div>
-          <p class="panel-desc">${def.description}</p>
+          <div style="font-size:11.5px;color:#7dd3fc;margin-bottom:8px">${def.role}</div>
 
-          <div class="panel-card" style="background:rgba(10,14,24,0.75);margin-bottom:10px;padding:10px">
-            <div style="font-size:13px;font-weight:700;color:${st.built ? '#4ade80' : '#94a3b8'}">
-              ${st.built ? def.effectSummary(st.level) : '未建造'}
-            </div>
-            ${
-              !isMax
-                ? `<div style="font-size:12px;color:#fde68a;margin-top:8px">
-                     ⬆️ Lv.${nextLv}：<b>${def.effectSummary(nextLv)}</b>
-                   </div>`
-                : `<div style="font-size:12px;color:#fbbf24;margin-top:8px">🌟 已满级</div>`
-            }
-          </div>
+          ${effectRows(st.built ? def.effectSummary(st.level) : null, isMax ? null : def.effectSummary(nextLv))}
 
           ${
             !isMax
-              ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
-                   <span class="stat-chip" style="color:${this.save.crownGold >= goldCost ? '#fde68a' : '#f87171'}">👑 ${goldCost} 金币</span>
-                   <span class="stat-chip" style="color:${this.save.stone >= stoneCost ? '#e2e8f0' : '#f87171'}">🪨 ${stoneCost} 石材</span>
-                   ${keepLv < reqKeep ? `<span class="stat-chip" style="color:#f87171">需领主堡 Lv.${reqKeep}</span>` : ''}
-                 </div>
-                 <button class="btn" style="width:100%" id="btn-build-upgrade" ${!canAfford ? 'disabled' : ''}>
-                   ${st.built ? `⬆️ 升级至 Lv.${nextLv}` : `🏗️ 立即建造 ${def.name}`}
-                 </button>`
-              : ''
+              ? `<button class="btn ${canAfford ? 'btn-primary' : ''} build-cta" id="btn-build-upgrade" ${!canAfford ? 'disabled' : ''}>
+                   <span>${st.built ? `⬆️ 升级 Lv.${nextLv}` : '🏗️ 建造'}</span>
+                   <span class="cta-cost">
+                     <b class="${this.save.crownGold >= goldCost ? '' : 'short'}">👑 ${goldCost}</b>
+                     <b class="${this.save.stone >= stoneCost ? '' : 'short'}">🪨 ${stoneCost}</b>
+                   </span>
+                 </button>
+                 ${keepLv < reqKeep ? `<button class="btn btn-ghost btn-sm need-keep" data-goto-plot="keep">🔒 需领主堡 Lv.${reqKeep} →</button>` : ''}`
+              : `<div class="max-badge">🌟 已满级</div>`
           }
         </div>
 
         <div class="panel-card">
-          <div class="panel-title" style="font-size:14px">📜 建筑</div>
+          <div class="panel-title" style="font-size:14px">🏰 建筑</div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
             ${CITADEL_BUILDING_LIST.map((id) => {
               const bDef = CITADEL_BUILDINGS[id];
               const bSt = this.save.buildings[id];
               return `
-                <button class="btn btn-ghost btn-sm" style="text-align:left;border-color:${id === this.selectedPlot ? '#fbbf24' : ''}" data-select-plot="${id}">
-                  ${bDef.icon} ${bDef.name} <span style="float:right;color:${bSt.built ? '#4ade80' : '#fbbf24'}">${bSt.built ? `Lv.${bSt.level}` : '空地'}</span>
+                <button class="plot-btn ${id === this.selectedPlot ? 'active' : ''} ${bSt.built ? '' : 'empty'}" data-select-plot="${id}" title="${bDef.role}">
+                  <span>${bDef.icon} ${bDef.name}</span>
+                  <b class="${this.canAffordPlot(id) ? 'can' : ''}">${bSt.built ? `Lv.${bSt.level}` : '＋'}</b>
                 </button>
               `;
             }).join('')}
@@ -578,12 +597,12 @@ export class CitadelHubController {
         <div class="panel-card">
           <div class="panel-title" style="font-size:14px">🔓 对局上限</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            <span class="stat-chip" style="border-color:#facc15;color:#fef08a">👑 英雄等级上限 Lv.${bonuses.caps.heroLevelCap}/10</span>
-            <span class="stat-chip" style="border-color:#38bdf8;color:#7dd3fc">✨ 技能阶数上限 Lv.${bonuses.caps.skillRankCap}/3</span>
-            <span class="stat-chip" style="border-color:#4ade80;color:#86efac">🍗 战场人口上限 ${bonuses.caps.armySupplyCap}</span>
-            <span class="stat-chip">🏰 科技上限 ${bonuses.caps.techTierCap}本</span>
-            <span class="stat-chip">🎒 圣物槽上限 ${bonuses.caps.relicSlotCap}/3格</span>
-            <span class="stat-chip">🪙 军饷 +${bonuses.startGoldBonus}金/${bonuses.startLumberBonus}木</span>
+            <span class="stat-chip" title="英雄局内等级上限" style="border-color:#facc15;color:#fef08a">👑 Lv.${bonuses.caps.heroLevelCap}<small>/10</small></span>
+            <span class="stat-chip" title="技能阶数上限" style="border-color:#38bdf8;color:#7dd3fc">✨ ${bonuses.caps.skillRankCap}<small>/3 阶</small></span>
+            <span class="stat-chip" title="战场人口上限" style="border-color:#4ade80;color:#86efac">🍗 ${bonuses.caps.armySupplyCap}</span>
+            <span class="stat-chip" title="科技上限">🏰 ${bonuses.caps.techTierCap}本</span>
+            <span class="stat-chip" title="圣物槽位">🎒 ${bonuses.caps.relicSlotCap}<small>/3</small></span>
+            <span class="stat-chip" title="远征开局额外军饷">🪙 +${bonuses.startGoldBonus}<small>金</small> +${bonuses.startLumberBonus}<small>木</small></span>
           </div>
         </div>
       </div>
@@ -671,13 +690,12 @@ export class CitadelHubController {
             const hd = UNITS[id];
             const active = id === this.selectedHeroId;
             return `
-              <button class="panel-card ${active ? 'gold-border' : ''}" style="text-align:left;cursor:pointer" data-pick-hero="${id}" title="${hd.role}">
-                <div style="display:flex;justify-content:space-between;align-items:center">
-                  <span style="font-weight:800;font-size:14px;color:${active ? '#fde047' : '#f1f5f9'}">${hd.name} · ${hd.title}</span>
-                  <span class="stat-chip">${hd.faction === 'human' ? '人族' : '兽族'}</span>
-                </div>
-                <div style="font-size:12px;color:#fbbf24;margin-top:4px">
-                  ${'★'.repeat(hm.rank)}${'☆'.repeat(5 - hm.rank)} · 养成 Lv.${hm.level}
+              <button class="class-card hero-pick ${active ? 'active' : ''}" data-pick-hero="${id}" title="${hd.role}">
+                ${portraitIcon('unit', id, `<span class="cc-badge">${hd.faction === 'human' ? '🛡️' : '🪓'}</span>`, 'cc-portrait')}
+                <div class="cc-info">
+                  <div class="cc-name">${hd.name}<span class="cc-lv">Lv.${hm.level}</span></div>
+                  <div class="cc-arch">${hd.title}</div>
+                  <div class="cc-stars">${'★'.repeat(hm.rank)}<span>${'☆'.repeat(5 - hm.rank)}</span></div>
                 </div>
               </button>
             `;
@@ -1083,19 +1101,21 @@ export class CitadelHubController {
                 <div class="panel-card exp-card ${isNext || rec ? 'gold-border' : ''} ${isNext ? 'exp-next' : ''}" title="${m.description}">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
                     <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
-                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : isNext ? (m.isStoryTutorial ? '⭐ 推荐首战' : '⭐ 下一章') : '未通关'}</span>
+                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : isNext ? (m.isStoryTutorial ? '⭐ 推荐首战' : '⭐ 下一章') : ''}</span>
                   </div>
                   <div class="exp-body">
                   <canvas class="map-thumb" data-map-preview="${m.id}" title="蓝：你 · 红：敌军 · 黄：金矿"></canvas>
                   <div style="flex:1;min-width:0">
-                  <div style="font-size:11.5px;color:${readyColor};margin-bottom:6px">
-                    ${m.subtitle}${m.isStoryTutorial ? '' : ` · 敌军 AI：<b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b>`}
+                  <div class="exp-tags">
+                    <span class="exp-theme">${m.subtitle.split('·').pop()!.trim()}</span>
+                    ${m.isStoryTutorial ? '' : `<span class="stat-chip" style="color:${readyColor}" title="推荐战力 ${m.recommendedPower ?? 100}（当前 ${power}）">⚡ ${m.recommendedPower ?? 100}</span>
+                    <span class="stat-chip" title="敌军 AI">🤖 <b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b></span>`}
                   </div>
                   ${
                     m.expeditionIndex === 2 && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
                       ? '<div class="exp-hint">💡 建议先完成序章</div>'
                       : this.save.completedExpeditions[EXPEDITION_MAPS[0].id] && !rec && power < (m.recommendedPower ?? 0)
-                        ? '<div class="exp-hint">💡 战力偏低：可先强化领地与英雄</div>'
+                        ? '<div class="exp-hint">💡 战力偏低 · 先强化领地与英雄</div>'
                         : ''
                   }
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
@@ -1163,14 +1183,19 @@ export class CitadelHubController {
           const active = cid === pickedCls;
           const hm = this.save.heroes[cid];
           return `
-            <button class="panel-card ${active ? 'gold-border' : ''}" data-pick-class="${cid}" title="${c.playstyle}" style="text-align:left;cursor:pointer;background:${active ? 'rgba(180,83,9,0.2)' : 'rgba(15,23,42,0.75)'}">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                <span style="font-size:15px;font-weight:900;color:${active ? '#fde047' : '#f1f5f9'}">${c.badge} ${c.name}</span>
-                <span class="stat-chip" style="color:${active ? '#4ade80' : '#94a3b8'}">${active ? '✓' : ''} Lv.${hm?.level ?? 1}</span>
-              </div>
-              <div style="font-size:11.5px;color:#7dd3fc;margin-bottom:5px">${c.title} · ${c.archetype}</div>
-              <div style="display:flex;gap:4px;flex-wrap:wrap">
-                ${c.skillsPreview.map((s) => `<span class="stat-chip" style="font-size:10.5px">${s}</span>`).join('')}
+            <button class="class-card ${active ? 'active' : ''}" data-pick-class="${cid}" title="${c.playstyle}">
+              ${portraitIcon('unit', cid, `<span class="cc-badge">${c.badge}</span>`, 'cc-portrait')}
+              <div class="cc-info">
+                <div class="cc-name">${c.name}<span class="cc-lv">${active ? '✓ ' : ''}Lv.${hm?.level ?? 1}</span></div>
+                <div class="cc-arch">${c.archetype}</div>
+                <div class="cc-skills">
+                  ${(UNITS[cid]?.abilities ?? [])
+                    .map((abId) => {
+                      const ab = ABILITIES[abId];
+                      return ab ? `<i class="${ab.isUltimate ? 'ult' : ''}" title="[${ab.hotkey}] ${ab.name}：${ab.description}">${ab.icon}</i>` : '';
+                    })
+                    .join('')}
+                </div>
               </div>
             </button>
           `;
