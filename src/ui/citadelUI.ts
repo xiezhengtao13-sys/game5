@@ -720,10 +720,10 @@ export class CitadelHubController {
 
           <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-bottom:12px">
             <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <span class="stat-chip">❤️ 远征生命加成 +${(heroMeta.level - 1) * 22 + (heroMeta.rank - 1) * 55}</span>
-              <span class="stat-chip">⚔️ 远征攻击加成 +${(heroMeta.level - 1) * 2 + (heroMeta.rank - 1) * 5}</span>
-              <span class="stat-chip">🛡️ 星阶护甲 +${heroMeta.rank - 1}</span>
-              <span class="stat-chip">🏆 参战 ${heroMeta.battlesPlayed} 场 · 击杀 ${heroMeta.totalKills}</span>
+              <span class="stat-chip" title="养成带来的出征生命加成">❤️ +${(heroMeta.level - 1) * 22 + (heroMeta.rank - 1) * 55}</span>
+              <span class="stat-chip" title="养成带来的出征攻击加成">⚔️ +${(heroMeta.level - 1) * 2 + (heroMeta.rank - 1) * 5}</span>
+              <span class="stat-chip" title="星阶护甲">🛡️ +${heroMeta.rank - 1}</span>
+              <span class="stat-chip" title="参战场次 · 累计击杀">🏆 ${heroMeta.battlesPlayed} · 💀 ${heroMeta.totalKills}</span>
             </div>
             ${
               heroMeta.rank < 5
@@ -753,21 +753,31 @@ export class CitadelHubController {
               .join('')}
           </div>
 
-          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">🛡️ 装备 <span style="font-weight:400;color:#94a3b8;font-size:11.5px">· 出征自动携带</span></div>
-          <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+          <div class="equip-row" title="装备在出征时自动携带">
             ${(['weapon', 'armor', 'accessory'] as const)
               .map((slot) => {
-                const slotLabel = slot === 'weapon' ? '武器槽' : slot === 'armor' ? '护甲槽' : '饰品槽';
+                const slotIcon = slot === 'weapon' ? '⚔️' : slot === 'armor' ? '🛡️' : '💍';
+                const slotLabel = slot === 'weapon' ? '武器' : slot === 'armor' ? '护甲' : '饰品';
                 const g = equipped.find((x) => x.slot === slot);
                 if (!g) {
-                  return `<div class="panel-card" style="padding:10px;text-align:center;color:#64748b;border-style:dashed">${slotLabel}<br/><span style="font-size:11px">未装备</span></div>`;
+                  const spare = unequipped.some((x) => x.slot === slot);
+                  return `<div class="equip-slot empty ${spare ? 'has-spare' : ''}" title="${slotLabel}：${spare ? '背包里有可用装备' : '锻造或出征获得'}">
+                            <div class="gear-icon">${slotIcon}</div>
+                            <span>${slotLabel}${spare ? ' · 可装备 ↓' : ''}</span>
+                          </div>`;
                 }
                 const eff = getEffectiveGearBonuses(g);
                 return `
-                  <div class="panel-card" style="padding:10px;border-color:${RARITY_COLORS[g.rarity]}">
-                    <div style="font-weight:800;font-size:12.5px;color:${RARITY_COLORS[g.rarity]}">${g.icon} ${g.name} ${g.enhanceLevel > 0 ? `+${g.enhanceLevel}` : ''}</div>
-                    <div style="font-size:11px;color:#cbd5e1;margin:4px 0">${this.formatBonusText(eff)}</div>
-                    <button class="btn btn-ghost btn-sm" data-unequip="${g.uid}">卸下</button>
+                  <div class="gear-card equip-slot" style="--rc:${RARITY_COLORS[g.rarity]}" title="${RARITY_LABELS[g.rarity]} · ${slotLabel}">
+                    <div class="gear-icon">${g.icon}${g.enhanceLevel > 0 ? `<em>+${g.enhanceLevel}</em>` : ''}</div>
+                    <div class="gear-body">
+                      <div class="gear-name">${g.name}</div>
+                      <div class="gear-stats">${this.formatBonusText(eff)
+                        .split(' · ')
+                        .map((t) => `<span>${t}</span>`)
+                        .join('')}</div>
+                    </div>
+                    <button class="gear-x" data-unequip="${g.uid}" title="卸下">✕</button>
                   </div>
                 `;
               })
@@ -776,19 +786,29 @@ export class CitadelHubController {
         </div>
 
         <div class="panel-card">
-          <div class="panel-title" style="font-size:14px"><span>🎒 背包 <span style="font-weight:400;color:#94a3b8;font-size:11.5px">· 点击穿戴</span></span></div>
+          <div class="panel-title" style="font-size:14px"><span>🎒 背包</span><span class="stat-chip">${unequipped.length}</span></div>
           ${
             unequipped.length === 0
-              ? `<div style="font-size:12.5px;color:#94a3b8">空空如也 · 锻造或出征获得</div>`
-              : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">
+              ? `<div class="bag-empty">🔥 去「锻造」打造，或出征赢取圣物</div>`
+              : `<div class="gear-grid">
                    ${unequipped
                      .map((g) => {
                        const eff = getEffectiveGearBonuses(g);
+                       const replaces = equipped.find((x) => x.slot === g.slot);
                        return `
-                         <div class="panel-card" style="padding:9px;border-color:${RARITY_COLORS[g.rarity]}">
-                           <div style="font-weight:800;font-size:12.5px;color:${RARITY_COLORS[g.rarity]}">${g.icon} [${RARITY_LABELS[g.rarity]}] ${g.name} ${g.enhanceLevel > 0 ? `+${g.enhanceLevel}` : ''}</div>
-                           <div style="font-size:11px;color:#cbd5e1;margin:4px 0">${this.formatBonusText(eff)}</div>
-                           <button class="btn btn-primary btn-sm" data-equip="${g.uid}">装备给 ${heroDef.name}</button>
+                         <div class="gear-card" style="--rc:${RARITY_COLORS[g.rarity]}" title="${RARITY_LABELS[g.rarity]}">
+                           <div class="gear-icon">${g.icon}${g.enhanceLevel > 0 ? `<em>+${g.enhanceLevel}</em>` : ''}</div>
+                           <div class="gear-body">
+                             <div class="gear-name">${g.name}</div>
+                             <div class="gear-stats">${this.formatBonusText(eff)
+                               .split(' · ')
+                               .map((t) => `<span>${t}</span>`)
+                               .join('')}</div>
+                             <div class="gear-actions">
+                               <span></span>
+                               <button class="btn btn-primary btn-sm" data-equip="${g.uid}" title="装备给 ${heroDef.name}${replaces ? `（替换 ${replaces.name}）` : ''}">${replaces ? '⇄ 替换' : '＋ 装备'}</button>
+                             </div>
+                           </div>
                          </div>
                        `;
                      })
@@ -851,6 +871,7 @@ export class CitadelHubController {
         }
         gear.equippedByHeroId = heroMeta.heroId;
         saveCitadelState(this.save);
+        this.sfx('complete');
         this.render();
       });
     });
