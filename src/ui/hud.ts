@@ -1221,7 +1221,7 @@ export class RTSBattleController {
     // 1. Topbar (strict single-row compact layout!)
     const topbarHtml = `
       <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <span style="font-weight:800;color:#fde68a;font-size:12.5px;overflow:hidden;text-overflow:ellipsis" title="英雄等级上限 Lv.${caps.heroLevelCap}（在圣域中提升）">${this.game.map.name}</span>
+        <span style="font-weight:800;color:#fde68a;font-size:12.5px;overflow:hidden;text-overflow:ellipsis" title="${this.game.map.name} · 英雄等级上限 Lv.${caps.heroLevelCap}">${this.titleParts().title}</span>
         <span class="stat-chip">⏱️ ${clock}</span>
       </div>
       <div class="res-strip">
