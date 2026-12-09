@@ -382,8 +382,24 @@ button {
   z-index: 12;
 }
 
+.rts-canvas {
+  cursor: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Cpath%20d%3D%22M3%202%20L3%2022%20L8.5%2017%20L12.5%2026%20L16%2024.4%20L12%2015.6%20L19.5%2015.6%20Z%22%20fill%3D%22%23f8e7b0%22%20stroke%3D%22%233b2a12%22%20stroke-width%3D%221.6%22%20stroke-linejoin%3D%22round%22/%3E%3Cpath%20d%3D%22M5%206%20L5%2017.5%20L8.6%2014.3%22%20fill%3D%22none%22%20stroke%3D%22%23fffbea%22%20stroke-width%3D%221%22%20opacity%3D%220.8%22/%3E%3C/svg%3E") 3 2, default;
+}
+
+.rts-canvas.cursor-select {
+  cursor: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2228%22%20height%3D%2228%22%20viewBox%3D%220%200%2028%2028%22%3E%3Cpath%20d%3D%22M3%202%20L3%2022%20L8.5%2017%20L12.5%2026%20L16%2024.4%20L12%2015.6%20L19.5%2015.6%20Z%22%20fill%3D%22%23bbf7d0%22%20stroke%3D%22%23052e16%22%20stroke-width%3D%221.6%22%20stroke-linejoin%3D%22round%22/%3E%3C/svg%3E") 3 2, pointer;
+}
+
 .rts-canvas.cursor-attack {
-  cursor: crosshair;
+  cursor: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2232%22%20height%3D%2232%22%20viewBox%3D%220%200%2032%2032%22%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%2210%22%20fill%3D%22none%22%20stroke%3D%22%231a0505%22%20stroke-width%3D%224%22/%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%2210%22%20fill%3D%22none%22%20stroke%3D%22%23f87171%22%20stroke-width%3D%222%22/%3E%3Cpath%20d%3D%22M16%201v8M16%2023v8M1%2016h8M23%2016h8%22%20stroke%3D%22%231a0505%22%20stroke-width%3D%224%22/%3E%3Cpath%20d%3D%22M16%202v7M16%2023v7M2%2016h7M23%2016h7%22%20stroke%3D%22%23fecaca%22%20stroke-width%3D%222%22/%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%222%22%20fill%3D%22%23ef4444%22/%3E%3C/svg%3E") 16 16, crosshair;
+}
+
+.rts-canvas.cursor-gather {
+  cursor: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2230%22%20height%3D%2230%22%20viewBox%3D%220%200%2030%2030%22%3E%3Cpath%20d%3D%22M5%2025%20L19%2011%22%20stroke%3D%22%232a1a08%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22/%3E%3Cpath%20d%3D%22M5%2025%20L19%2011%22%20stroke%3D%22%23b7793a%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22/%3E%3Cpath%20d%3D%22M9%206%20Q19%203%2026%2013%22%20fill%3D%22none%22%20stroke%3D%22%231f2937%22%20stroke-width%3D%225%22%20stroke-linecap%3D%22round%22/%3E%3Cpath%20d%3D%22M9%206%20Q19%203%2026%2013%22%20fill%3D%22none%22%20stroke%3D%22%23e5e7eb%22%20stroke-width%3D%222.6%22%20stroke-linecap%3D%22round%22/%3E%3C/svg%3E") 6 6, pointer;
+}
+
+.rts-canvas.cursor-target {
+  cursor: url("data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%2232%22%20height%3D%2232%22%20viewBox%3D%220%200%2032%2032%22%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%229%22%20fill%3D%22none%22%20stroke%3D%22%23052e16%22%20stroke-width%3D%224%22/%3E%3Ccircle%20cx%3D%2216%22%20cy%3D%2216%22%20r%3D%229%22%20fill%3D%22none%22%20stroke%3D%22%2386efac%22%20stroke-width%3D%222%22/%3E%3Cpath%20d%3D%22M16%204v6M16%2022v6M4%2016h6M22%2016h6%22%20stroke%3D%22%23052e16%22%20stroke-width%3D%224%22/%3E%3Cpath%20d%3D%22M16%205v5M16%2022v5M5%2016h5M22%2016h5%22%20stroke%3D%22%23bbf7d0%22%20stroke-width%3D%222%22/%3E%3C/svg%3E") 16 16, crosshair;
 }
 
 .rts-quest-panel {
@@ -838,4 +854,56 @@ button {
   border-radius: 14px;
   padding: 20px 22px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7);
+}
+
+/* ==========================================
+   CONTROLS HELP
+   ========================================== */
+
+kbd {
+  display: inline-block;
+  min-width: 18px;
+  padding: 0 5px;
+  margin: 0 1px;
+  font: 600 11px/17px var(--font-ui);
+  text-align: center;
+  color: #f8fafc;
+  background: linear-gradient(180deg, #334155, #1e293b);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-bottom-width: 2px;
+  border-radius: 4px;
+}
+
+.help-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: #cbd5e1;
+}
+
+.help-sec h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  color: var(--gold-soft);
+  border-bottom: 1px solid rgba(217, 169, 78, 0.25);
+  padding-bottom: 3px;
+}
+
+.help-sec p {
+  margin: 2px 0;
+}
+
+.quick-help {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 14px;
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.modal-box.wide {
+  width: min(860px, 100%);
 }

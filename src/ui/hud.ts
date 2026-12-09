@@ -75,7 +75,11 @@ export class RTSBattleController {
     | { kind: 'buildMenu' }
     | { kind: 'placeBuilding'; defId: string }
     | { kind: 'targetAbility'; heroId: string; abilityId: string }
+    | { kind: 'targetCommand'; cmd: 'move' | 'patrol' }
     | { kind: 'learnSkillMenu' } = { kind: 'normal' };
+  private hoverUnitId: string | null = null;
+  private hoverBuildingId: string | null = null;
+  private cursorClass = '';
 
   private lastClickTime = 0;
   private lastClickUnitDef = '';
@@ -91,7 +95,7 @@ export class RTSBattleController {
   private questCollapsed = false;
   private currentCommands: CommandButtonSpec[] = [];
   private hudPointerDown = false;
-  private edgeScrollEnabled = false;
+  private edgeScrollEnabled = true;
   private lastHtml = {
     topbar: '',
     heroDock: '',
@@ -290,7 +294,21 @@ export class RTSBattleController {
     this.questEl.addEventListener('pointerdown', onHudDown);
     window.addEventListener('pointerup', this.onHudPointerUp);
     window.addEventListener('pointercancel', this.onHudPointerUp);
+    document.documentElement.addEventListener('mouseleave', this.onWindowMouseOut);
+    window.addEventListener('blur', this.onWindowBlur);
   }
+
+  /** Stop edge-scrolling / key-panning when the pointer leaves the window or focus is lost. */
+  private onWindowMouseOut = (): void => {
+    this.mouseScreen.x = -1;
+    this.mouseScreen.y = -1;
+  };
+
+  private onWindowBlur = (): void => {
+    this.keysDown.clear();
+    this.mouseScreen.x = -1;
+    this.mouseScreen.y = -1;
+  };
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
@@ -303,6 +321,8 @@ export class RTSBattleController {
     window.removeEventListener('mouseup', this.onWindowMouseUp);
     window.removeEventListener('pointerup', this.onHudPointerUp);
     window.removeEventListener('pointercancel', this.onHudPointerUp);
+    document.documentElement.removeEventListener('mouseleave', this.onWindowMouseOut);
+    window.removeEventListener('blur', this.onWindowBlur);
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -340,9 +360,9 @@ export class RTSBattleController {
     }
 
     // F1 / F2 Hero selection
-    if (e.key === 'F1' || e.key === 'F2') {
+    if (/^F[1-4]$/.test(e.key)) {
       e.preventDefault();
-      const idx = e.key === 'F1' ? 0 : 1;
+      const idx = Number(e.key.slice(1)) - 1;
       const hero = this.game.getPlayerHeroes()[idx];
       if (hero) {
         this.game.selectedBuildingId = null;
@@ -355,9 +375,35 @@ export class RTSBattleController {
       return;
     }
 
-    // Squad control groups 1..5 (Ctrl+1..5 saves, 1..5 recalls)
-    if (/^[1-5]$/.test(e.key)) {
-      const num = Number(e.key);
+    // ` (backquote): select the whole army (all combat units, workers excluded)
+    if (e.code === 'Backquote') {
+      e.preventDefault();
+      const army = this.game.units.filter((u) => u.alive && u.team === 0 && !getUnitDef(u.defId).isNonCombatant);
+      if (army.length > 0) {
+        this.game.selectedBuildingId = null;
+        this.game.selectedUnitIds = new Set(army.map((u) => u.id));
+        this.game.activeSubgroupDefId = null;
+        this.mode = { kind: 'normal' };
+        this.refreshHUD();
+      }
+      return;
+    }
+
+    // Squad control groups 1..5 (Ctrl+N saves, Shift+N adds to group, N recalls, double-tap N jumps camera)
+    const digit = /^Digit[1-5]$/.test(e.code) ? Number(e.code.slice(5)) : 0;
+    if (digit) {
+      const num = digit;
+      if (e.shiftKey && !e.ctrlKey) {
+        e.preventDefault();
+        const prev = (this.game.controlGroups[num] ?? []).filter((id) => !id.startsWith('B:'));
+        const add = this.getSelectedPlayerUnitIds();
+        if (add.length > 0) {
+          this.game.controlGroups[num] = Array.from(new Set([...prev, ...add]));
+          this.game.pushAlert(`已加入第 [${num}] 小队`, '#60a5fa');
+          this.refreshHUD();
+        }
+        return;
+      }
       if (e.ctrlKey) {
         e.preventDefault();
         this.game.saveControlGroup(num);
@@ -450,6 +496,22 @@ export class RTSBattleController {
         return;
       }
 
+      if (this.mode.kind === 'targetCommand') {
+        const ids = this.getSelectedPlayerUnitIds();
+        if (ids.length > 0) {
+          if (this.mode.cmd === 'move') {
+            this.game.issueMove(ids, world.x, world.y, true, e.shiftKey);
+          } else {
+            this.game.issuePatrol(ids, world.x, world.y);
+            this.game.spawnVfx({ kind: 'move_ping', x: world.x, y: world.y, color: '#7dd3fc', size: 22, maxAge: 0.45 });
+          }
+        }
+        // Shift keeps the targeting mode so several waypoints can be queued
+        if (!e.shiftKey) this.mode = { kind: 'normal' };
+        this.refreshHUD();
+        return;
+      }
+
       if (this.mode.kind === 'targetAbility') {
         const clickedUnit = this.hitTestUnit(world.x, world.y);
         this.game.issueCastAbility(
@@ -501,7 +563,7 @@ export class RTSBattleController {
     if (e.button === 0 && this.leftDragStart && this.leftDragCur) {
       const dist = Math.hypot(this.leftDragCur.x - this.leftDragStart.x, this.leftDragCur.y - this.leftDragStart.y);
       if (dist < 10) {
-        this.handleSingleLeftClick(this.leftDragStart.x, this.leftDragStart.y, e.shiftKey);
+        this.handleSingleLeftClick(this.leftDragStart.x, this.leftDragStart.y, e.shiftKey, e.ctrlKey || e.metaKey);
       } else {
         this.handleLeftBoxSelect(this.leftDragStart, this.leftDragCur, e.shiftKey);
       }
@@ -515,7 +577,7 @@ export class RTSBattleController {
       const dist = Math.hypot(this.rightDragCur.x - this.rightDragStart.x, this.rightDragCur.y - this.rightDragStart.y);
       if (dist < 12) {
         const world = this.screenToWorld(this.rightDragCur.x, this.rightDragCur.y);
-        this.handleRightClickWorld(world.x, world.y);
+        this.handleRightClickWorld(world.x, world.y, e.shiftKey, e.ctrlKey || e.metaKey);
       } else {
         const bounds = this.getDragWorldBounds(this.rightDragStart, this.rightDragCur);
         const ids = this.getSelectedPlayerUnitIds();
@@ -543,7 +605,7 @@ export class RTSBattleController {
     } else if (e.button === 2) {
       const ids = this.getSelectedPlayerUnitIds();
       if (ids.length > 0) {
-        this.game.issueAttackMove(ids, pos.x, pos.y, true);
+        this.game.issueAttackMove(ids, pos.x, pos.y, true, e.shiftKey);
       }
     }
   };
@@ -561,18 +623,24 @@ export class RTSBattleController {
     return { x: nx * this.game.worldWidth, y: ny * this.game.worldHeight };
   }
 
-  private handleSingleLeftClick(sx: number, sy: number, shiftKey: boolean): void {
+  private handleSingleLeftClick(sx: number, sy: number, shiftKey: boolean, ctrlKey = false): void {
     const world = this.screenToWorld(sx, sy);
     const unit = this.hitTestUnit(world.x, world.y);
 
     if (unit) {
       const now = performance.now();
-      if (unit.team === 0 && now - this.lastClickTime < 360 && this.lastClickUnitDef === unit.defId) {
-        const same = this.game.units.filter(
-          (u) => u.alive && u.team === 0 && u.defId === unit.defId && Math.hypot(u.x - this.cam.targetX, u.y - this.cam.targetY) < 620
-        );
+      const doubleClick = now - this.lastClickTime < 360 && this.lastClickUnitDef === unit.defId;
+      if (unit.team === 0 && (ctrlKey || doubleClick)) {
+        // Ctrl+Click or double-click: every unit of that type currently on screen
+        const same = this.game.units.filter((u) => {
+          if (!u.alive || u.team !== 0 || u.defId !== unit.defId) return false;
+          const sp = this.renderer.worldToScreen(u.x, u.y, 12, this.cam.viewW, this.cam.viewH);
+          return sp.visible && sp.x >= 0 && sp.x <= this.cam.viewW && sp.y >= 40 && sp.y <= this.cam.viewH - 212;
+        });
+        const ids = same.map((u) => u.id);
+        if (shiftKey) ids.push(...this.game.selectedUnitIds);
         this.game.selectedBuildingId = null;
-        this.game.selectedUnitIds = new Set(same.map((u) => u.id));
+        this.game.selectedUnitIds = new Set(ids);
         this.game.activeSubgroupDefId = unit.defId;
       } else if (shiftKey && unit.team === 0) {
         this.game.selectedBuildingId = null;
@@ -629,7 +697,7 @@ export class RTSBattleController {
     this.mode = { kind: 'normal' };
   }
 
-  private handleRightClickWorld(wx: number, wy: number): void {
+  private handleRightClickWorld(wx: number, wy: number, queue = false, forceMove = false): void {
     if (this.game.selectedBuildingId) {
       const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive && b.team === 0);
       if (sb && this.game.getBuildingDef(sb.defId).trains?.length) {
@@ -643,6 +711,12 @@ export class RTSBattleController {
     const workers = selUnits.filter((u) => getUnitDef(u.defId).isWorker);
     const fighters = selUnits.filter((u) => !getUnitDef(u.defId).isNonCombatant);
     const heroes = selUnits.filter((u) => u.isHero);
+
+    // Ctrl + right-click: force move (retreat) without engaging anything on the way
+    if (forceMove) {
+      this.game.issueMove(selUnits.map((u) => u.id), wx, wy, true, queue);
+      return;
+    }
 
     // 1. Ground item pickup
     const gi = this.game.groundItems.find((g) => Math.hypot(g.x - wx, g.y - wy) < 30);
@@ -708,10 +782,11 @@ export class RTSBattleController {
     // 5. Streamlined Default Right-Click on ground:
     // Fighters automatically Attack-Move (move & auto-attack enemies!), Workers peacefully move!
     if (fighters.length > 0) {
-      this.game.issueAttackMove(fighters.map((u) => u.id), wx, wy, true);
+      this.game.issueAttackMove(fighters.map((u) => u.id), wx, wy, true, queue);
     }
-    if (workers.length > 0) {
-      this.game.issueMove(workers.map((w) => w.id), wx, wy, fighters.length === 0);
+    const others = selUnits.filter((u) => getUnitDef(u.defId).isNonCombatant);
+    if (others.length > 0) {
+      this.game.issueMove(others.map((w) => w.id), wx, wy, fighters.length === 0, queue);
     }
   }
 
@@ -825,13 +900,16 @@ export class RTSBattleController {
           }
         : null;
 
-    this.canvas3d.classList.toggle('cursor-attack', this.mode.kind === 'targetAbility');
+    this.updateHoverAndCursor();
 
     this.renderer.renderFrame(this.game, this.cam, this.overlayCtx, this.cam.viewW, this.cam.viewH, {
       leftDragBox,
       rightDragBox,
       buildGhost,
       spellTarget,
+      hoverUnitId: this.hoverUnitId,
+      hoverBuildingId: this.hoverBuildingId,
+      showWaypoints: this.keysDown.has('shift'),
     });
     this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
 
@@ -862,6 +940,50 @@ export class RTSBattleController {
     this.rafId = requestAnimationFrame(this.loop);
   };
 
+  /** Context-sensitive cursor (attack / gather / select / target) and hover highlight. */
+  private updateHoverAndCursor(): void {
+    const onCanvas =
+      this.mouseScreen.x >= 0 &&
+      this.mouseScreen.y > 40 &&
+      this.mouseScreen.y < this.cam.viewH - 212 &&
+      !this.leftDragStart &&
+      !this.rightDragStart &&
+      !this.middleDragStart;
+    this.hoverUnitId = null;
+    this.hoverBuildingId = null;
+    let cls = '';
+    if (this.mode.kind === 'targetAbility' || this.mode.kind === 'targetCommand') {
+      cls = this.mode.kind === 'targetAbility' ? 'cursor-attack' : 'cursor-target';
+    } else if (onCanvas && this.mode.kind !== 'placeBuilding') {
+      const wx = this.mouseWorld.x;
+      const wy = this.mouseWorld.y;
+      const sel = this.game.getSelectedUnits().filter((u) => u.team === 0);
+      const hasFighters = sel.some((u) => !getUnitDef(u.defId).isNonCombatant);
+      const hasWorkers = sel.some((u) => getUnitDef(u.defId).isWorker);
+      const unit = this.hitTestUnit(wx, wy);
+      if (unit) {
+        this.hoverUnitId = unit.id;
+        cls = unit.team !== 0 && hasFighters ? 'cursor-attack' : 'cursor-select';
+      } else {
+        const b = this.hitTestBuilding(wx, wy);
+        if (b) {
+          this.hoverBuildingId = b.id;
+          const def = this.game.getBuildingDef(b.defId);
+          if (def.isGoldMine && hasWorkers) cls = 'cursor-gather';
+          else if (b.team === 1 && hasFighters && !def.isWall) cls = 'cursor-attack';
+          else cls = 'cursor-select';
+        } else if (hasWorkers && this.game.trees.some((t) => t.alive && Math.hypot(t.x - wx, t.y - wy) < 28)) {
+          cls = 'cursor-gather';
+        }
+      }
+    }
+    if (cls !== this.cursorClass) {
+      if (this.cursorClass) this.canvas3d.classList.remove(this.cursorClass);
+      if (cls) this.canvas3d.classList.add(cls);
+      this.cursorClass = cls;
+    }
+  }
+
   private updateCameraPan(dt: number): void {
     const panSpeed = 640 / this.cam.zoom;
     let dx = 0;
@@ -871,17 +993,20 @@ export class RTSBattleController {
     if (this.keysDown.has('w') || this.keysDown.has('arrowup')) dy -= 1;
     if (this.keysDown.has('s') || this.keysDown.has('arrowdown')) dy += 1;
 
+    // Edge scrolling at the true screen edges (like SC2 / AoE), never while dragging a box
     if (
       this.edgeScrollEnabled &&
-      this.mouseScreen.x > 0 &&
-      this.mouseScreen.y > 40 &&
-      this.mouseScreen.y < this.cam.viewH - 212
+      this.mouseScreen.x >= 0 &&
+      this.mouseScreen.y >= 0 &&
+      !this.leftDragStart &&
+      !this.rightDragStart &&
+      document.hasFocus()
     ) {
-      const margin = 16;
+      const margin = 8;
       if (this.mouseScreen.x < margin) dx -= 1;
       if (this.mouseScreen.x > this.cam.viewW - margin) dx += 1;
-      if (this.mouseScreen.y < 40 + margin) dy -= 1;
-      if (this.mouseScreen.y > this.cam.viewH - 212 - margin) dy += 1;
+      if (this.mouseScreen.y < margin) dy -= 1;
+      if (this.mouseScreen.y > this.cam.viewH - margin) dy += 1;
     }
 
     if (dx !== 0 || dy !== 0) {
@@ -1294,11 +1419,14 @@ export class RTSBattleController {
     } else {
       html = `
         <div class="unit-detail-col" style="justify-content:center;gap:6px">
-          <div style="font-size:14px;font-weight:800;color:#fde68a">⚔️ 简化 RTS 作战操控指南</div>
-          <div style="font-size:12px;color:#cbd5e1;line-height:1.55">
-            • <b>左键框选</b> 选中战士与英雄（自动排除非战斗工人），点击 <b>📌 框选编队</b> 或按 <code>Ctrl+1~4</code> 保存小队。<br/>
-            • <b>右键点选 / 右键拖拽框选</b>：框内有敌人则锁定框内全部敌人集火；无敌人则移至框选中心点并沿途自动迎敌！<br/>
-            • <code>WASD</code> 移动视角 · <code>滚轮</code> 缩放 · <code>Q E R F</code> 主角技能 · <code>Space</code> 聚焦主角英雄。
+          <div style="font-size:14px;font-weight:800;color:#fde68a">⚔️ 快速上手</div>
+          <div class="quick-help">
+            <span><kbd>左键拖拽</kbd> 框选部队</span>
+            <span><kbd>右键</kbd> 攻击移动 / 采集 / 攻击</span>
+            <span><kbd>Shift</kbd>+<kbd>右键</kbd> 追加路点</span>
+            <span><kbd>Ctrl</kbd>+<kbd>右键</kbd> 撤退</span>
+            <span><kbd>Ctrl</kbd>+<kbd>1~5</kbd> 编队</span>
+            <span><kbd>\`</kbd> 全军 · <kbd>Space</kbd> 主角</span>
           </div>
         </div>
       `;
@@ -1359,6 +1487,7 @@ export class RTSBattleController {
           cmds.push({
             icon: bDef.isTownHall ? '🏰' : bDef.isAltar ? '⚜️' : bDef.foodProvided ? '🏠' : bDef.attackMax ? '🗼' : '🏛️',
             label: bDef.name,
+            hotkey: bDef.hotkey,
             costText: `${bDef.costGold}g${bDef.costLumber > 0 ? `/${bDef.costLumber}w` : ''}`,
             tooltipTitle: `${bDef.name} (${bDef.costGold}金 ${bDef.costLumber}木)`,
             tooltipBody: `${bDef.description}${lockedTier ? ` [需主城 ${bDef.requiresTier} 本]` : ''}`,
@@ -1447,9 +1576,21 @@ export class RTSBattleController {
             {
               icon: '✋',
               label: '待命',
-              tooltipTitle: '停止作业',
+              hotkey: 'Z',
+              tooltipTitle: '停止作业 (Z)',
               tooltipBody: '停止当前采集或建造动作。',
               onClick: () => this.game.issueStop(ids),
+            },
+            {
+              icon: '👣',
+              label: '移动',
+              hotkey: 'M',
+              tooltipTitle: '移动 (M)',
+              tooltipBody: '左键点击地面移动；按住 Shift 可连续设置路点。',
+              active: this.mode.kind === 'targetCommand' && this.mode.cmd === 'move',
+              onClick: () => {
+                this.mode = { kind: 'targetCommand', cmd: 'move' };
+              },
             }
           );
         } else {
@@ -1469,6 +1610,28 @@ export class RTSBattleController {
               tooltipTitle: '坚守阵地 (H)',
               tooltipBody: '绝不追击离位，死守当前阵型位置。',
               onClick: () => this.game.issueHold(ids),
+            },
+            {
+              icon: '👣',
+              label: '强制移动',
+              hotkey: 'M',
+              tooltipTitle: '强制移动 / 撤退 (M 或 Ctrl+右键)',
+              tooltipBody: '只移动不迎战，用于撤退或穿插。按住 Shift 可连续设置路点。',
+              active: this.mode.kind === 'targetCommand' && this.mode.cmd === 'move',
+              onClick: () => {
+                this.mode = { kind: 'targetCommand', cmd: 'move' };
+              },
+            },
+            {
+              icon: '🔁',
+              label: '巡逻',
+              hotkey: 'P',
+              tooltipTitle: '巡逻 (P)',
+              tooltipBody: '在当前位置与目标点之间往返巡逻，沿途自动迎击敌人。',
+              active: this.mode.kind === 'targetCommand' && this.mode.cmd === 'patrol',
+              onClick: () => {
+                this.mode = { kind: 'targetCommand', cmd: 'patrol' };
+              },
             }
           );
         }
@@ -1555,6 +1718,7 @@ export class RTSBattleController {
           cmds.push({
             icon: uDef.isHero ? '👑' : uDef.isWorker ? '⛏️' : uDef.isFlying ? '🦅' : uDef.isCaster ? '🪄' : '⚔️',
             label: `招:${uDef.name}`,
+            hotkey: uDef.hotkey,
             costText: `${gCost}g${lCost > 0 ? `/${lCost}w` : ''}`,
             disabled: !!lockedTier,
             tooltipTitle: `招募 ${uDef.name} (${gCost}金 ${lCost}木 · ${uDef.foodCost}人口)`,
@@ -1598,6 +1762,7 @@ export class RTSBattleController {
             cmds.push({
               icon: up.icon,
               label: `${up.name}${curLv + 1}`,
+              hotkey: up.hotkey,
               costText: `${g}g/${l}w`,
               disabled: this.game.teams[0].tier < reqTier,
               tooltipTitle: `研发 ${up.name} Lv.${curLv + 1} (${g}金 ${l}木)`,
@@ -1609,6 +1774,7 @@ export class RTSBattleController {
       }
     }
 
+    resolveHotkeys(cmds);
     this.currentCommands = cmds;
     const cmdHeaderHtml = `<span>${headerText}</span><span style="color:#94a3b8;font-weight:500">${this.mode.kind === 'normal' ? '右键点/框选指挥' : '左键确认 / 右键取消'}</span>`;
     if (cmdHeaderHtml !== this.lastHtml.cmdHeader) {
@@ -1668,16 +1834,36 @@ export class RTSBattleController {
     }
     this.modalEl.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-box">
-          <div class="panel-title">🎮 精简 RTS 作战操作指南 <button class="btn btn-ghost btn-sm" id="close-help">关闭</button></div>
-          <div style="font-size:13px;line-height:1.7;color:#cbd5e1">
-            <p><b>1. 左键框选 & 一键编队：</b>左键拉框只选中英雄与战士（自动过滤非战斗工人），点击 <b>📌 框选编队</b> 或按 <code>Ctrl+1~4</code> 编队，按 <code>1~4</code> 快速切换小队。</p>
-            <p><b>2. 右键点选 & 右键框选（核心简化！）：</b><br/>
-            • <b>右键拖拽框选有敌人的区域（红框）</b> → 小队自动锁定框内全部敌人集火消灭！<br/>
-            • <b>右键拖拽框选无敌人的空地（黄框）</b> → 小队行军集结至<b>选择框中心点</b>，沿途遇敌自动迎战！<br/>
-            • <b>短按右键</b> → 战士自动移动并迎敌，工人自动采金/伐木/建造。</p>
-            <p><b>3. 工人机制：</b>工人<b>绝不参与战斗</b>，安心采金、伐木与建造建筑。</p>
-            <p><b>4. 镜头与英雄技能：</b><code>W A S D</code> / 方向键 / 中键拖拽 / 滚轮操控 3D 视角；<code>Q E R F</code> 释放主角职业技能；<code>Space</code> 居中主角英雄。</p>
+        <div class="modal-box wide">
+          <div class="panel-title">🎮 操作指南 <button class="btn btn-ghost btn-sm" id="close-help">关闭</button></div>
+          <div class="help-grid">
+            <div class="help-sec">
+              <h4>选择</h4>
+              <p><kbd>左键</kbd> 点选 · <kbd>左键拖拽</kbd> 框选（有战士时自动排除工人）</p>
+              <p><kbd>Ctrl</kbd>+<kbd>左键</kbd> / <kbd>双击</kbd> 选中屏幕内同类单位</p>
+              <p><kbd>Shift</kbd>+<kbd>左键</kbd> 加选 / 减选 · <kbd>\`</kbd> 选中全部军队 · <kbd>Tab</kbd> 切换子编组</p>
+              <p><kbd>Ctrl</kbd>+<kbd>1~5</kbd> 编队 · <kbd>Shift</kbd>+<kbd>1~5</kbd> 加入编队 · <kbd>1~5</kbd> 选择（连按两次跳转镜头）</p>
+              <p><kbd>F1~F4</kbd> 选中英雄 · <kbd>Space</kbd> 镜头回到主角</p>
+            </div>
+            <div class="help-sec">
+              <h4>指挥</h4>
+              <p><kbd>右键</kbd> 智能指令：地面＝攻击移动，敌人＝攻击，金矿/树木＝采集，己方未完工建筑＝建造/修理</p>
+              <p><kbd>Shift</kbd>+<kbd>右键</kbd> 追加路点（按住 Shift 显示路线）</p>
+              <p><kbd>Ctrl</kbd>+<kbd>右键</kbd> 或 <kbd>M</kbd> 强制移动（撤退，不迎战）· <kbd>P</kbd> 巡逻</p>
+              <p><kbd>Z</kbd> 停止 · <kbd>H</kbd> 坚守 · <kbd>右键拖拽</kbd> 红框＝集火框内敌人，黄框＝集结到中心</p>
+              <p>多单位移动会自动排成阵型：近战在前，远程在后</p>
+            </div>
+            <div class="help-sec">
+              <h4>镜头与界面</h4>
+              <p><kbd>W A S D</kbd> / 方向键 / 屏幕边缘 / 中键拖拽 平移 · <kbd>滚轮</kbd> 缩放</p>
+              <p>小地图：左键跳转，右键攻击移动（Shift 追加路点）</p>
+              <p>指令面板按钮右上角为快捷键；<kbd>Esc</kbd> 取消当前指令</p>
+            </div>
+            <div class="help-sec">
+              <h4>经济</h4>
+              <p>工人是非战斗单位：采金、伐木、建造。人口不足时先造农场/地洞。</p>
+              <p><kbd>Q E R F</kbd> 释放英雄技能，<kbd>U</kbd> 打开技能加点。</p>
+            </div>
           </div>
         </div>
       </div>
@@ -1785,5 +1971,30 @@ export class RTSBattleController {
     this.modalEl.querySelector('#btn-back-citadel')?.addEventListener('click', () => {
       this.callbacks.onExitToCitadel();
     });
+  }
+}
+
+/**
+ * Make command-card hotkeys unique and keep them off W/A/S/D (camera panning).
+ * Explicit keys win in card order; the rest get the first free key from a grid-friendly pool.
+ */
+function resolveHotkeys(cmds: CommandButtonSpec[]): void {
+  const reserved = new Set(['W', 'A', 'S', 'D']);
+  const used = new Set<string>();
+  const pending: CommandButtonSpec[] = [];
+  for (const c of cmds) {
+    const k = c.hotkey?.toUpperCase();
+    if (k && !reserved.has(k) && !used.has(k)) {
+      c.hotkey = k;
+      used.add(k);
+    } else {
+      pending.push(c);
+    }
+  }
+  const pool = 'QERFTGCVBNYUIOJKLX'.split('');
+  for (const c of pending) {
+    const free = pool.find((k) => !used.has(k));
+    c.hotkey = free;
+    if (free) used.add(free);
   }
 }

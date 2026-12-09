@@ -6,13 +6,13 @@ import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
 import { FowField, fowUniforms, patchObjectFow } from './fow3d';
 import { glbRegistry } from './gltfRegistry';
+import { TreeField } from './trees3d';
 import { Terrain3D } from './terrain3d';
 import {
   createBoulderMesh3D,
   createBridge3D,
   createBuildingRig3D,
   createBushMesh3D,
-  createTreeMesh3D,
   createUnitRig3D,
   type BuildingRig3D,
   type UnitRig3D,
@@ -31,6 +31,10 @@ export interface RenderOverlays3D {
   rightDragBox?: { x1: number; y1: number; x2: number; y2: number; enemyCount: number } | null;
   buildGhost?: { defId: string; tileX: number; tileY: number; valid: boolean } | null;
   spellTarget?: { abilityId: string; radius: number; worldX: number; worldY: number } | null;
+  hoverUnitId?: string | null;
+  hoverBuildingId?: string | null;
+  /** Emphasize queued waypoints (e.g. while Shift is held) */
+  showWaypoints?: boolean;
 }
 
 export class RTSRenderer3D {
@@ -45,7 +49,8 @@ export class RTSRenderer3D {
 
   private unitRigs = new Map<string, UnitRig3D>();
   private buildingRigs = new Map<string, { defId: string; rig: BuildingRig3D }>();
-  private treeMeshes = new Map<string, THREE.Group>();
+  private treeField: TreeField | null = null;
+  private treeGame: RTSGame | null = null;
   private lootMeshes = new Map<string, THREE.Group>();
   private projectileMeshes = new Map<string, THREE.Mesh>();
   private areaMeshes = new Map<string, THREE.Group>();
@@ -332,33 +337,16 @@ export class RTSRenderer3D {
   }
 
   private syncTrees(game: RTSGame): void {
-    const aliveIds = new Set<string>();
-    for (const t of game.trees) {
-      if (!t.alive) continue;
-      aliveIds.add(t.id);
-      let mesh = this.treeMeshes.get(t.id);
-      if (!mesh) {
-        mesh = createTreeMesh3D(t.variant);
-        mesh.position.set(t.x, this.groundY(t.x, t.y) - 1, t.y);
-        patchObjectFow(mesh);
-        mesh.rotation.y = (t.tileX * 1.7 + t.tileY * 0.9) % (Math.PI * 2);
-        this.treeMeshes.set(t.id, mesh);
-        this.scene.add(mesh);
+    if (this.treeGame !== game || !this.treeField) {
+      if (this.treeField) {
+        this.scene.remove(this.treeField.group);
+        this.treeField.dispose();
       }
-      const explored = game.fog.isWorldExplored(t.x, t.y);
-      mesh.visible = explored;
-      if (explored) {
-        const sc = 0.65 + 0.35 * (t.lumber / t.maxLumber);
-        mesh.scale.setScalar(sc);
-        mesh.rotation.z = Math.sin(game.elapsedTime * 1.5 + t.tileX) * 0.03;
-      }
+      this.treeField = new TreeField(game, (x, y) => this.groundY(x, y));
+      this.treeGame = game;
+      this.scene.add(this.treeField.group);
     }
-    for (const [id, mesh] of this.treeMeshes.entries()) {
-      if (!aliveIds.has(id)) {
-        this.scene.remove(mesh);
-        this.treeMeshes.delete(id);
-      }
-    }
+    this.treeField.update(game);
   }
 
   private syncBuildings(game: RTSGame): void {
@@ -682,6 +670,44 @@ export class RTSRenderer3D {
   // 2D SCREEN-SPACE OVERLAYS (CRISP UI BARS, VFX TEXT, LEFT/RIGHT DRAG BOXES)
   // ==========================================
 
+  private drawWaypoints(ctx: CanvasRenderingContext2D, game: RTSGame, fullW: number, fullH: number, emphasize: boolean): void {
+    let drawn = 0;
+    ctx.save();
+    ctx.lineWidth = 1.6;
+    for (const id of game.selectedUnitIds) {
+      if (drawn > 48) break;
+      const u = game.units.find((e) => e.id === id && e.alive && e.team === 0);
+      if (!u) continue;
+      const chain = [u.order, ...(u.orderQueue ?? [])].filter(
+        (o) => (o.type === 'move' || o.type === 'attackMove' || o.type === 'patrol') && o.targetX !== undefined
+      );
+      if (chain.length === 0) continue;
+      drawn++;
+      let prev = this.worldToScreen(u.x, u.y, 2, fullW, fullH);
+      for (const o of chain) {
+        const p = this.worldToScreen(o.targetX!, o.targetY!, 2, fullW, fullH);
+        if (!p.visible || !prev.visible) {
+          prev = p;
+          continue;
+        }
+        const col = o.type === 'move' ? '134,239,172' : o.type === 'patrol' ? '125,211,252' : '251,191,36';
+        ctx.strokeStyle = `rgba(${col},${emphasize ? 0.85 : 0.38})`;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        ctx.moveTo(prev.x, prev.y);
+        ctx.lineTo(p.x, p.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = `rgba(${col},${emphasize ? 0.95 : 0.6})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        prev = p;
+      }
+    }
+    ctx.restore();
+  }
+
   private render2DOverlay(
     ctx: CanvasRenderingContext2D,
     game: RTSGame,
@@ -710,7 +736,13 @@ export class RTSRenderer3D {
       }
 
       if (!def.isGoldMine && !def.isFountain && !def.isShop) {
-        const showBar = game.selectedBuildingId === b.id || b.hp < b.maxHp || !b.completed || def.isCapturableOutpost || def.isCityKeep;
+        const showBar =
+          game.selectedBuildingId === b.id ||
+          overlays.hoverBuildingId === b.id ||
+          b.hp < b.maxHp ||
+          !b.completed ||
+          def.isCapturableOutpost ||
+          def.isCityKeep;
         if (showBar) {
           const bw = b.tileW >= 4 ? 78 : 56;
           drawScreenBar(ctx, proj.x - bw / 2, proj.y + 4, bw, 6, b.hp / b.maxHp, b.team === 0 ? '#22c55e' : '#ef4444');
@@ -720,6 +752,30 @@ export class RTSRenderer3D {
             const q = b.queue[0];
             drawScreenBar(ctx, proj.x - bw / 2, proj.y + 12, bw, 4, 1 - q.remaining / Math.max(0.1, q.total), '#38bdf8');
           }
+        }
+      }
+    }
+
+    // Order waypoints of selected units (move = green, attack-move = amber), SC2-style
+    this.drawWaypoints(ctx, game, fullW, fullH, !!overlays.showWaypoints);
+
+    // Hover highlight under the cursor
+    if (overlays.hoverUnitId) {
+      const hu = game.units.find((u) => u.id === overlays.hoverUnitId && u.alive);
+      if (hu) {
+        const def = getUnitDef(hu.defId);
+        const p = this.worldToScreen(hu.x, hu.y, 0, fullW, fullH);
+        const p2 = this.worldToScreen(hu.x + def.radius + 6, hu.y, 0, fullW, fullH);
+        const rx = Math.max(8, Math.abs(p2.x - p.x));
+        if (p.visible) {
+          ctx.save();
+          ctx.strokeStyle = hu.team === 0 ? 'rgba(134,239,172,0.95)' : hu.team === 2 ? 'rgba(253,224,71,0.95)' : 'rgba(248,113,113,0.95)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.ellipse(p.x, p.y, rx, rx * 0.55, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         }
       }
     }
@@ -734,7 +790,7 @@ export class RTSRenderer3D {
       if (!proj.visible || proj.x < -40 || proj.x > fullW + 40 || proj.y < -20 || proj.y > fullH - 190) continue;
 
       const isSel = game.selectedUnitIds.has(u.id);
-      if (isSel || u.hp < u.maxHp || u.isHero || u.defId === 'warlord_boss') {
+      if (isSel || u.hp < u.maxHp || u.isHero || u.defId === 'warlord_boss' || overlays.hoverUnitId === u.id) {
         const bw = u.isHero || u.defId === 'warlord_boss' ? 46 : 30;
         const hpCol = u.isProtagonist ? '#facc15' : u.team === 0 ? '#22c55e' : u.team === 1 ? '#ef4444' : '#f59e0b';
         drawScreenBar(ctx, proj.x - bw / 2, proj.y, bw, u.isHero ? 5.5 : 4, u.hp / Math.max(1, u.maxHp), hpCol);

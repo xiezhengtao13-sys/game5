@@ -261,6 +261,8 @@ export interface UnitEntity {
   animTimer: number;
   attackAnimTimer: number;
   order: UnitOrder;
+  /** Shift-queued follow-up waypoints (move / attack-move chain). */
+  orderQueue?: UnitOrder[];
   path: Vec2[];
   pathIndex: number;
   repathTimer: number;

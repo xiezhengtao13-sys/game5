@@ -20,6 +20,8 @@ import type {
   TeamState,
   TreeNode,
   UnitEntity,
+  UnitOrder,
+  Vec2,
   VfxParticle,
 } from '../types';
 import { RTSAI } from './ai';
@@ -688,18 +690,130 @@ export class RTSGame {
     return this.units.filter((u) => u.alive && idSet.has(u.id));
   }
 
-  issueMove(unitIds: string[], x: number, y: number, showPing = false): void {
+  /**
+   * Formation slots for a group order.
+   * - A compact group heading somewhere farther away keeps its shape ("magic box").
+   * - Otherwise units form ranks facing the travel direction: melee in front, ranged behind,
+   *   each rank assigned left-to-right by current position so paths do not cross.
+   */
+  private formationTargets(list: UnitEntity[], x: number, y: number, spacing: number): Vec2[] {
+    const n = list.length;
+    const flyingAll = list.every((u) => getUnitDef(u.defId).isFlying);
+    const claimed = new Set<number>();
+    const clampPt = (px: number, py: number): Vec2 => {
+      const tx = Math.max(24, Math.min(this.worldWidth - 24, px));
+      const ty = Math.max(24, Math.min(this.worldHeight - 24, py));
+      if (flyingAll) return { x: tx, y: ty };
+      const ttx = Math.floor(tx / TILE_SIZE);
+      const tty = Math.floor(ty / TILE_SIZE);
+      if (this.grid.isWalkable(ttx, tty, false)) return { x: tx, y: ty };
+      // Slot blocked (building, water, trees): use the nearest open tile around it
+      for (let r = 1; r <= 3; r++) {
+        let best: Vec2 | null = null;
+        let bestD = Infinity;
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+            if (!this.grid.isWalkable(ttx + dx, tty + dy, false)) continue;
+            if (claimed.has((tty + dy) * 4096 + ttx + dx)) continue;
+            const cxw = (ttx + dx + 0.5) * TILE_SIZE;
+            const cyw = (tty + dy + 0.5) * TILE_SIZE;
+            const d = Math.hypot(cxw - tx, cyw - ty);
+            if (d < bestD) {
+              bestD = d;
+              best = { x: cxw, y: cyw };
+            }
+          }
+        }
+        if (best) {
+          claimed.add(Math.floor(best.y / TILE_SIZE) * 4096 + Math.floor(best.x / TILE_SIZE));
+          return best;
+        }
+      }
+      return { x, y };
+    };
+    if (n === 1) return [clampPt(x, y)];
+
+    let cx = 0;
+    let cy = 0;
+    for (const u of list) {
+      cx += u.x;
+      cy += u.y;
+    }
+    cx /= n;
+    cy /= n;
+    let spread = 0;
+    for (const u of list) spread = Math.max(spread, Math.hypot(u.x - cx, u.y - cy));
+    const travel = Math.hypot(x - cx, y - cy);
+    const result = new Map<UnitEntity, Vec2>();
+
+    if (spread < 150 && travel > spread * 2 + 60) {
+      for (const u of list) result.set(u, clampPt(x + (u.x - cx) * 0.85, y + (u.y - cy) * 0.85));
+      return list.map((u) => result.get(u)!);
+    }
+
+    let dirX = travel > 1 ? (x - cx) / travel : 0;
+    let dirY = travel > 1 ? (y - cy) / travel : -1;
+    if (!Number.isFinite(dirX) || !Number.isFinite(dirY)) {
+      dirX = 0;
+      dirY = -1;
+    }
+    const perpX = -dirY;
+    const perpY = dirX;
+    const cols = Math.max(1, Math.ceil(Math.sqrt(n * 1.6)));
+    const rows = Math.ceil(n / cols);
+    // Melee first (front ranks), then ranged / casters
+    const ordered = [...list].sort((a, b) => {
+      const ra = getUnitDef(a.defId).attackRange ?? 0;
+      const rb = getUnitDef(b.defId).attackRange ?? 0;
+      return ra - rb;
+    });
+    for (let r = 0; r < rows; r++) {
+      const rank = ordered.slice(r * cols, r * cols + cols);
+      const along = ((rows - 1) / 2 - r) * spacing;
+      rank.sort((a, b) => (a.x - cx) * perpX + (a.y - cy) * perpY - ((b.x - cx) * perpX + (b.y - cy) * perpY));
+      rank.forEach((u, c) => {
+        const side = (c - (rank.length - 1) / 2) * spacing;
+        result.set(u, clampPt(x + dirX * along + perpX * side, y + dirY * along + perpY * side));
+      });
+    }
+    return list.map((u) => result.get(u)!);
+  }
+
+  /** Queue (shift) or replace a move / attack-move order for one unit. */
+  private assignTravelOrder(u: UnitEntity, order: UnitOrder, queue: boolean): void {
+    const chaining = queue && (u.order.type === 'move' || u.order.type === 'attackMove');
+    if (chaining) {
+      (u.orderQueue ??= []).push(order);
+      if (u.orderQueue.length > 8) u.orderQueue.shift();
+      return;
+    }
+    u.orderQueue = undefined;
+    u.order = order;
+    u.path = this.grid.findPath(u.x, u.y, order.targetX!, order.targetY!, !!getUnitDef(u.defId).isFlying);
+    u.pathIndex = 0;
+  }
+
+  /** Called when a move / attack-move completes: continue with the next queued waypoint. */
+  private advanceOrderQueue(u: UnitEntity): void {
+    const next = u.orderQueue?.shift();
+    if (!next) {
+      u.orderQueue = undefined;
+      u.order = { type: 'idle' };
+      return;
+    }
+    u.order = next;
+    u.path = this.grid.findPath(u.x, u.y, next.targetX!, next.targetY!, !!getUnitDef(u.defId).isFlying);
+    u.pathIndex = 0;
+    if (!u.orderQueue?.length) u.orderQueue = undefined;
+  }
+
+  issueMove(unitIds: string[], x: number, y: number, showPing = false, queue = false): void {
     const list = this.getUnitsByIds(unitIds);
     if (list.length === 0) return;
-    const cols = Math.ceil(Math.sqrt(list.length));
+    const slots = this.formationTargets(list, x, y, 30);
     list.forEach((u, i) => {
-      const offsetX = list.length === 1 ? 0 : ((i % cols) - (cols - 1) / 2) * 30;
-      const offsetY = list.length === 1 ? 0 : (Math.floor(i / cols) - Math.floor(list.length / cols) / 2) * 30;
-      const tx = Math.max(24, Math.min(this.worldWidth - 24, x + offsetX));
-      const ty = Math.max(24, Math.min(this.worldHeight - 24, y + offsetY));
-      u.order = { type: 'move', targetX: tx, targetY: ty };
-      u.path = this.grid.findPath(u.x, u.y, tx, ty, !!getUnitDef(u.defId).isFlying);
-      u.pathIndex = 0;
+      this.assignTravelOrder(u, { type: 'move', targetX: slots[i].x, targetY: slots[i].y }, queue);
     });
     if (showPing) {
       this.spawnVfx({ kind: 'move_ping', x, y, color: '#4ade80', size: 22, maxAge: 0.45 });
@@ -707,18 +821,12 @@ export class RTSGame {
     }
   }
 
-  issueAttackMove(unitIds: string[], x: number, y: number, showPing = false): void {
+  issueAttackMove(unitIds: string[], x: number, y: number, showPing = false, queue = false): void {
     const list = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
     if (list.length === 0) return;
-    const cols = Math.ceil(Math.sqrt(list.length));
+    const slots = this.formationTargets(list, x, y, 30);
     list.forEach((u, i) => {
-      const offsetX = list.length === 1 ? 0 : ((i % cols) - (cols - 1) / 2) * 28;
-      const offsetY = list.length === 1 ? 0 : (Math.floor(i / cols) - Math.floor(list.length / cols) / 2) * 28;
-      const tx = Math.max(24, Math.min(this.worldWidth - 24, x + offsetX));
-      const ty = Math.max(24, Math.min(this.worldHeight - 24, y + offsetY));
-      u.order = { type: 'attackMove', targetX: tx, targetY: ty };
-      u.path = this.grid.findPath(u.x, u.y, tx, ty, !!getUnitDef(u.defId).isFlying);
-      u.pathIndex = 0;
+      this.assignTravelOrder(u, { type: 'attackMove', targetX: slots[i].x, targetY: slots[i].y }, queue);
     });
     if (showPing) {
       this.spawnVfx({ kind: 'attack_ping', x, y, color: '#fbbf24', size: 24, maxAge: 0.5 });
@@ -836,6 +944,7 @@ export class RTSGame {
 
   issueStop(unitIds: string[]): void {
     for (const u of this.getUnitsByIds(unitIds)) {
+      u.orderQueue = undefined;
       u.order = { type: 'idle' };
       u.path = [];
     }
@@ -843,6 +952,7 @@ export class RTSGame {
 
   issueHold(unitIds: string[]): void {
     for (const u of this.getUnitsByIds(unitIds)) {
+      u.orderQueue = undefined;
       u.order = { type: 'hold' };
       u.path = [];
     }
@@ -2142,9 +2252,7 @@ export class RTSGame {
 
     if (order.type === 'move') {
       const arrived = this.followPath(u, stats.moveSpeed, dt);
-      if (arrived) {
-        u.order = { type: 'idle' };
-      }
+      if (arrived) this.advanceOrderQueue(u);
       return;
     }
 
@@ -2182,7 +2290,7 @@ export class RTSGame {
           u.path = this.grid.findPath(u.x, u.y, nx, ny, !!def.isFlying);
           u.pathIndex = 0;
         } else {
-          u.order = { type: 'idle' };
+          this.advanceOrderQueue(u);
         }
       }
       return;

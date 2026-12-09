@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingEntity, TeamId, UnitEntity } from '../types';
 import { buildBuildingModel } from './buildings3d';
 import { glbRegistry } from './gltfRegistry';
@@ -70,6 +71,7 @@ class MaterialPalette {
   foliageOak: THREE.MeshStandardMaterial;
   foliageBush: THREE.MeshStandardMaterial;
   mossyRock: THREE.MeshStandardMaterial;
+  mossCap: THREE.MeshStandardMaterial;
 
   private teamMats = new Map<string, THREE.MeshStandardMaterial>();
   private roofMats = new Map<string, THREE.MeshStandardMaterial>();
@@ -166,13 +168,8 @@ class MaterialPalette {
     this.foliagePineBright = new THREE.MeshStandardMaterial({ color: 0x1f7a3f, roughness: 0.8 });
     this.foliageOak = new THREE.MeshStandardMaterial({ color: 0x268240, roughness: 0.8 });
     this.foliageBush = new THREE.MeshStandardMaterial({ color: 0x2f8f47, roughness: 0.82 });
-    this.mossyRock = new THREE.MeshStandardMaterial({
-      map: darkStoneTex.map,
-      bumpMap: darkStoneTex.bumpMap,
-      bumpScale: 2.2,
-      color: 0x7e8a80,
-      roughness: 0.92,
-    });
+    this.mossyRock = new THREE.MeshStandardMaterial({ color: 0x8a867c, roughness: 0.95, flatShading: true });
+    this.mossCap = new THREE.MeshStandardMaterial({ color: 0x4f7a32, roughness: 0.95, flatShading: true });
   }
 
   getTeamCloth(team: TeamId, tint?: string): THREE.MeshStandardMaterial {
@@ -361,7 +358,177 @@ function makeGabledRoof(width: number, height: number, depth: number, mat: THREE
 // 3D ARTICULATED UNIT & HERO BUILDER (V2 SCULPTED)
 // ==========================================
 
+// ==========================================
+// UNIT RIG CACHE + STATIC MESH BAKING
+// ==========================================
+// Every unit is assembled from dozens of primitives. To keep draw calls low we
+// bake all meshes that move together (relative to the same animated pivot)
+// into one merged mesh per material, build that template once per
+// unit type/team, and hand out cheap clones that share geometry.
+
+const RIG_PIVOTS = ['body', 'head', 'armL', 'armR', 'legL', 'legR', 'cape', 'wingL', 'wingR', 'orb'] as const;
+const RIG_TOGGLES = ['slashArc', 'selectionRing', 'heroHalo', 'carryGold', 'carryWood', 'shieldBubble', 'bladestormRing'] as const;
+type RigPartKey = (typeof RIG_PIVOTS)[number] | (typeof RIG_TOGGLES)[number];
+
+const rigTemplates = new Map<string, UnitRig3D>();
+let blobShadowTex: THREE.Texture | null = null;
+
+function getBlobShadowTexture(): THREE.Texture {
+  if (blobShadowTex) return blobShadowTex;
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const ctx = c.getContext('2d')!;
+  const grd = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  grd.addColorStop(0, 'rgba(0,0,0,0.85)');
+  grd.addColorStop(0.55, 'rgba(0,0,0,0.45)');
+  grd.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = grd;
+  ctx.fillRect(0, 0, 64, 64);
+  blobShadowTex = new THREE.CanvasTexture(c);
+  return blobShadowTex;
+}
+
+function normalizeForMerge(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.BufferGeometry {
+  const g = src.index ? src.toNonIndexed() : src.clone();
+  for (const name of Object.keys(g.attributes)) {
+    if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
+  }
+  g.morphAttributes = {};
+  g.clearGroups();
+  if (!g.attributes.normal) g.computeVertexNormals();
+  const count = g.attributes.position.count;
+  if (!g.attributes.uv) g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(count * 2), 2));
+  g.applyMatrix4(m);
+  if (m.determinant() < 0) {
+    // Mirrored parts: restore counter-clockwise winding so front faces stay front.
+    for (const name of ['position', 'normal', 'uv']) {
+      const a = g.attributes[name] as THREE.BufferAttribute;
+      const sz = a.itemSize;
+      const arr = a.array as Float32Array;
+      for (let t = 0; t + 2 < count; t += 3) {
+        for (let k = 0; k < sz; k++) {
+          const i1 = (t + 1) * sz + k;
+          const i2 = (t + 2) * sz + k;
+          const tmp = arr[i1];
+          arr[i1] = arr[i2];
+          arr[i2] = tmp;
+        }
+      }
+    }
+  }
+  return g;
+}
+
+function bakeRig(rig: UnitRig3D): void {
+  const pivots = new Set<THREE.Object3D>([rig.root]);
+  for (const k of RIG_PIVOTS) {
+    const o = rig[k] as THREE.Object3D | undefined;
+    if (o) pivots.add(o);
+  }
+  const toggles = new Set<THREE.Object3D>();
+  for (const k of RIG_TOGGLES) {
+    const o = rig[k] as THREE.Object3D | undefined;
+    if (o) toggles.add(o);
+  }
+  rig.root.updateMatrixWorld(true);
+
+  const hasPivotBelow = (o: THREE.Object3D): boolean => {
+    let found = false;
+    o.traverse((c) => {
+      if (c !== o && (pivots.has(c) || toggles.has(c))) found = true;
+    });
+    return found;
+  };
+
+  for (const pivot of pivots) {
+    const inv = new THREE.Matrix4().copy(pivot.matrixWorld).invert();
+    const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
+    const visit = (o: THREE.Object3D) => {
+      for (const child of o.children) {
+        if (pivots.has(child) || toggles.has(child)) continue;
+        const mesh = child as THREE.Mesh;
+        if (
+          mesh.isMesh &&
+          !(mesh as unknown as THREE.InstancedMesh).isInstancedMesh &&
+          !Array.isArray(mesh.material) &&
+          mesh.visible &&
+          !hasPivotBelow(mesh)
+        ) {
+          const rel = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
+          let b = buckets.get(mesh.material);
+          if (!b) {
+            b = { geos: [], meshes: [] };
+            buckets.set(mesh.material, b);
+          }
+          b.geos.push(normalizeForMerge(mesh.geometry, rel));
+          b.meshes.push(mesh);
+        }
+        visit(child);
+      }
+    };
+    visit(pivot);
+    for (const [mat, b] of buckets) {
+      if (b.meshes.length < 2) continue;
+      const merged = mergeGeometries(b.geos, false);
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      for (const m of b.meshes) m.parent?.remove(m);
+      const bakedMesh = new THREE.Mesh(merged, mat);
+      bakedMesh.castShadow = true;
+      bakedMesh.receiveShadow = true;
+      pivot.add(bakedMesh);
+    }
+  }
+}
+
+function cloneRig(t: UnitRig3D): UnitRig3D {
+  const root = t.root.clone(true);
+  const find = (k: string) => root.getObjectByName('rig_' + k);
+  const rig: UnitRig3D = {
+    ...t,
+    root,
+    body: find('body') as THREE.Group,
+    selectionRing: find('selectionRing') as THREE.Mesh,
+  };
+  for (const k of [...RIG_PIVOTS, ...RIG_TOGGLES] as RigPartKey[]) {
+    if (k === 'body' || k === 'selectionRing') continue;
+    (rig as unknown as Record<string, unknown>)[k] = t[k] ? find(k) : undefined;
+  }
+  return rig;
+}
+
 export function createUnitRig3D(u: UnitEntity): UnitRig3D {
+  const glbVer = glbRegistry.getVersion();
+  const key = `${u.defId}|${u.team}|${u.faction}|${u.isHero ? 1 : 0}`;
+  let template = rigTemplates.get(key);
+  if (!template || template.glbVersion !== glbVer) {
+    template = buildUnitRig3D(u);
+    if (!glbRegistry.cloneModel(u.defId)) bakeRig(template);
+    // Soft contact shadow keeps units grounded at RTS zoom levels
+    if (!template.isFlying) {
+      const blob = new THREE.Mesh(
+        new THREE.PlaneGeometry(1, 1),
+        new THREE.MeshBasicMaterial({ map: getBlobShadowTexture(), transparent: true, depthWrite: false, opacity: 0.72 })
+      );
+      // Units are only drawn where they are visible, so the blob needs no fog-of-war shading.
+      (blob.material as THREE.Material).userData.fowCustom = true;
+      const r = (template.isHero ? 34 : 27) * template.baseScale;
+      blob.scale.set(r, r, 1);
+      blob.rotation.x = -Math.PI / 2;
+      blob.position.y = 0.6;
+      blob.renderOrder = -1;
+      template.root.add(blob);
+    }
+    for (const k of [...RIG_PIVOTS, ...RIG_TOGGLES] as RigPartKey[]) {
+      const o = template[k] as THREE.Object3D | undefined;
+      if (o) o.name = 'rig_' + k;
+    }
+    rigTemplates.set(key, template);
+  }
+  return cloneRig(template);
+}
+
+function buildUnitRig3D(u: UnitEntity): UnitRig3D {
   const pal = getPalette();
   const root = new THREE.Group();
   const body = new THREE.Group();
@@ -1197,9 +1364,16 @@ export function createBoulderMesh3D(scale = 1): THREE.Group {
   const main = new THREE.Mesh(new THREE.DodecahedronGeometry(11 * scale, 1), pal.mossyRock);
   main.scale.set(1.2, 0.7, 1.0);
   main.position.y = 5.5 * scale;
-  const sub = new THREE.Mesh(new THREE.DodecahedronGeometry(6.5 * scale, 0), pal.darkStone);
+  const moss = new THREE.Mesh(
+    new THREE.SphereGeometry(10.5 * scale, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.32),
+    pal.mossCap
+  );
+  moss.scale.set(1.15, 0.55, 0.95);
+  moss.position.y = 6.4 * scale;
+  const sub = new THREE.Mesh(new THREE.DodecahedronGeometry(6.5 * scale, 0), pal.mossyRock);
   sub.position.set(8 * scale, 3.2 * scale, 5 * scale);
-  g.add(main, sub);
+  sub.rotation.set(0.4, 0.9, 0.2);
+  g.add(main, moss, sub);
   enableShadows(g);
   return g;
 }
