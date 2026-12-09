@@ -102,6 +102,10 @@ export class RTSBattleController {
 
   private rafId = 0;
   private lastFrameTime = 0;
+  /** Seconds of sustained slow frames, for the automatic graphics step-down. */
+  private slowFrameTime = 0;
+  private gfxWarmup = 4;
+  private gfxPref = '';
   private hudRefreshTimer = 0;
   private resultShown = false;
   private guide: Guide = {};
@@ -1021,9 +1025,42 @@ export class RTSBattleController {
   // MAIN GAME LOOP
   // ==========================================
 
+  /** Apply the graphics setting; on 'auto', step down a tier after a few seconds of sub-30fps play. */
+  private adaptGraphics(frameMs: number): void {
+    const pref = this.callbacks.settings.graphics ?? 'auto';
+    if (pref !== this.gfxPref) {
+      // Switching back to auto starts again from full quality
+      if (pref === 'auto') this.renderer.setQuality(2);
+      this.gfxPref = pref;
+      this.slowFrameTime = 0;
+    }
+    if (pref === 'high') {
+      this.renderer.setQuality(2);
+      return;
+    }
+    if (pref === 'low') {
+      this.renderer.setQuality(0);
+      return;
+    }
+    if (this.gfxWarmup > 0 || document.hidden) {
+      // Shader compiles and tab switches cause hitches that say nothing about steady performance
+      this.gfxWarmup -= Math.min(0.1, frameMs / 1000);
+      return;
+    }
+    if (frameMs > 34 && frameMs < 400) this.slowFrameTime += frameMs / 1000;
+    else if (frameMs < 25) this.slowFrameTime = Math.max(0, this.slowFrameTime - frameMs / 2000);
+    if (this.slowFrameTime > 4 && this.renderer.quality > 0) {
+      this.renderer.setQuality((this.renderer.quality - 1) as 0 | 1);
+      this.slowFrameTime = 0;
+      this.gfxWarmup = 2;
+    }
+  }
+
   private loop = (now: number): void => {
-    const rawDt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
+    const frameMs = now - this.lastFrameTime;
+    const rawDt = Math.min(0.05, frameMs / 1000);
     this.lastFrameTime = now;
+    this.adaptGraphics(frameMs);
 
     const zoomRate = this.introZoomSlow > 0 ? 2.2 : 12;
     if (this.introZoomSlow > 0) this.introZoomSlow -= rawDt;

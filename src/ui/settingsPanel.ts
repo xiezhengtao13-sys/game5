@@ -7,6 +7,19 @@ export function settingsPanelHtml(st: GameSettings): string {
     <div class="menu-setting"><span>🔊 音效音量</span><input type="range" min="0" max="100" value="${pct(st.sfxVolume)}" data-set="sfxVolume"><b>${pct(st.sfxVolume)}%</b></div>
     <div class="menu-setting"><span>🎵 音乐音量</span><input type="range" min="0" max="100" value="${pct(st.musicVolume)}" data-set="musicVolume"><b>${pct(st.musicVolume)}%</b></div>
     <div class="menu-setting"><span>🎥 镜头速度</span><input type="range" min="50" max="200" step="10" value="${pct(st.scrollSpeed)}" data-set="scrollSpeed"><b>${pct(st.scrollSpeed)}%</b></div>
+    <div class="menu-setting"><span>🖥️ 画质</span>
+      <span class="seg-toggle">
+        ${(
+          [
+            ['auto', '自动'],
+            ['high', '精美'],
+            ['low', '流畅'],
+          ] as const
+        )
+          .map(([v, l]) => `<button class="${st.graphics === v ? 'active' : ''}" data-gfx="${v}">${l}</button>`)
+          .join('')}
+      </span>
+    </div>
     <label class="menu-check"><input type="checkbox" data-check="edgeScroll" ${st.edgeScroll ? 'checked' : ''}> 鼠标移到屏幕边缘时滚动镜头</label>
     <label class="menu-check"><input type="checkbox" data-check="showTips" ${st.showTips ? 'checked' : ''}> 显示新手顾问提示</label>
     <button class="menu-btn small" data-reset-tips>↺ 重新显示所有提示（已看过 ${st.seenTips.length} 条）</button>`;
@@ -27,6 +40,12 @@ export function bindSettingsPanel(
   });
   root.querySelectorAll<HTMLInputElement>('input[data-check]').forEach((el) => {
     el.addEventListener('change', () => onChange({ [el.dataset.check as 'edgeScroll']: el.checked }));
+  });
+  root.querySelectorAll<HTMLElement>('[data-gfx]').forEach((el) => {
+    el.addEventListener('click', () => {
+      onChange({ graphics: el.dataset.gfx as GameSettings['graphics'] });
+      rerender();
+    });
   });
   root.querySelector('[data-reset-tips]')?.addEventListener('click', () => {
     onChange({ seenTips: [] });

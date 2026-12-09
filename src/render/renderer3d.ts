@@ -309,6 +309,28 @@ export class RTSRenderer3D {
     this.webgl.dispose();
   }
 
+  /** Current graphics tier: 2 = full, 1 = balanced, 0 = fast. */
+  quality: 0 | 1 | 2 = 2;
+
+  /**
+   * Trade looks for frame rate on weaker machines: lower render resolution, smaller then no
+   * shadow map, and no ambient motes. Shadow changes recompile materials once.
+   */
+  setQuality(q: 0 | 1 | 2): void {
+    if (q === this.quality) return;
+    this.quality = q;
+    const dpr = window.devicePixelRatio || 1;
+    this.webgl.setPixelRatio(q === 2 ? Math.min(dpr, 2) : q === 1 ? Math.min(dpr, 1) : Math.min(dpr, 1) * 0.8);
+    const size = q === 2 ? 2048 : 1024;
+    if (this.sunLight.shadow.mapSize.width !== size) {
+      this.sunLight.shadow.mapSize.set(size, size);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.castShadow = q > 0;
+    this.motes.visible = q > 0;
+  }
+
   setSize(w: number, h: number): void {
     this.webgl.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);

@@ -9,6 +9,8 @@ export interface GameSettings {
   showTips: boolean;
   /** Advisor tips already shown (ids), so each one appears only once. */
   seenTips: string[];
+  /** Graphics tier; 'auto' starts high and steps down if the frame rate stays low. */
+  graphics: 'auto' | 'high' | 'low';
 }
 
 const KEY = 'crownfall.settings.v1';
@@ -20,6 +22,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   scrollSpeed: 1,
   showTips: true,
   seenTips: [],
+  graphics: 'auto',
 };
 
 export function loadSettings(): GameSettings {
