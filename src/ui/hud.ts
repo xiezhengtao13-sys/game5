@@ -1384,9 +1384,9 @@ export class RTSBattleController {
         return `
           <button class="hero-dock-btn" data-hero-id="${h.id}" style="${h.isProtagonist ? 'border-color:#facc15' : ''}" title="${h.isProtagonist ? '主角：阵亡即战役失败' : `F${i + 1} 选中`}">
             ${h.skillPoints > 0 ? `<span class="skill-ping" title="有未使用的技能点">✚${h.skillPoints}</span>` : ''}
-            <div style="font-size:17px;font-weight:900;color:#fde047">${h.isProtagonist ? '👑' : `F${i + 1}`}</div>
+            <span class="hd-face ${h.isProtagonist ? 'lead' : ''}">${portraitIcon('unit', h.defId, `<b>${h.isProtagonist ? '👑' : `F${i + 1}`}</b>`, 'hd-pi')}<em>${h.heroLevel}</em></span>
             <div style="flex:1">
-              <div style="font-size:12px;font-weight:800">${def.name} <span style="color:#fbbf24">${h.heroLevel}</span></div>
+              <div style="font-size:12px;font-weight:800">${h.isProtagonist ? '👑 ' : ''}${def.name}</div>
               <div class="bar-track" style="height:5px;margin-top:2px"><div class="bar-fill" style="width:${hpPct}%;background:${hpPct < 35 ? '#ef4444' : '#22c55e'}"></div></div>
               <div class="bar-track" style="height:4px;margin-top:2px"><div class="bar-fill" style="width:${mpPct}%;background:#38bdf8"></div></div>
             </div>

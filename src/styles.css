@@ -2123,3 +2123,33 @@ button.ao-chip:hover { border-color: #fbbf24; }
 
 .exp-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
 .exp-theme { font-size: 12px; font-weight: 700; color: #cbd5e1; margin-right: 2px; }
+
+/* Hero dock: portrait with level badge */
+.hd-face { position: relative; flex: none; width: 38px; height: 38px; display: grid; place-items: center; }
+.hd-face .hd-pi {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background-color: rgba(2, 6, 23, 0.65);
+  background-size: 150%;
+  background-position: 50% 8%;
+  box-shadow: inset 0 0 0 1.5px rgba(148, 163, 184, 0.45);
+  filter: none;
+}
+.hd-face.lead .hd-pi { box-shadow: inset 0 0 0 2px #facc15, 0 0 8px rgba(250, 204, 21, 0.35); }
+.hd-face > b { font-size: 16px; color: #fde047; }
+.hd-face em {
+  position: absolute;
+  right: -4px;
+  bottom: -3px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 8px;
+  background: #1e293b;
+  border: 1px solid #fbbf24;
+  color: #fde047;
+  font: 800 9.5px/13px var(--font-ui);
+  font-style: normal;
+  text-align: center;
+}
