@@ -30,7 +30,7 @@ export interface Camera3DState {
 export interface RenderOverlays3D {
   leftDragBox?: { x1: number; y1: number; x2: number; y2: number } | null;
   rightDragBox?: { x1: number; y1: number; x2: number; y2: number; enemyCount: number } | null;
-  buildGhost?: { defId: string; tileX: number; tileY: number; valid: boolean } | null;
+  buildGhost?: { defId: string; tileX: number; tileY: number; valid: boolean; reason?: string } | null;
   spellTarget?: { abilityId: string; radius: number; worldX: number; worldY: number } | null;
   hoverUnitId?: string | null;
   hoverBuildingId?: string | null;
@@ -1233,6 +1233,33 @@ export class RTSRenderer3D {
 
     if (overlays.guide && (overlays.guide.target || overlays.guide.input)) {
       this.drawGuide(ctx, overlays.guide, fullW, fullH);
+    }
+
+    // Why the placement preview is red
+    const bg = overlays.buildGhost;
+    const bgDef = bg ? BUILDINGS[bg.defId] : null;
+    if (bg?.reason && bgDef) {
+      const gx = (bg.tileX + bgDef.tileW / 2) * TILE_SIZE;
+      const gz = (bg.tileY + bgDef.tileH / 2) * TILE_SIZE;
+      const p = this.worldToScreen(gx, gz, 30, fullW, fullH);
+      if (p.visible) {
+        ctx.save();
+        ctx.font = 'bold 13px "PingFang SC", "Microsoft YaHei", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const tw = ctx.measureText(bg.reason).width + 20;
+        const y = p.y - bgDef.tileH * 14 - 18;
+        ctx.fillStyle = 'rgba(69, 10, 10, 0.88)';
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.9)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(p.x - tw / 2, y - 12, tw, 24, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fecaca';
+        ctx.fillText(bg.reason, p.x, y + 0.5);
+        ctx.restore();
+      }
     }
 
     // Hover highlight under the cursor

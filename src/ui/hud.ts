@@ -1123,11 +1123,24 @@ export class RTSBattleController {
       if (def) {
         const tx = Math.floor(this.mouseWorld.x / TILE_SIZE - def.tileW / 2 + 0.5);
         const ty = Math.floor(this.mouseWorld.y / TILE_SIZE - def.tileH / 2 + 0.5);
+        const placeable = this.game.canPlaceBuilding(tx, ty, def.tileW, def.tileH);
+        const team = this.game.teams[0];
+        const short = team.gold < def.costGold || team.lumber < def.costLumber;
         buildGhost = {
           defId: def.id,
           tileX: tx,
           tileY: ty,
-          valid: this.game.canPlaceBuilding(tx, ty, def.tileW, def.tileH),
+          valid: placeable && !short,
+          reason: !placeable
+            ? '🚫 被阻挡'
+            : short
+              ? `💰 还差 ${[
+                  team.gold < def.costGold ? `${def.costGold - Math.floor(team.gold)}金` : '',
+                  team.lumber < def.costLumber ? `${def.costLumber - Math.floor(team.lumber)}木` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}`
+              : undefined,
         };
       }
     }
