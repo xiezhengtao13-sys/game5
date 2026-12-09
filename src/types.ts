@@ -462,6 +462,8 @@ export interface MapDef {
   rivers: { x1: number; y1: number; x2: number; y2: number; width: number }[];
   bridges: { tileX: number; tileY: number; w: number; h: number }[];
   forestClusters: { tileX: number; tileY: number; rx: number; ry: number; density: number }[];
+  /** Lighting mood for the battle scene (default: clear day). */
+  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm';
   rewards?: {
     crownGold: number;
     stone: number;

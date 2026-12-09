@@ -97,6 +97,14 @@ export class RTSRenderer3D {
   private rallyFlag: THREE.Group;
 
   private builtMapId = '';
+  private hemi: THREE.HemisphereLight;
+  private baseHemiI = 0.95;
+  /** Ambient pollen motes suit fair weather; the storm map hides them. */
+  private moodMotes = true;
+  private rain: THREE.LineSegments | null = null;
+  private rainSeeds = new Float32Array(0);
+  private lightningTimer = 12;
+  private lightningFlash = 0;
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private raycaster = new THREE.Raycaster();
   private tmpVec2 = new THREE.Vector2();
@@ -119,8 +127,8 @@ export class RTSRenderer3D {
     this.camera = new THREE.PerspectiveCamera(40, 16 / 9, 25, 5200);
 
     // Warm late-afternoon key light + sky/ground bounce
-    const hemi = new THREE.HemisphereLight(0xd6e6f5, 0x4a4a2e, 0.95);
-    this.scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(0xd6e6f5, 0x4a4a2e, 0.95);
+    this.scene.add(this.hemi);
 
     this.sunLight = new THREE.DirectionalLight(0xffecc8, 1.85);
     this.sunLight.castShadow = true;
@@ -328,7 +336,7 @@ export class RTSRenderer3D {
       this.sunLight.shadow.map = null;
     }
     this.sunLight.castShadow = q > 0;
-    this.motes.visible = q > 0;
+    this.motes.visible = q > 0 && this.moodMotes;
   }
 
   setSize(w: number, h: number): void {
@@ -393,10 +401,95 @@ export class RTSRenderer3D {
     };
   }
 
+  /** Per-map lighting mood: sky/fog tint, sun and bounce colours, exposure. */
+  private applyAtmosphere(kind: NonNullable<RTSGame['map']['atmosphere']>): void {
+    const presets = {
+      day: { sky: 0x9fb4c4, hemiSky: 0xd6e6f5, hemiGround: 0x4a4a2e, hemiI: 0.95, sun: 0xffecc8, sunI: 1.85, exp: 1.08, fogNear: 1500 },
+      dawn: { sky: 0xd8b9a2, hemiSky: 0xffe2cc, hemiGround: 0x4d3c30, hemiI: 0.9, sun: 0xffc596, sunI: 1.8, exp: 1.06, fogNear: 1400 },
+      golden: { sky: 0xd2b88f, hemiSky: 0xffe8bf, hemiGround: 0x52432a, hemiI: 0.9, sun: 0xffc76e, sunI: 1.95, exp: 1.05, fogNear: 1400 },
+      dusk: { sky: 0x9e7f86, hemiSky: 0xf2c0aa, hemiGround: 0x3d2b2b, hemiI: 0.82, sun: 0xff9f66, sunI: 1.75, exp: 1.02, fogNear: 1300 },
+      holy: { sky: 0xbcd6ee, hemiSky: 0xf0f7ff, hemiGround: 0x55583a, hemiI: 1.05, sun: 0xfff5e2, sunI: 1.95, exp: 1.12, fogNear: 1600 },
+      storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000 },
+    } as const;
+    const p = presets[kind] ?? presets.day;
+    (this.scene.background as THREE.Color).setHex(p.sky);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.setHex(p.sky);
+    fog.near = p.fogNear;
+    this.hemi.color.setHex(p.hemiSky);
+    this.hemi.groundColor.setHex(p.hemiGround);
+    this.hemi.intensity = p.hemiI;
+    this.sunLight.color.setHex(p.sun);
+    this.sunLight.intensity = p.sunI;
+    this.webgl.toneMappingExposure = p.exp;
+    this.baseHemiI = p.hemiI;
+    this.moodMotes = kind !== 'storm';
+    this.motes.visible = this.quality > 0 && this.moodMotes;
+    if (kind === 'storm' && !this.rain) {
+      const N = 700;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 6), 3));
+      this.rainSeeds = new Float32Array(N * 3);
+      for (let i = 0; i < this.rainSeeds.length; i++) this.rainSeeds[i] = Math.random();
+      this.rain = new THREE.LineSegments(
+        geo,
+        new THREE.LineBasicMaterial({ color: 0xc7d5e6, transparent: true, opacity: 0.32, depthWrite: false })
+      );
+      this.rain.frustumCulled = false;
+      this.rain.renderOrder = 6;
+      patchObjectFow(this.rain);
+      this.scene.add(this.rain);
+    } else if (kind !== 'storm' && this.rain) {
+      this.scene.remove(this.rain);
+      this.rain.geometry.dispose();
+      (this.rain.material as THREE.Material).dispose();
+      this.rain = null;
+    }
+  }
+
+  /** Slanted rain streaks in a box that follows the camera, plus the odd far-off lightning flash. */
+  private updateRain(t: number, dt: number): void {
+    if (!this.rain) return;
+    const W = 1500;
+    const D = 1100;
+    const H = 520;
+    const cx = this.lastCamX - W / 2;
+    const cz = this.lastCamY - D / 2;
+    const pos = this.rain.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const n = pos.count / 2;
+    for (let i = 0; i < n; i++) {
+      const a = this.rainSeeds[i * 3];
+      const b = this.rainSeeds[i * 3 + 1];
+      const c = this.rainSeeds[i * 3 + 2];
+      const fall = mod(c * H - t * (620 + c * 160), H);
+      const wx = cx + mod(a * W - cx + fall * 0.25, W);
+      const wz = cz + mod(b * D - cz, D);
+      const wy = this.groundY(wx, wz) + fall;
+      pos.setXYZ(i * 2, wx, wy, wz);
+      pos.setXYZ(i * 2 + 1, wx - 5, wy - 22, wz);
+    }
+    pos.needsUpdate = true;
+
+    this.lightningTimer -= dt;
+    if (this.lightningTimer <= 0) {
+      this.lightningTimer = 9 + Math.random() * 14;
+      this.lightningFlash = 1;
+    }
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.2);
+      // double flicker
+      const f = this.lightningFlash > 0.55 ? this.lightningFlash : this.lightningFlash * (Math.sin(t * 60) > 0 ? 1 : 0.3);
+      this.hemi.intensity = this.baseHemiI + f * 1.4;
+    } else {
+      this.hemi.intensity = this.baseHemiI;
+    }
+  }
+
   private ensureMapBuilt(game: RTSGame): void {
     if (this.builtMapId === game.map.id && this.terrain) return;
     this.builtMapId = game.map.id;
 
+    this.applyAtmosphere(game.map.atmosphere ?? 'day');
     if (this.terrain) this.scene.remove(this.terrain.group);
     this.terrain = new Terrain3D(game);
     this.scene.add(this.terrain.group);
@@ -493,6 +586,7 @@ export class RTSRenderer3D {
     this.syncInteractiveMarkers(game, overlays);
     this.updateFallers(dt);
     this.updateMotes(now / 1000);
+    this.updateRain(now / 1000, dt);
     this.updateFlock(dt, now / 1000);
 
     // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)

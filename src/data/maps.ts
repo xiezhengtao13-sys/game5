@@ -101,6 +101,7 @@ export const SKIRMISH_MAPS: MapDef[] = [
   },
   {
     id: 'lost_temple',
+    atmosphere: 'golden',
     name: '失落神殿',
     subtitle: 'Lost Temple · 中心圣地争夺',
     description: '四面环水的神殿遗址，抢占中央商店与生命之泉即可获得极强持续作战优势。',
@@ -148,6 +149,7 @@ export const SKIRMISH_MAPS: MapDef[] = [
 export const EXPEDITION_MAPS: MapDef[] = [
   {
     id: 'exp_1_glade',
+    atmosphere: 'dawn',
     name: '序章：灰烬起兵 · 晨曦城之战',
     subtitle: '新手战役 · 乱世招兵夺城立国',
     description: '帝国倾颓、军阀割据。你作为流亡英雄独守西南军帐，先清林道斥候、招兵买马、夺下第一座金矿前哨建城壮大，再率领大军攻陷东北高地的晨曦旧城作为你的王权大本营！',
@@ -255,6 +257,7 @@ export const EXPEDITION_MAPS: MapDef[] = [
   },
   {
     id: 'exp_2_mine',
+    atmosphere: 'golden',
     name: '第二章：暮色金矿峡谷',
     subtitle: '战力推荐 180 · 资源争霸',
     description: '峡谷中埋藏着丰富的金脉，人族叛军统领正在疯狂扩矿。抢占分矿并速升二本科技击溃对手！',
@@ -308,6 +311,7 @@ export const EXPEDITION_MAPS: MapDef[] = [
   },
   {
     id: 'exp_3_bloodridge',
+    atmosphere: 'dusk',
     name: '第三章：血棘部落要塞',
     subtitle: '战力推荐 280 · 英雄交锋',
     description: '血斧酋长亲率剑圣与猎头者大军驻守高地。善用领地铁匠铺强化装备与二本法师部队克制重甲兽人！',
@@ -360,6 +364,7 @@ export const EXPEDITION_MAPS: MapDef[] = [
   },
   {
     id: 'exp_4_sanctum',
+    atmosphere: 'holy',
     name: '第四章：圣辉苍穹圣殿',
     subtitle: '战力推荐 400 · 三本决战',
     description: '堕落圣殿的骑士与狮鹫空军统治着天空。迅速攀升三本科技、集结双英雄与满编大军一决高下！',
@@ -417,6 +422,7 @@ export const EXPEDITION_MAPS: MapDef[] = [
   },
   {
     id: 'exp_5_throne',
+    atmosphere: 'storm',
     name: '终章：王权荒原大决战',
     subtitle: '战力推荐 560 · 终极争霸',
     description: '铁血暴君占据了王权荒原的古堡。带着你亲手铸就的满级圣域领地、传说神装与满星英雄，夺回大陆霸权！',
