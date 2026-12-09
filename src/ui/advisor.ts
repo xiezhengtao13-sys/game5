@@ -58,7 +58,7 @@ const RULES: TipRule[] = [
       );
       if (!foe) return null;
       return {
-        text: '敌人正在进攻你的基地。按 <kbd>`</kbd> 选中全部军队，<b>右键点击敌人</b>迎战。在己方防御塔和主城附近作战更有利，工人不会参战，不用担心。',
+        text: '集结全军迎战，在主城附近打更有利。',
         focus: { x: foe.x, y: foe.y },
       };
     },
@@ -73,7 +73,7 @@ const RULES: TipRule[] = [
       const h = f.heroes.find((u) => u.hp < u.maxHp * 0.3);
       if (!h) return null;
       return {
-        text: `${UNITS[h.defId]?.name ?? '英雄'} 快撑不住了！按 <kbd>Ctrl</kbd>+<b>右键</b> 强制撤回基地（撤退时不会停下来打架），或使用背包里的药水。英雄阵亡后需要在祭坛花钱复活。`,
+        text: `${UNITS[h.defId]?.name ?? '英雄'} 快撑不住了——撤回基地或喝药水。`,
         focus: { x: h.x, y: h.y },
       };
     },
@@ -90,21 +90,21 @@ const RULES: TipRule[] = [
       if (g.buildings.some((b) => b.alive && b.team === 0 && !b.completed && b.defId === f.faction.foodBuildingId)) return null;
       const food = BUILDINGS[f.faction.foodBuildingId];
       return {
-        text: `人口 ${team.foodUsed}/${team.foodCap}，满了就无法再训练单位。选中一名工人，按 <kbd>B</kbd> 打开建造菜单，建造<b>${food?.name ?? '人口建筑'}</b>（每座 +${food?.foodProvided ?? 0} 人口）。`,
+        text: `人口 ${team.foodUsed}/${team.foodCap}，再造一座<b>${food?.name ?? '人口建筑'}</b>。`,
       };
     },
   },
   {
     id: 'welcome',
     icon: '👋',
-    title: '欢迎，指挥官！',
+    title: '第一步',
     modes: MATCH,
     check: (g, f) => {
       if (f.t < 1.5) return null;
       const farm = BUILDINGS[f.faction.foodBuildingId]?.name ?? '人口建筑';
       const barracks = BUILDINGS[f.faction.barracksId]?.name ?? '兵营';
       return {
-        text: `你的工人已自动开始采金和伐木。胜利条件：<b>摧毁敌方所有建筑</b>。<br>第一步：左键点选一名工人，按 <kbd>B</kbd> 建造一座<b>${farm}</b>（提升人口）和一座<b>${barracks}</b>（训练士兵）。随时按 <kbd>Esc</kbd> 暂停。`,
+        text: `先建<b>${farm}</b>（人口）和<b>${barracks}</b>（士兵）。`,
         focus: f.hall ? { x: f.hall.x, y: f.hall.y } : undefined,
       };
     },
@@ -112,14 +112,14 @@ const RULES: TipRule[] = [
   {
     id: 'skill_point',
     icon: '✨',
-    title: '英雄可以学习技能',
+    title: '学习技能',
     modes: ALL,
     check: (g, f) => {
       if (f.t < 4) return null;
       const h = f.heroes.find((u) => u.skillPoints > 0);
       if (!h) return null;
       return {
-        text: '英雄有未使用的技能点。选中英雄（<kbd>F1</kbd>），点击右下角指令面板中标有 <b>“学”</b> 的技能按钮即可学会。学会后用 <kbd>Q</kbd> <kbd>E</kbd> <kbd>R</kbd> <kbd>F</kbd> 释放。',
+        text: '学会后用 <kbd>Q</kbd><kbd>E</kbd><kbd>R</kbd><kbd>F</kbd> 释放。',
         focus: { x: h.x, y: h.y },
       };
     },
@@ -127,14 +127,14 @@ const RULES: TipRule[] = [
   {
     id: 'idle_worker',
     icon: '⛏️',
-    title: '有工人在闲着',
+    title: '工人闲着',
     modes: ALL,
     check: (_g, f) => {
       if (f.t < 25) return null;
       const idle = f.workers.filter((w) => w.order.type === 'idle');
       if (idle.length === 0) return null;
       return {
-        text: `${idle.length} 名工人没有活干。按 <kbd>.</kbd> 选中空闲工人，然后<b>右键点击金矿或树林</b>。底部编队栏的 ⛏️ 按钮也会显示空闲工人数量。`,
+        text: `${idle.length} 名工人闲着——派去采金或伐木。`,
         focus: { x: idle[0].x, y: idle[0].y },
       };
     },
@@ -148,7 +148,7 @@ const RULES: TipRule[] = [
       if (f.t < 45 || f.t > 420 || f.workers.length >= 9 || !f.hall || f.hall.queue.length > 0) return null;
       if (g.teams[0].gold < 120) return null;
       return {
-        text: `更多工人 = 更多收入。选中主城，点击<b>${UNITS[f.faction.workerId]?.name ?? '工人'}</b>训练（建议 10~12 名：5 名采金，其余伐木）。`,
+        text: `工人越多收入越高，建议 10~12 名。`,
         focus: { x: f.hall.x, y: f.hall.y },
       };
     },
@@ -162,7 +162,7 @@ const RULES: TipRule[] = [
       const b = g.buildings.find((x) => x.alive && x.team === 0 && x.completed && x.defId === f.faction.barracksId);
       if (!b) return null;
       return {
-        text: '选中兵营，在右下角点击兵种按钮训练士兵；<b>鼠标悬停</b>可以看到兵种克制关系。选中兵营后<b>右键地面</b>可以设置集结点，新兵会自动前往。',
+        text: '训练士兵；悬停按钮可看兵种克制。',
         focus: { x: b.x, y: b.y },
       };
     },
@@ -177,7 +177,7 @@ const RULES: TipRule[] = [
       const altar = g.buildings.find((x) => x.alive && x.team === 0 && x.completed && x.defId === f.faction.altarId);
       if (!altar) return null;
       return {
-        text: '祭坛已建好！选中祭坛召唤一位英雄（第一位英雄有优惠）。英雄会升级、学技能、拾取宝物，是军队的核心。',
+        text: '召唤一位英雄——首位有优惠。',
         focus: { x: altar.x, y: altar.y },
       };
     },
@@ -185,7 +185,7 @@ const RULES: TipRule[] = [
   {
     id: 'creeps',
     icon: '🗺️',
-    title: '清理野怪练级',
+    title: '清理野怪',
     modes: MATCH,
     check: (g, f) => {
       if (f.t < 120 || f.heroes.length === 0 || f.army.length < 4) return null;
@@ -201,7 +201,7 @@ const RULES: TipRule[] = [
       }
       if (!best) return null;
       return {
-        text: '地图上的<b>中立野怪</b>（小地图上的黄点）守着宝物和经验。带英雄和部队去清理最近的营地，英雄升级后会强大得多。打完记得让英雄右键拾取掉落物。',
+        text: '清理野怪：英雄升级，还能捡宝物。',
         focus: { x: best.x, y: best.y },
       };
     },
@@ -209,21 +209,21 @@ const RULES: TipRule[] = [
   {
     id: 'lumber_low',
     icon: '🪵',
-    title: '木材不够了',
+    title: '木材不足',
     modes: MATCH,
     check: (g, f) => {
       if (f.t < 150 || g.teams[0].lumber >= 40 || g.teams[0].gold < 300) return null;
-      return { text: '高级兵种、科技和建筑都需要木材。选中几名工人，<b>右键点击树林</b>让他们去伐木。' };
+      return { text: '派几名工人去伐木。' };
     },
   },
   {
     id: 'float_gold',
     icon: '🪙',
-    title: '金币囤积太多',
+    title: '金币太多',
     modes: MATCH,
     check: (g, f) => {
       if (f.t < 180 || g.teams[0].gold < 750) return null;
-      return { text: `你存了 ${Math.floor(g.teams[0].gold)} 金币，钱只有花出去才能变成战斗力：再建一座兵营同时训练，或升级主城、研究科技。` };
+      return { text: `存了 ${Math.floor(g.teams[0].gold)} 金——多造兵营或升级主城。` };
     },
   },
   {
@@ -235,7 +235,7 @@ const RULES: TipRule[] = [
       if (f.t < 300 || g.teams[0].tier !== 1 || !f.hall || !f.hasBuilding(f.faction.barracksId, true)) return null;
       if (g.teams[0].gold < 300) return null;
       return {
-        text: '选中主城，点击 <b>⬆️ 升级</b>。升级后解锁更强的兵种与科技，还能拥有第二位英雄。',
+        text: '解锁更强兵种、科技和第二位英雄。',
         focus: { x: f.hall.x, y: f.hall.y },
       };
     },
@@ -243,12 +243,12 @@ const RULES: TipRule[] = [
   {
     id: 'groups',
     icon: '🔢',
-    title: '小技巧：编队',
+    title: '编队',
     modes: ALL,
     check: (g, f) => {
       if (f.t < 200 || f.army.length < 5) return null;
       if (Object.keys(g.controlGroups).some((k) => Number(k) > 1 && (g.controlGroups[Number(k)]?.length ?? 0) > 0)) return null;
-      return { text: '框选部队后按 <kbd>Ctrl</kbd>+<kbd>2</kbd> 编为 2 队，之后按 <kbd>2</kbd> 即可瞬间选中，连按两次镜头会跳过去。按 <kbd>`</kbd> 选中全部军队。' };
+      return { text: '<kbd>Ctrl</kbd>+<kbd>2</kbd> 编队，按 <kbd>2</kbd> 选中。' };
     },
   },
   {
@@ -262,7 +262,7 @@ const RULES: TipRule[] = [
       if (!enemyHall) return null;
       if (f.army.some((u) => Math.hypot(u.x - enemyHall.x, u.y - enemyHall.y) < 900)) return null;
       return {
-        text: '你的军队已经很可观了！按 <kbd>`</kbd> 选中全军，<b>在小地图上右键点击敌方基地</b>：部队会一路行军并自动迎战。按住 <kbd>Shift</kbd> 可以连续设置路点。',
+        text: '选中全军，在小地图上右键敌方基地。',
       };
     },
   },

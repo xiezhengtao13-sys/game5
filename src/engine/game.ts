@@ -447,7 +447,7 @@ export class RTSGame {
     }
 
     this.storyBannerText = m.storyIntro ?? null;
-    this.pushAlert('序章开启：右键点击敌人即可进攻。切记：主角阵亡则战役失败！', '#fde047', hero.x, hero.y);
+    this.pushAlert('👑 保护好主角——阵亡即失败', '#fde047', hero.x, hero.y);
   }
 
   /** Calls `fn` for every in-bounds tile whose centre lies within `reach` of segment (x0,y0)-(x1,y1). */
@@ -1032,15 +1032,15 @@ export class RTSGame {
     const def = BUILDINGS[buildingDefId];
     if (!def || def.faction !== team.faction) return false;
     if (def.requiresTier && team.tier < def.requiresTier) {
-      if (worker.team === 0) this.pushAlert(`需要主城升级至 ${def.requiresTier} 本才能建造 ${def.name}！`, '#f87171');
+      if (worker.team === 0) this.pushAlert(`需要 ${def.requiresTier} 本主城`, '#f87171');
       return false;
     }
     if (team.gold < def.costGold || team.lumber < def.costLumber) {
-      if (worker.team === 0) this.pushAlert(`资源不足！建造 ${def.name} 需要 ${def.costGold} 金 / ${def.costLumber} 木`, '#f87171');
+      if (worker.team === 0) this.pushAlert(`资源不足：${def.costGold}金 ${def.costLumber}木`, '#f87171');
       return false;
     }
     if (!this.canPlaceBuilding(tileX, tileY, def.tileW, def.tileH)) {
-      if (worker.team === 0) this.pushAlert('此位置无法建造（被地形或建筑阻挡）！', '#f87171');
+      if (worker.team === 0) this.pushAlert('这里无法建造', '#f87171');
       return false;
     }
 
@@ -1078,14 +1078,14 @@ export class RTSGame {
 
     // Check tier & building prerequisites (Exile Camp lets player recruit basic Rifleman early without Blacksmith!)
     if (uDef.requiresTier && team.tier < uDef.requiresTier) {
-      if (b.team === 0) this.pushAlert(`需要升级主城至 ${uDef.requiresTier} 本才能训练 ${uDef.name}！`, '#f87171');
+      if (b.team === 0) this.pushAlert(`需要 ${uDef.requiresTier} 本主城`, '#f87171');
       return false;
     }
     if (uDef.requiresBuilding && b.defId !== 'exile_camp') {
       const hasReq = this.buildings.some((x) => x.alive && x.completed && x.team === b.team && x.defId === uDef.requiresBuilding);
       if (!hasReq) {
         const reqName = BUILDINGS[uDef.requiresBuilding]?.name ?? uDef.requiresBuilding;
-        if (b.team === 0) this.pushAlert(`需要先建造 ${reqName} 才能训练 ${uDef.name}！`, '#f87171');
+        if (b.team === 0) this.pushAlert(`需要先建造 ${reqName}`, '#f87171');
         return false;
       }
     }
@@ -1099,7 +1099,7 @@ export class RTSGame {
           (x) => x.alive && x.team === b.team && x.queue.some((q) => q.defId === unitDefId)
         );
       if (alreadyOwned) {
-        if (b.team === 0) this.pushAlert(`你已经拥有英雄 ${uDef.name}！`, '#f87171');
+        if (b.team === 0) this.pushAlert(`已拥有 ${uDef.name}`, '#f87171');
         return false;
       }
       const totalHeroes =
@@ -1110,7 +1110,7 @@ export class RTSGame {
           0
         );
       if (totalHeroes >= team.tier) {
-        if (b.team === 0) this.pushAlert(`当前 ${team.tier} 本最多同时拥有 ${team.tier} 位英雄，请升级主城！`, '#f87171');
+        if (b.team === 0) this.pushAlert(`${team.tier} 本最多 ${team.tier} 位英雄，先升级主城`, '#f87171');
         return false;
       }
     }
@@ -1120,11 +1120,11 @@ export class RTSGame {
     const lumberCost = uDef.isHero && team.heroesTrained === 0 ? 0 : uDef.costLumber;
 
     if (team.foodUsed + uDef.foodCost > team.foodCap) {
-      if (b.team === 0) this.pushAlert('人口上限不足！请建造更多农舍/战争地洞。', '#f87171');
+      if (b.team === 0) this.pushAlert('人口已满——建造更多人口建筑', '#f87171');
       return false;
     }
     if (team.gold < goldCost || team.lumber < lumberCost) {
-      if (b.team === 0) this.pushAlert(`资源不足！需要 ${goldCost} 金 / ${lumberCost} 木`, '#f87171');
+      if (b.team === 0) this.pushAlert(`资源不足：${goldCost}金 ${lumberCost}木`, '#f87171');
       return false;
     }
 
@@ -1153,7 +1153,7 @@ export class RTSGame {
     const reviveGold = 200 + dead.level * 40;
     const reviveTime = 14 + dead.level * 2;
     if (team.gold < reviveGold) {
-      if (altar.team === 0) this.pushAlert(`复活英雄需要 ${reviveGold} 黄金！`, '#f87171');
+      if (altar.team === 0) this.pushAlert(`复活需要 ${reviveGold} 金`, '#f87171');
       return false;
     }
     team.gold -= reviveGold;
@@ -1176,7 +1176,7 @@ export class RTSGame {
     if (!def.upgradesTo) return false;
     const nextDef = BUILDINGS[def.upgradesTo];
     if (b.team === 0 && nextDef?.townHallTier && nextDef.townHallTier > this.metaBonuses.caps.techTierCap) {
-      this.pushAlert(`当前局外科技时代上限为 ${this.metaBonuses.caps.techTierCap} 本（升级圣域领主堡可突破至三本）！`, '#fbbf24');
+      this.pushAlert(`科技上限 ${this.metaBonuses.caps.techTierCap} 本（在圣域升级领主堡解锁）`, '#fbbf24');
       return false;
     }
     const team = this.teams[b.team];
@@ -1185,7 +1185,7 @@ export class RTSGame {
     const time = def.upgradeTime ?? 35;
 
     if (team.gold < gold || team.lumber < lumber) {
-      if (b.team === 0) this.pushAlert(`升级主城需要 ${gold} 金 / ${lumber} 木！`, '#f87171');
+      if (b.team === 0) this.pushAlert(`资源不足：${gold}金 ${lumber}木`, '#f87171');
       return false;
     }
     team.gold -= gold;
@@ -1215,7 +1215,7 @@ export class RTSGame {
     if (curLv >= up.maxLevel) return false;
     const reqTier = up.requiresTier[curLv] ?? 1;
     if (team.tier < reqTier) {
-      if (b.team === 0) this.pushAlert(`研发 ${up.name} Lv.${curLv + 1} 需要主城 ${reqTier} 本！`, '#f87171');
+      if (b.team === 0) this.pushAlert(`需要 ${reqTier} 本主城`, '#f87171');
       return false;
     }
 
@@ -1223,7 +1223,7 @@ export class RTSGame {
     const lumber = up.costLumber[curLv];
     const time = up.researchTime[curLv];
     if (team.gold < gold || team.lumber < lumber) {
-      if (b.team === 0) this.pushAlert(`资源不足！研发需要 ${gold} 金 / ${lumber} 木`, '#f87171');
+      if (b.team === 0) this.pushAlert(`资源不足：${gold}金 ${lumber}木`, '#f87171');
       return false;
     }
 
@@ -1278,7 +1278,7 @@ export class RTSGame {
     }
     const manaCost = ab.manaCost[lv - 1] ?? 0;
     if (u.mana < manaCost) {
-      if (u.team === 0) this.pushAlert(`法力不足！${ab.name} 需要 ${manaCost} 法力`, '#60a5fa');
+      if (u.team === 0) this.pushAlert(`法力不足（${manaCost}）`, '#60a5fa');
       return false;
     }
 
@@ -1313,7 +1313,7 @@ export class RTSGame {
     const gi = this.groundItems.find((g) => g.id === groundItemId);
     if (!hero || !gi) return false;
     if (!hero.inventory.some((s) => s === null)) {
-      if (hero.team === 0) this.pushAlert('英雄物品栏已满（6/6）！', '#f87171');
+      if (hero.team === 0) this.pushAlert('背包已满', '#f87171');
       return false;
     }
     hero.order = { type: 'pickupItem', targetItemId: gi.id, targetX: gi.x, targetY: gi.y };
@@ -1329,19 +1329,19 @@ export class RTSGame {
     if (!shop || !hero || !itemDef) return false;
 
     if (Math.hypot(hero.x - shop.x, hero.y - shop.y) > 260) {
-      if (hero.team === 0) this.pushAlert('请先让英雄靠近地精商店再购买物品！', '#fbbf24');
+      if (hero.team === 0) this.pushAlert('英雄需靠近商店', '#fbbf24');
       return false;
     }
 
     const slotIdx = hero.inventory.findIndex((s) => s === null);
     if (slotIdx === -1) {
-      if (hero.team === 0) this.pushAlert('英雄物品栏已满（6/6）！', '#f87171');
+      if (hero.team === 0) this.pushAlert('背包已满', '#f87171');
       return false;
     }
 
     const team = this.teams[hero.team];
     if (team.gold < itemDef.goldCost) {
-      if (hero.team === 0) this.pushAlert(`黄金不足！购买 ${itemDef.name} 需要 ${itemDef.goldCost} 金`, '#f87171');
+      if (hero.team === 0) this.pushAlert(`金币不足：${itemDef.goldCost}金`, '#f87171');
       return false;
     }
 
@@ -1982,7 +1982,7 @@ export class RTSGame {
       if (uDef.isHero) {
         team.heroesTrained += 1;
         if (b.team === 0) {
-          this.pushAlert(`传奇英雄 ${uDef.name}（${uDef.title}）已降临战场！按 F1 选中并学习技能`, '#fde047', u.x, u.y);
+          this.pushAlert(`英雄 ${uDef.name} 加入战斗！`, '#fde047', u.x, u.y);
           this.onSfx?.('levelup');
         }
       } else if (b.team === 0) {
@@ -2021,7 +2021,7 @@ export class RTSGame {
         revived.skillPoints = dead.skillPoints;
         this.spawnVfx({ kind: 'levelup', x: revived.x, y: revived.y, color: '#fde047', size: 42, maxAge: 0.8 });
         if (b.team === 0) {
-          this.pushAlert(`英雄 ${UNITS[dead.defId].name} 已复活归来！`, '#fde047', revived.x, revived.y);
+          this.pushAlert(`${UNITS[dead.defId].name} 已复活`, '#fde047', revived.x, revived.y);
           this.onSfx?.('levelup');
         }
       }
@@ -2035,7 +2035,7 @@ export class RTSGame {
         this.recomputeSupply(b.team);
         this.spawnVfx({ kind: 'levelup', x: b.x, y: b.y, color: '#fbbf24', size: 65, maxAge: 0.9 });
         if (b.team === 0) {
-          this.pushAlert(`主城已升级为 ${nextDef.name}（${nextDef.townHallTier}本科技解锁）！`, '#fbbf24', b.x, b.y);
+          this.pushAlert(`主城升级：${nextDef.name}`, '#fbbf24', b.x, b.y);
           this.onSfx?.('levelup');
         }
       }
@@ -2043,7 +2043,7 @@ export class RTSGame {
       team.upgrades[item.defId] = (team.upgrades[item.defId] ?? 0) + 1;
       if (b.team === 0) {
         const up = UPGRADES[item.defId];
-        this.pushAlert(`科技研发完成：${up.name} Lv.${team.upgrades[item.defId]}`, '#38bdf8', b.x, b.y);
+        this.pushAlert(`研发完成：${up.name} ${team.upgrades[item.defId]}`, '#38bdf8', b.x, b.y);
         this.onSfx?.('complete');
       }
     }
@@ -2141,7 +2141,7 @@ export class RTSGame {
       // Protagonist low HP alert!
       if (u.isProtagonist && u.hp < u.maxHp * 0.3 && this.elapsedTime - this.lowHpWarningTime > 12) {
         this.lowHpWarningTime = this.elapsedTime;
-        this.pushAlert('⚠️ 危险！主角英雄血量危急（阵亡即失败），请迅速治疗或后撤！', '#ef4444', u.x, u.y);
+        this.pushAlert('⚠️ 主角危险！快撤退或治疗', '#ef4444', u.x, u.y);
         this.onSfx?.('alert');
       }
 
@@ -2478,7 +2478,7 @@ export class RTSGame {
           if (mine.goldRemaining <= 0) {
             mine.alive = false;
             this.grid.markBuildingFootprint(mine.tileX, mine.tileY, mine.tileW, mine.tileH, false);
-            if (u.team === 0) this.pushAlert('一座金矿已开采枯竭！请开拓新分矿。', '#fbbf24', mine.x, mine.y);
+            if (u.team === 0) this.pushAlert('金矿已枯竭——去开分矿', '#fbbf24', mine.x, mine.y);
           }
           const dropOff = this.findNearestDropOff(u.team, u.x, u.y, true);
           if (dropOff) {
@@ -2617,7 +2617,7 @@ export class RTSGame {
             this.recomputeSupply(b.team);
             this.spawnVfx({ kind: 'ring', x: b.x, y: b.y, color: '#fbbf24', size: 52, maxAge: 0.6 });
             if (b.team === 0) {
-              this.pushAlert(`建筑完工：${bDef.name}`, '#4ade80', b.x, b.y);
+              this.pushAlert(`${bDef.name} 完工`, '#4ade80', b.x, b.y);
               this.onSfx?.('complete');
             }
             u.order = { type: 'idle' };
@@ -2948,7 +2948,7 @@ export class RTSGame {
     // Alert player if units under attack off-screen or intermittently
     if (target.team === 0 && this.elapsedTime - this.lastAttackAlertTime > 12) {
       this.lastAttackAlertTime = this.elapsedTime;
-      this.pushAlert('我方部队正在遭受攻击！（按 Space 迅速定位）', '#f87171', target.x, target.y);
+      this.pushAlert('部队遭到攻击！', '#f87171', target.x, target.y);
       this.onSfx?.('alert');
     }
 
@@ -2964,7 +2964,7 @@ export class RTSGame {
         healPerSec: target.maxHp * 0.1,
       });
       this.spawnVfx({ kind: 'levelup', x: target.x, y: target.y, color: '#fde047', size: 60, text: '圣光庇护!', maxAge: 1.3 });
-      this.pushAlert('🛡️ 圣光庇护！主角险些阵亡，获得 5 秒无敌与治疗。这样的庇护只有一次——快把英雄撤回后方！', '#fde047', target.x, target.y);
+      this.pushAlert('🛡️ 圣光庇护！5 秒无敌——快撤回英雄（仅此一次）', '#fde047', target.x, target.y);
       this.onSfx?.('spell');
       return;
     }
@@ -2990,7 +2990,7 @@ export class RTSGame {
         this.matchEnded = true;
         this.victory = false;
         this.defeatReason = 'hero_died';
-        this.pushAlert(`💀 领主陨落！主角英雄 ${vDef.name} 已阵亡，本次起兵失败！`, '#ef4444', victim.x, victim.y);
+        this.pushAlert(`💀 ${vDef.name} 阵亡，起兵失败`, '#ef4444', victim.x, victim.y);
         this.onSfx?.('defeat');
         return;
       }
@@ -3007,7 +3007,7 @@ export class RTSGame {
           skillPoints: victim.skillPoints,
         });
         if (victim.team === 0) {
-          this.pushAlert(`英雄 ${vDef.name} 已阵亡！可在英雄祭坛复活。`, '#ef4444', victim.x, victim.y);
+          this.pushAlert(`${vDef.name} 阵亡——可在祭坛复活`, '#ef4444', victim.x, victim.y);
         }
       }
       this.recomputeSupply(victim.team);
@@ -3051,7 +3051,7 @@ export class RTSGame {
               });
               if (killerTeam === 0) {
                 this.pushAlert(
-                  `英雄 ${UNITS[leveledHero.defId].name} 升至 Lv.${leveledHero.heroLevel}/${leveledHero.heroLevelCap}！获得 1 点技能点`,
+                  `⬆️ ${UNITS[leveledHero.defId].name} 升到 ${leveledHero.heroLevel} 级`,
                   '#fde047',
                   leveledHero.x,
                   leveledHero.y
@@ -3063,7 +3063,7 @@ export class RTSGame {
               if (killerTeam === 0 && !this.capWarningShown) {
                 this.capWarningShown = true;
                 this.pushAlert(
-                  `英雄已达当前局内上限 Lv.${cappedHero.heroLevelCap}（战后在圣域【英灵圣殿】可突破至 Lv.10）！`,
+                  `英雄已达等级上限 ${cappedHero.heroLevelCap}（可在圣域突破）`,
                   '#38bdf8',
                   cappedHero.x,
                   cappedHero.y
@@ -3089,7 +3089,7 @@ export class RTSGame {
             spawnTime: this.elapsedTime,
           });
           const iName = ITEMS[z.dropItemId]?.name ?? '战利品';
-          this.pushAlert(`区域清空【${z.name}】！掉落宝物【${iName}】，英雄右键拾取！`, '#c084fc', victim.x, victim.y);
+          this.pushAlert(`${z.name} 已肃清！掉落 ${iName}`, '#c084fc', victim.x, victim.y);
         }
       }
     }
@@ -3111,7 +3111,7 @@ export class RTSGame {
           const iName = ITEMS[itemDefId]?.name ?? '宝物';
           this.spawnVfx({ kind: 'levelup', x: victim.x, y: victim.y, color: '#c084fc', size: 36, text: `掉落: ${iName}`, maxAge: 1.5 });
           if (killerTeam === 0) {
-            this.pushAlert(`野怪营地已清空！掉落宝物【${iName}】，英雄右键拾取！`, '#c084fc', victim.x, victim.y);
+            this.pushAlert(`营地已清空！掉落 ${iName}`, '#c084fc', victim.x, victim.y);
           }
         }
       }
@@ -3121,7 +3121,7 @@ export class RTSGame {
   private onBuildingAttacked(b: BuildingEntity): void {
     if (b.team === 0 && this.elapsedTime - this.lastAttackAlertTime > 10) {
       this.lastAttackAlertTime = this.elapsedTime;
-      this.pushAlert(`警告：我方 ${this.getBuildingDef(b.defId).name} 正在被攻击！`, '#ef4444', b.x, b.y);
+      this.pushAlert(`${this.getBuildingDef(b.defId).name} 遭到攻击！`, '#ef4444', b.x, b.y);
       this.onSfx?.('alert');
     }
   }
@@ -3150,7 +3150,7 @@ export class RTSGame {
       if (tree) this.issueGatherLumber([w2.id], tree.id);
 
       this.spawnVfx({ kind: 'levelup', x: hall.x, y: hall.y, color: '#fde047', size: 75, text: '夺下第一座基地!', maxAge: 1.5 });
-      this.pushAlert('🎉 黑狼矿谷已收复！你的第一座主城拔地而起，归顺工人已开始采金伐木（+180金/+100木）！', '#4ade80', hall.x, hall.y);
+      this.pushAlert('🎉 矿谷收复！第一座主城建立（+180金 +100木）', '#4ade80', hall.x, hall.y);
       this.onSfx?.('levelup');
       this.recomputeSupply(0);
       return;
@@ -3160,7 +3160,7 @@ export class RTSGame {
     if (this.map.isStoryTutorial && bDef.isCityKeep) {
       this.matchEnded = true;
       this.victory = true;
-      this.pushAlert('🏆 晨曦城已归顺你的旗帜！从此这里成为你的永久王权大本营！', '#fde047', b.x, b.y);
+      this.pushAlert('🏆 晨曦城光复！', '#fde047', b.x, b.y);
       this.onSfx?.('victory');
       return;
     }
@@ -3355,9 +3355,9 @@ export class RTSGame {
     return [
       {
         id: 'q1_scouts',
-        title: '1. 乱世试锋 · 清剿林道斥候',
-        detail: '你的英雄和两名步兵已经选中。点击“定位”找到斥候，然后右键点击敌人发起攻击！',
-        hint: '提示：右键拖出红框可以一次锁定框内所有敌人；左键拖框可重新选择部队',
+        title: '清剿林道斥候',
+        detail: '右键点击斥候发起进攻',
+        hint: '',
         targetTileX: 20,
         targetTileY: 48,
         completed: scoutsDone,
@@ -3365,43 +3365,43 @@ export class RTSGame {
       },
       {
         id: 'q2_recruit',
-        title: '2. 招兵买马 · 扩充起义队伍',
-        detail: '左键点击流亡军帐，在右下角招募工人（不参与战斗）与更多战士。军帐会持续获得义军捐献的金币。',
-        hint: '目标：至少拥有 1 名工人与 4 名战斗单位',
+        title: '招兵买马',
+        detail: '在军帐招募 1 名工人和更多战士',
+        hint: '',
         targetTileX: this.map.playerStart.tileX + 1,
         targetTileY: this.map.playerStart.tileY + 1,
         completed: recruitDone,
-        progressText: `工${myWorkers}/1 · 战${myFighters}/4`,
+        progressText: `⛏️${myWorkers}/1 ⚔️${myFighters}/4`,
       },
       {
         id: 'q3_outpost',
-        title: '3. 夺取首城 · 占领黑狼矿谷',
-        detail: '击败黑狼匪首，并右键攻击摧毁矿谷营寨，它会变成你的第一座主城与金矿！',
-        hint: '敌军只在矿谷内防守，不会偷袭后方；英雄受伤可以先撤回营地回血',
+        title: '夺取黑狼矿谷',
+        detail: '击败匪首，摧毁营寨——它将成为你的主城',
+        hint: '',
         targetTileX: 26,
         targetTileY: 50,
         completed: outpostDone,
-        progressText: outpostDone ? '已夺取' : '待夺取',
+        progressText: '',
       },
       {
         id: 'q4_grow',
-        title: '4. 屯田壮大 · 建造兵营扩军',
-        detail: '选中一名工人，按 B 打开建造菜单，建造兵营（训练士兵）和农舍（提升人口）。',
-        hint: '也可以招募到 8 名战士；地图中央的生命之泉能回血，商队可以给英雄买药水',
+        title: '屯田扩军',
+        detail: '让工人建造一座兵营',
+        hint: '',
         targetTileX: 37,
         targetTileY: 30,
         completed: growDone,
-        progressText: hasBarracks ? '兵营已成' : `战力 ${myFighters}/8`,
+        progressText: '',
       },
       {
         id: 'q5_city',
-        title: '5. 终局攻城 · 攻陷晨曦旧城',
-        detail: '集结大军（按 ` 选中全部军队），沿大路突破铁桥与城门，摧毁【军阀总督府】！',
-        hint: '⚠️ 主角英雄阵亡将直接失败，善用 Q/E/R/F 技能与血瓶！',
+        title: '攻陷晨曦城',
+        detail: '集结全军，摧毁军阀总督府',
+        hint: '',
         targetTileX: 53,
         targetTileY: 11,
         completed: cityDone,
-        progressText: cityDone ? '已光复' : '攻城中',
+        progressText: '',
       },
     ];
   }

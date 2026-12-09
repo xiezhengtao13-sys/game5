@@ -11,6 +11,7 @@ import type { MatchResult, UnitEntity } from '../types';
 import type { GameSettings } from '../save/settings';
 import { Advisor } from './advisor';
 import { debriefRows, debriefTips } from './debrief';
+import { computeGuide, type Guide } from './guide';
 import { bindSettingsPanel, settingsPanelHtml } from './settingsPanel';
 
 export interface BattleViewCallbacks {
@@ -38,6 +39,8 @@ interface CommandButtonSpec {
   cooldown?: number;
   /** Shown with a red cost when the player cannot pay for it right now */
   unaffordable?: boolean;
+  /** Matched against the visual guide to pulse the button the player should press next. */
+  guideKey?: string;
   onClick: () => void;
 }
 
@@ -101,10 +104,16 @@ export class RTSBattleController {
   private lastFrameTime = 0;
   private hudRefreshTimer = 0;
   private resultShown = false;
+  private guide: Guide = {};
   private endBannerTimer = 0;
   private showHelpModal = false;
   private storyIntroOpen = false;
-  private questCollapsed = false;
+  private titleCardShown = false;
+  private titleCardTimer: number | null = null;
+  private briefCardFrames = 0;
+  /** Seconds left of the slow opening camera push-in. */
+  private introZoomSlow = 0;
+  private questCollapsed = true;
   private currentCommands: CommandButtonSpec[] = [];
   private hudPointerDown = false;
   private get edgeScrollEnabled(): boolean {
@@ -171,7 +180,6 @@ export class RTSBattleController {
           <div class="console-center" style="align-items:stretch">
             <div style="width:104px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-right:1px solid rgba(217,169,78,0.35);padding-right:10px">
               <canvas id="rts-portrait-3d" width="96" height="96" style="width:92px;height:92px;border-radius:8px;border:2px solid rgba(251,191,36,0.65);background:#090f1d;box-shadow:inset 0 0 12px rgba(0,0,0,0.8)"></canvas>
-              <span style="font-size:10px;color:#fde68a;font-weight:700">3D 动态肖像</span>
             </div>
             <div id="rts-center" style="flex:1;display:flex;gap:12px;min-width:0;overflow:hidden"></div>
           </div>
@@ -214,34 +222,94 @@ export class RTSBattleController {
     this.refreshHUD();
   }
 
+  /** Splits "序章：灰烬起兵 · 晨曦城之战" into a small kicker and a big title. */
+  private titleParts(): { kicker: string; title: string } {
+    const name = this.game.map.name;
+    const idx = name.indexOf('：');
+    const kicker = idx >= 0 ? name.slice(0, idx) : '';
+    const title = (idx >= 0 ? name.slice(idx + 1) : name).split(' · ')[0];
+    return { kicker, title };
+  }
+
+  /** Opening title card: cinematic (paused, click to begin) for the story, brief auto-fading card otherwise. */
   private renderStoryBanner(): void {
-    if (!this.storyIntroOpen || !this.game.storyBannerText) {
-      this.storyEl.innerHTML = '';
+    const root = this.container.querySelector('.rts-root');
+    const { kicker, title } = this.titleParts();
+    if (this.storyIntroOpen && this.game.storyBannerText) {
+      root?.classList.add('cinematic');
+      this.zoomTarget = 0.66;
+      this.cam.zoom = 0.66;
+      this.storyEl.innerHTML = `
+        <div class="title-card cinematic-card" id="title-card">
+          <div class="tc-bar tc-top"></div>
+          <div class="tc-bar tc-bot"></div>
+          <div class="tc-body">
+            ${kicker ? `<div class="tc-kicker">${kicker}</div>` : ''}
+            <div class="tc-title">${title}</div>
+            <div class="tc-rule"><span>⚜</span></div>
+            <div class="tc-line">${this.game.storyBannerText}</div>
+            <div class="tc-goal"><span>🎯 夺回晨曦城</span><span>${PROTAGONIST_CLASSES[this.game.protagonistClass].badge} 保护${PROTAGONIST_CLASSES[this.game.protagonistClass].name}</span></div>
+          </div>
+          <div class="tc-foot">
+            <div class="tc-controls">
+              <span>${MOUSE_SVG('left')} 选择</span>
+              <span>${MOUSE_SVG('right')} 行动</span>
+              <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 镜头</span>
+            </div>
+            <div class="tc-continue">点击开始</div>
+          </div>
+        </div>
+      `;
+      this.storyEl.querySelector('#title-card')?.addEventListener('click', () => this.closeStoryIntro());
       return;
     }
-    const cls = PROTAGONIST_CLASSES[this.game.protagonistClass];
+    root?.classList.remove('cinematic');
+    if (this.titleCardShown) return;
+    this.titleCardShown = true;
+    const diff = { easy: '简单', normal: '普通', hard: '困难' }[this.game.difficulty] ?? '';
+    const head = kicker || (this.game.map.mode === 'skirmish' ? `遭遇战 · ${diff}` : diff);
+    this.cam.zoom = 0.7;
+    this.introZoomSlow = 1.6;
     this.storyEl.innerHTML = `
-      <div class="story-banner">
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
-          <span style="font-size:15px;font-weight:900;color:#fde047">📜 ${this.game.map.name} · ${cls.badge} ${cls.name}</span>
-          <button class="btn btn-sm" id="btn-close-story">⚔️ 开始征战</button>
-        </div>
-        <div style="font-size:12.5px;color:#e2e8f0;line-height:1.6;margin-bottom:8px">${this.game.storyBannerText}</div>
-        <div class="story-controls">
-          <div><kbd>左键</kbd> 选择单位 / <kbd>左键拖拽</kbd> 框选部队</div>
-          <div><kbd>右键</kbd> 移动、进攻（点敌人）、采集（点金矿或树林）</div>
-          <div><kbd>W A S D</kbd> 或鼠标移到屏幕边缘：移动镜头 · <kbd>滚轮</kbd> 缩放</div>
-          <div><kbd>Q E R F</kbd> 英雄技能 · <kbd>Space</kbd> 回到英雄 · <kbd>Esc</kbd> 暂停菜单</div>
-        </div>
-        <div style="font-size:11.5px;color:#94a3b8;margin-top:6px">右上角的 <b style="color:#fde68a">战役目标</b> 会一步步告诉你下一步做什么；地图上的金色光柱标出目标位置。</div>
+      <div class="title-card brief-card">
+        <div class="tc-kicker">${head}</div>
+        <div class="tc-title">${title}</div>
+        <div class="tc-goal"><span>🎯 摧毁敌方所有建筑</span></div>
       </div>
     `;
-    this.storyEl.querySelector('#btn-close-story')?.addEventListener('click', () => {
-      this.storyIntroOpen = false;
-      this.game.paused = false;
-      this.renderStoryBanner();
-      this.refreshHUD();
-    });
+    // Started from the loop once the first frames are on screen (shader warm-up can take seconds).
+    this.briefCardFrames = 3;
+  }
+
+  private startBriefCard(): void {
+    this.storyEl.querySelector('.brief-card')?.classList.add('go');
+    if (this.titleCardTimer) window.clearTimeout(this.titleCardTimer);
+    this.titleCardTimer = window.setTimeout(() => {
+      this.titleCardTimer = null;
+      this.storyEl.innerHTML = '';
+    }, 4300);
+  }
+
+  private closeStoryIntro(): void {
+    if (!this.storyIntroOpen) return;
+    this.storyIntroOpen = false;
+    this.titleCardShown = true;
+    this.game.paused = false;
+    this.zoomTarget = 0.9;
+    this.introZoomSlow = 2.2;
+    this.container.querySelector('.rts-root')?.classList.remove('cinematic');
+    const card = this.storyEl.querySelector('#title-card');
+    if (card) {
+      card.classList.add('out');
+      if (this.titleCardTimer) window.clearTimeout(this.titleCardTimer);
+      this.titleCardTimer = window.setTimeout(() => {
+        this.titleCardTimer = null;
+        this.storyEl.innerHTML = '';
+      }, 700);
+    } else {
+      this.storyEl.innerHTML = '';
+    }
+    this.refreshHUD();
   }
 
   private handleResize = (): void => {
@@ -363,6 +431,7 @@ export class RTSBattleController {
   destroy(): void {
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.endBannerTimer);
+    if (this.titleCardTimer) window.clearTimeout(this.titleCardTimer);
     this.renderer.dispose();
     this.portrait3d.dispose();
     window.removeEventListener('resize', this.handleResize);
@@ -391,15 +460,17 @@ export class RTSBattleController {
       }
       return;
     }
+    if (this.storyIntroOpen && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      this.closeStoryIntro();
+      return;
+    }
     const key = e.key.toLowerCase();
     this.keysDown.add(key);
 
     if (e.key === 'Escape') {
       if (this.storyIntroOpen) {
-        this.storyIntroOpen = false;
-        this.game.paused = false;
-        this.renderStoryBanner();
-        this.refreshHUD();
+        this.closeStoryIntro();
       } else if (this.showHelpModal) {
         this.showHelpModal = false;
         this.renderHelpModal();
@@ -930,7 +1001,9 @@ export class RTSBattleController {
     const rawDt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
 
-    this.cam.zoom += (this.zoomTarget - this.cam.zoom) * Math.min(1, rawDt * 12);
+    const zoomRate = this.introZoomSlow > 0 ? 2.2 : 12;
+    if (this.introZoomSlow > 0) this.introZoomSlow -= rawDt;
+    this.cam.zoom += (this.zoomTarget - this.cam.zoom) * Math.min(1, rawDt * zoomRate);
     this.updateCameraPan(rawDt);
     this.game.step(rawDt);
 
@@ -982,6 +1055,9 @@ export class RTSBattleController {
 
     this.updateHoverAndCursor();
 
+    const guideOn = !this.storyIntroOpen && !this.resultShown && (!!this.game.map.isStoryTutorial || this.callbacks.settings.showTips);
+    this.guide = guideOn ? computeGuide(this.game, { mode: this.mode.kind, tipId: this.advisor.current?.id ?? null }) : {};
+
     this.renderer.renderFrame(this.game, this.cam, this.overlayCtx, this.cam.viewW, this.cam.viewH, {
       leftDragBox,
       rightDragBox,
@@ -990,8 +1066,10 @@ export class RTSBattleController {
       hoverUnitId: this.hoverUnitId,
       hoverBuildingId: this.hoverBuildingId,
       showWaypoints: this.keysDown.has('shift'),
+      guide: this.guide,
     });
     this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
+    if (this.briefCardFrames > 0 && --this.briefCardFrames === 0) this.startBriefCard();
 
     // Live animated 3D portrait
     const leadSub = this.game.getActiveSubgroupUnits()[0];
@@ -1119,19 +1197,18 @@ export class RTSBattleController {
     // 1. Topbar (strict single-row compact layout!)
     const topbarHtml = `
       <div style="display:flex;align-items:center;gap:6px;min-width:0">
-        <span style="font-weight:800;color:#fde68a;font-size:12.5px;overflow:hidden;text-overflow:ellipsis">${this.game.map.name}</span>
-        <span class="stat-chip">👑 上限Lv.${caps.heroLevelCap}</span>
+        <span style="font-weight:800;color:#fde68a;font-size:12.5px;overflow:hidden;text-overflow:ellipsis" title="英雄等级上限 Lv.${caps.heroLevelCap}（在圣域中提升）">${this.game.map.name}</span>
         <span class="stat-chip">⏱️ ${clock}</span>
       </div>
       <div class="res-strip">
-        <div class="res-pill gold">🪙 ${Math.floor(pTeam.gold)}</div>
-        <div class="res-pill" style="color:#4ade80;border-color:rgba(74,222,128,0.45)">🪵 ${Math.floor(pTeam.lumber)}</div>
-        <div class="res-pill" style="color:${foodColor};border-color:${foodColor}">🍗 ${pTeam.foodUsed}/${pTeam.foodCap}</div>
-        <button class="btn btn-ghost btn-sm" id="btn-speed">${this.game.gameSpeed}x</button>
+        <div class="res-pill gold" title="金币">🪙 ${Math.floor(pTeam.gold)}</div>
+        <div class="res-pill" style="color:#4ade80;border-color:rgba(74,222,128,0.45)" title="木材">🪵 ${Math.floor(pTeam.lumber)}</div>
+        <div class="res-pill" style="color:${foodColor};border-color:${foodColor}" title="人口：已用 / 上限">🍗 ${pTeam.foodUsed}/${pTeam.foodCap}</div>
+        <button class="btn btn-ghost btn-sm" id="btn-speed" title="游戏速度">${this.game.gameSpeed}x</button>
         <button class="btn btn-ghost btn-sm" id="btn-pause" title="暂停 / 继续">${this.game.paused ? '▶' : '⏸'}</button>
         <button class="btn btn-ghost btn-sm" id="btn-mute" title="静音">${this.callbacks.isMuted() ? '🔇' : '🔊'}</button>
         <button class="btn btn-ghost btn-sm" id="btn-help" title="操作指南">❔</button>
-        <button class="btn btn-sm" id="btn-menu" title="游戏菜单 (Esc / F10)">☰ 菜单</button>
+        <button class="btn btn-sm" id="btn-menu" title="游戏菜单 (Esc / F10)">☰</button>
       </div>
     `;
     if (topbarHtml !== this.lastHtml.topbar) {
@@ -1167,12 +1244,11 @@ export class RTSBattleController {
         const hpPct = Math.round((h.hp / Math.max(1, h.maxHp)) * 100);
         const mpPct = Math.round((h.mana / Math.max(1, h.maxMana)) * 100);
         return `
-          <button class="hero-dock-btn" data-hero-id="${h.id}" style="${h.isProtagonist ? 'border-color:#facc15' : ''}">
-            ${h.skillPoints > 0 ? `<span class="skill-ping">+${h.skillPoints} 技能</span>` : ''}
+          <button class="hero-dock-btn" data-hero-id="${h.id}" style="${h.isProtagonist ? 'border-color:#facc15' : ''}" title="${h.isProtagonist ? '主角：阵亡即战役失败' : `F${i + 1} 选中`}">
+            ${h.skillPoints > 0 ? `<span class="skill-ping" title="有未使用的技能点">✚${h.skillPoints}</span>` : ''}
             <div style="font-size:17px;font-weight:900;color:#fde047">${h.isProtagonist ? '👑' : `F${i + 1}`}</div>
             <div style="flex:1">
-              <div style="font-size:12px;font-weight:800">${def.name} Lv.${h.heroLevel}/${h.heroLevelCap}</div>
-              ${h.isProtagonist ? `<div style="font-size:9.5px;color:#fca5a5">主角 · 阵亡即败</div>` : ''}
+              <div style="font-size:12px;font-weight:800">${def.name} <span style="color:#fbbf24">${h.heroLevel}</span></div>
               <div class="bar-track" style="height:5px;margin-top:2px"><div class="bar-fill" style="width:${hpPct}%;background:${hpPct < 35 ? '#ef4444' : '#22c55e'}"></div></div>
               <div class="bar-track" style="height:4px;margin-top:2px"><div class="bar-fill" style="width:${mpPct}%;background:#38bdf8"></div></div>
             </div>
@@ -1204,28 +1280,25 @@ export class RTSBattleController {
       this.questEl.style.display = 'block';
       const activeQ = quests.find((q) => !q.completed);
       const visibleQuests = this.questCollapsed ? (activeQ ? [activeQ] : []) : quests;
+      const doneCount = quests.filter((q) => q.completed).length;
       const questHtml = `
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
-          <span style="font-weight:800;font-size:12.5px;color:#fde047">📜 战役目标</span>
-          <div style="display:flex;gap:4px">
-            ${
-              activeQ && activeQ.targetTileX !== undefined
-                ? `<button class="btn btn-ghost btn-sm" id="btn-jump-quest" style="padding:2px 6px;font-size:10.5px">🎯 定位</button>`
-                : ''
-            }
-            <button class="btn btn-ghost btn-sm" id="btn-toggle-quest" style="padding:2px 6px;font-size:10.5px">${this.questCollapsed ? '展开' : '收起'}</button>
-          </div>
+        <div class="quest-head">
+          <span class="quest-steps" title="战役进度">${quests.map((q) => `<i class="${q.completed ? 'done' : q.id === activeQ?.id ? 'now' : ''}"></i>`).join('')}</span>
+          <span class="quest-count">${doneCount}/${quests.length}</span>
+          ${
+            activeQ && activeQ.targetTileX !== undefined
+              ? `<button class="quest-btn" id="btn-jump-quest" title="镜头移到目标">🎯</button>`
+              : ''
+          }
+          <button class="quest-btn" id="btn-toggle-quest" title="${this.questCollapsed ? '展开全部步骤' : '只显示当前目标'}">${this.questCollapsed ? '▾' : '▴'}</button>
         </div>
         ${visibleQuests
           .map((q) => {
             const isAct = activeQ?.id === q.id;
             return `
               <div class="quest-item ${q.completed ? 'done' : isAct ? 'active' : ''}">
-                <div style="display:flex;justify-content:space-between;font-weight:700;color:${q.completed ? '#4ade80' : isAct ? '#fef08a' : '#94a3b8'}">
-                  <span>${q.completed ? '✅' : isAct ? '▶' : '○'} ${q.title}</span>
-                  <span>${q.progressText ?? ''}</span>
-                </div>
-                ${isAct ? `<div style="color:#e2e8f0;margin-top:3px;line-height:1.38">${q.detail}</div><div style="color:#93c5fd;font-size:10.5px;margin-top:2px">${q.hint}</div>` : ''}
+                <div class="quest-title"><span>${q.completed ? '✓' : isAct ? '▶' : '·'} ${q.title}</span><b>${isAct ? (q.progressText ?? '') : ''}</b></div>
+                ${isAct ? `<div class="quest-detail">${q.detail}</div>` : ''}
               </div>
             `;
           })
@@ -1391,9 +1464,9 @@ export class RTSBattleController {
               <div style="font-size:15px;font-weight:800;color:${u.isHero ? '#fde047' : '#f1f5f9'}">
                 ${u.isProtagonist ? '👑 ' : ''}${def.name} ${def.title ? `· ${def.title}` : ''} ${u.isHero ? `<span style="color:#fbbf24">Lv.${u.heroLevel}/${u.heroLevelCap}</span>` : ''}
               </div>
-              <span class="stat-chip">${u.isProtagonist ? '主角 · 阵亡即败' : def.isNonCombatant ? '非战斗工人' : u.team === 0 ? '我方战士' : '敌军'}</span>
+              ${u.team !== 0 ? '<span class="stat-chip" style="color:#fca5a5">敌方</span>' : ''}
             </div>
-            <div style="font-size:11.5px;color:#94a3b8;margin:2px 0 6px">${def.role}</div>
+            <div class="unit-role" title="${def.role}">${def.role}</div>
             <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
               <span style="font-size:11px;width:62px;color:#4ade80">HP ${Math.round(u.hp)}/${u.maxHp}</span>
               <div class="bar-track" style="flex:1"><div class="bar-fill" style="width:${hpPct}%;background:#22c55e"></div></div>
@@ -1416,17 +1489,17 @@ export class RTSBattleController {
             }
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
-            ${!def.isNonCombatant ? `<span class="stat-chip">⚔️ ${stats.attackMin}-${stats.attackMax} (${ATTACK_TYPE_LABELS[def.attackType]})</span>` : `<span class="stat-chip" style="color:#a7f3d0">⛏️ 专注采集与建造</span>`}
+            ${!def.isNonCombatant ? `<span class="stat-chip">⚔️ ${stats.attackMin}-${stats.attackMax} (${ATTACK_TYPE_LABELS[def.attackType]})</span>` : `<span class="stat-chip" style="color:#a7f3d0" title="工人不参与战斗">⛏️ 采集 · 建造</span>`}
             <span class="stat-chip">🛡️ ${stats.armor} (${ARMOR_TYPE_LABELS[def.armorType]})</span>
             <span class="stat-chip">👟 ${Math.round(stats.moveSpeed)}</span>
             ${u.isHero ? `<span class="stat-chip" style="color:#fca5a5">力 ${stats.str}</span><span class="stat-chip" style="color:#86efac">敏 ${stats.agi}</span><span class="stat-chip" style="color:#93c5fd">智 ${stats.int}</span>` : ''}
           </div>
-          ${matchupLine(def)}
+          ${matchupLine(def, true)}
         </div>
         ${
           u.isHero
             ? `<div class="inventory-col">
-                 <div style="font-size:11px;font-weight:700;color:#fde68a">🎒 英雄背包 (6格)</div>
+                 <div style="font-size:11px;font-weight:700;color:#fde68a" title="英雄背包：点击物品使用">🎒</div>
                  <div class="inv-grid">
                    ${u.inventory
                      .map((slot, idx) => {
@@ -1448,11 +1521,8 @@ export class RTSBattleController {
     } else if (selUnits.length > 1) {
       const activeSub = this.game.getActiveSubgroupUnits()[0]?.defId;
       html = `
-        <div style="width:100%;display:flex;flex-direction:column;gap:6px">
-          <div style="display:flex;justify-content:space-between;font-size:12px;color:#fde68a;font-weight:700">
-            <span>已选中 ${selUnits.length} 个单位</span>
-            <span style="color:#94a3b8;font-weight:500"><kbd>Tab</kbd> 切换兵种 · 点击卡片单选</span>
-          </div>
+        <div style="width:100%;display:flex;flex-direction:column;gap:6px;position:relative">
+          ${new Set(selUnits.map((u) => u.defId)).size > 1 ? '<kbd class="multi-tab" title="Tab：切换当前操控的兵种">Tab</kbd>' : ''}
           <div class="multi-grid">
             ${selUnits
               .slice(0, 30)
@@ -1486,11 +1556,7 @@ export class RTSBattleController {
             <div style="font-size:15px;font-weight:800;color:#e9d5ff">🏪 ${def.name}</div>
             <div style="font-size:12px;color:#cbd5e1;margin:4px 0">${def.description}</div>
             <div style="font-size:12.5px;font-weight:700;color:${nearHero ? '#4ade80' : '#fbbf24'}">
-              ${
-                nearHero
-                  ? `✅ 正在服务英雄：${UNITS[nearHero.defId].name} Lv.${nearHero.heroLevel}（点击右侧商品直接购买）`
-                  : '⚠️ 请让主角英雄走到乱世商队附近即可购买药水与宝物！'
-              }
+              ${nearHero ? `✅ ${UNITS[nearHero.defId].name} 可以购买` : '⚠️ 让英雄走近商队才能购买'}
             </div>
           </div>
         `;
@@ -1500,12 +1566,12 @@ export class RTSBattleController {
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center">
                 <span style="font-size:15px;font-weight:800;color:#fde68a">${def.name}</span>
-                <span class="stat-chip">${selBuilding.completed ? '已完工' : `建造中 ${Math.round(selBuilding.buildProgress * 100)}%`}</span>
+                ${selBuilding.completed ? '' : `<span class="stat-chip">🏗️ ${Math.round(selBuilding.buildProgress * 100)}%</span>`}
               </div>
-              <div style="font-size:12px;color:#94a3b8;margin:3px 0 8px">${def.description}</div>
+              <div class="unit-role" title="${def.description}">${def.description}</div>
               ${
                 def.isGoldMine
-                  ? `<div style="font-size:14px;font-weight:800;color:#fbbf24">🪙 剩余黄金储备：${selBuilding.goldRemaining ?? 0}</div>`
+                  ? `<div style="font-size:14px;font-weight:800;color:#fbbf24">🪙 ${selBuilding.goldRemaining ?? 0}</div>`
                   : `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
                        <span style="font-size:11.5px;color:#4ade80">HP ${Math.round(selBuilding.hp)}/${selBuilding.maxHp}</span>
                        <div class="bar-track" style="flex:1"><div class="bar-fill" style="width:${hpPct}%;background:#22c55e"></div></div>
@@ -1515,7 +1581,6 @@ export class RTSBattleController {
             ${
               selBuilding.team === 0 && selBuilding.queue.length > 0
                 ? `<div>
-                     <div style="font-size:11px;color:#7dd3fc;margin-bottom:4px">招募/研发队列（点击取消全额退费）：</div>
                      <div style="display:flex;gap:6px;flex-wrap:wrap">
                        ${selBuilding.queue
                          .map((q, idx) => {
@@ -1526,7 +1591,7 @@ export class RTSBattleController {
                                : q.kind === 'tierUpgrade'
                                  ? BUILDINGS[q.defId]?.name
                                  : UPGRADES[q.defId]?.name;
-                           return `<button class="btn btn-ghost btn-sm" data-cancel-q="${idx}">${label} ${idx === 0 ? `${pct}%` : '排队'} ✕</button>`;
+                           return `<button class="btn btn-ghost btn-sm" data-cancel-q="${idx}" title="点击取消（全额退款）">${label} ${idx === 0 ? `${pct}%` : '…'} ✕</button>`;
                          })
                          .join('')}
                      </div>
@@ -1542,16 +1607,12 @@ export class RTSBattleController {
       }
     } else {
       html = `
-        <div class="unit-detail-col" style="justify-content:center;gap:6px">
-          <div style="font-size:14px;font-weight:800;color:#fde68a">⚔️ 快速上手</div>
-          <div class="quick-help">
-            <span><kbd>左键拖拽</kbd> 框选部队</span>
-            <span><kbd>右键</kbd> 攻击移动 / 采集 / 攻击</span>
-            <span><kbd>Shift</kbd>+<kbd>右键</kbd> 追加路点</span>
-            <span><kbd>Ctrl</kbd>+<kbd>右键</kbd> 撤退</span>
-            <span><kbd>Ctrl</kbd>+<kbd>1~5</kbd> 编队</span>
-            <span><kbd>\`</kbd> 全军 · <kbd>Space</kbd> 主角</span>
-          </div>
+        <div class="quick-legend" title="完整操作见 ❔ 或 Esc 菜单">
+          <span>${MOUSE_SVG('left')}<i class="ql-drag"></i> 框选</span>
+          <span>${MOUSE_SVG('right')} 指挥</span>
+          <span><kbd>\`</kbd> 全军</span>
+          <span><kbd>Space</kbd> 英雄</span>
+          <span><kbd>Ctrl</kbd>${MOUSE_SVG('right')} 撤退</span>
         </div>
       `;
     }
@@ -1589,7 +1650,7 @@ export class RTSBattleController {
 
   private renderCommandCard(): void {
     const cmds: CommandButtonSpec[] = [];
-    let headerText = '指令面板';
+    let headerText = '';
     const selUnits = this.game.getSelectedUnits().filter((u) => u.team === 0);
     const selBuilding = this.game.selectedBuildingId
       ? this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive)
@@ -1603,7 +1664,7 @@ export class RTSBattleController {
       const rankCap = this.game.metaBonuses.caps.skillRankCap;
 
       if (this.mode.kind === 'buildMenu' && leadDef.isWorker) {
-        headerText = `🏗️ 建造建筑 · Esc返回`;
+        headerText = '🏗️ 建造';
         const bList = FACTION_META[this.game.teams[0].faction].buildMenu;
         for (const bId of bList) {
           const bDef = BUILDINGS[bId];
@@ -1614,6 +1675,7 @@ export class RTSBattleController {
             hotkey: bDef.hotkey,
             unaffordable: this.game.teams[0].gold < bDef.costGold || this.game.teams[0].lumber < bDef.costLumber,
             costText: `${bDef.costGold}g${bDef.costLumber > 0 ? `/${bDef.costLumber}w` : ''}`,
+            guideKey: `build:${bDef.id}`,
             tooltipTitle: `${bDef.name} (${bDef.costGold}金 ${bDef.costLumber}木)`,
             tooltipBody: `${bDef.description}${lockedTier ? ` [需主城 ${bDef.requiresTier} 本]` : ''}`,
             disabled: !!lockedTier,
@@ -1633,7 +1695,7 @@ export class RTSBattleController {
           },
         });
       } else if (this.mode.kind === 'learnSkillMenu' && lead.isHero) {
-        headerText = `✨ 升级英雄技能 (余 ${lead.skillPoints} 点 · 上限 Lv.${rankCap})`;
+        headerText = `✨ 技能点 ${lead.skillPoints}`;
         for (const abId of leadDef.abilities ?? []) {
           const ab = ABILITIES[abId];
           const curLv = lead.abilityLevels[abId] ?? 0;
@@ -1646,6 +1708,7 @@ export class RTSBattleController {
             tooltipBody: `${ab.description}${ab.isUltimate ? ' [终极技：需英雄 Lv.6 解锁，请先在局外英灵圣殿突破上限]' : ` [当前局外技能上限 Lv.${rankCap}]`}`,
             disabled: !ok,
             learnable: ok,
+            guideKey: ok ? 'learn' : undefined,
             onClick: () => {
               this.game.issueLearnAbility(lead.id, abId);
               if (lead.skillPoints <= 0) this.mode = { kind: 'normal' };
@@ -1663,15 +1726,16 @@ export class RTSBattleController {
           },
         });
       } else {
-        headerText = `${leadDef.name} 指令`;
+        headerText = leadDef.name;
 
         if (leadDef.isWorker) {
           cmds.push(
             {
               icon: '🏗️',
-              label: '建造建筑',
+              label: '建造',
               hotkey: 'B',
               learnable: true,
+              guideKey: 'build',
               tooltipTitle: '建造基地建筑 (B)',
               tooltipBody: '建造农舍、兵营、铁匠铺、防御箭塔与高阶科技建筑。',
               onClick: () => {
@@ -1680,7 +1744,7 @@ export class RTSBattleController {
             },
             {
               icon: '🪙',
-              label: '自动采金',
+              label: '采金',
               tooltipTitle: '派遣前往最近金矿',
               tooltipBody: '让选中的工人自动前往最近的金矿采金。',
               onClick: () => {
@@ -1690,7 +1754,7 @@ export class RTSBattleController {
             },
             {
               icon: '🪵',
-              label: '自动伐木',
+              label: '伐木',
               tooltipTitle: '派遣前往最近林地',
               tooltipBody: '让选中的工人自动砍伐附近树木收集木材。',
               onClick: () => {
@@ -1722,7 +1786,7 @@ export class RTSBattleController {
           cmds.push(
             {
               icon: '✋',
-              label: '原地停止',
+              label: '停止',
               hotkey: 'Z',
               tooltipTitle: '停止移动 (Z)',
               tooltipBody: '停止行军并在原地自动迎击接近的敌人。',
@@ -1730,7 +1794,7 @@ export class RTSBattleController {
             },
             {
               icon: '🛡️',
-              label: '坚守阵地',
+              label: '坚守',
               hotkey: 'H',
               tooltipTitle: '坚守阵地 (H)',
               tooltipBody: '绝不追击离位，死守当前阵型位置。',
@@ -1738,7 +1802,7 @@ export class RTSBattleController {
             },
             {
               icon: '👣',
-              label: '强制移动',
+              label: '撤退',
               hotkey: 'M',
               tooltipTitle: '强制移动 / 撤退 (M 或 Ctrl+右键)',
               tooltipBody: '只移动不迎战，用于撤退或穿插。按住 Shift 可连续设置路点。',
@@ -1765,9 +1829,10 @@ export class RTSBattleController {
           if (lead.skillPoints > 0) {
             cmds.push({
               icon: '➕',
-              label: `升技能(${lead.skillPoints})`,
+              label: `技能 +${lead.skillPoints}`,
               hotkey: 'U',
               learnable: true,
+              guideKey: 'learn',
               tooltipTitle: `升级英雄技能 (余 ${lead.skillPoints} 点)`,
               tooltipBody: '点击为 Q / E / R / F 技能加点！',
               onClick: () => {
@@ -1786,12 +1851,13 @@ export class RTSBattleController {
             const disabled = !canDirectLearn && (lv <= 0 || isPassive || cd > 0 || lead.mana < manaCost);
             cmds.push({
               icon: ab.icon,
-              label: lv > 0 ? `${ab.name} Lv.${lv}` : canDirectLearn ? `学:${ab.name}` : ab.isUltimate && lead.heroLevelCap < 6 ? `${ab.name}(需6级上限)` : `${ab.name}(未学)`,
+              label: ab.name,
               hotkey: ab.hotkey,
-              costText: canDirectLearn ? '+点击学' : !isPassive && manaCost > 0 ? `${manaCost}蓝` : isPassive && lv > 0 ? '被动' : undefined,
+              costText: canDirectLearn ? '✚ 学习' : lv === 0 ? (ab.isUltimate && lead.heroLevelCap < 6 ? '🔒' : '未学') : !isPassive && manaCost > 0 ? `${manaCost}蓝` : isPassive ? '被动' : undefined,
               cooldown: cd > 0 ? cd : undefined,
               disabled,
               learnable: canDirectLearn,
+              guideKey: canDirectLearn ? 'learn' : undefined,
               active: this.mode.kind === 'targetAbility' && this.mode.abilityId === abId,
               tooltipTitle: `${ab.name} [${ab.hotkey}] ${lv > 0 ? `Lv.${lv}` : ''}`,
               tooltipBody: `${ab.description}${manaCost > 0 ? ` · 消耗 ${manaCost} 法力` : ''}`,
@@ -1815,7 +1881,7 @@ export class RTSBattleController {
       headerText = bDef.name;
 
       if (bDef.isShop) {
-        headerText = '🏪 乱世商队补给';
+        headerText = '🏪 商队';
         const nearHero = this.game
           .getPlayerHeroes()
           .find((h) => Math.hypot(h.x - selBuilding.x, h.y - selBuilding.y) <= 260);
@@ -1847,6 +1913,7 @@ export class RTSBattleController {
             hotkey: uDef.hotkey,
             costText: `${gCost}g${lCost > 0 ? `/${lCost}w` : ''}`,
             disabled: !!lockedTier,
+            guideKey: uDef.isHero ? 'train-hero' : `train:${uId}`,
             tooltipTitle: `招募 ${uDef.name} (${gCost}金 ${lCost}木 · ${uDef.foodCost}人口)`,
             tooltipBody: `${uDef.role}${lockedTier ? ` <span style="color:#fca5a5">[需主城 ${uDef.requiresTier} 本]</span>` : ''}${unitStatsTooltip(uDef)}`,
             onClick: () => this.game.issueTrainUnit(selBuilding.id, uId),
@@ -1858,10 +1925,11 @@ export class RTSBattleController {
           const capped = nextB?.townHallTier && nextB.townHallTier > this.game.metaBonuses.caps.techTierCap;
           cmds.push({
             icon: '⬆️',
-            label: capped ? `需局外解锁3本` : `升${nextB.name}`,
+            label: capped ? '🔒 3本' : nextB.name,
             hotkey: 'U',
             costText: `${bDef.upgradeGold}g/${bDef.upgradeLumber}w`,
             learnable: !capped,
+            guideKey: 'upgrade',
             disabled: selBuilding.queue.length > 0 || !!capped,
             tooltipTitle: `升级至 ${nextB.name}`,
             tooltipBody: capped ? '当前局外科技上限为二本，请先在圣域升级【领主堡】突破三本上限！' : nextB.description,
@@ -1903,12 +1971,17 @@ export class RTSBattleController {
 
     resolveHotkeys(cmds);
     this.currentCommands = cmds;
-    const cmdHeaderHtml = `<span>${headerText}</span><span style="color:#94a3b8;font-weight:500">${this.mode.kind === 'normal' ? '右键点/框选指挥' : '左键确认 / 右键取消'}</span>`;
+    const cmdHeaderHtml = `<span>${headerText}</span>${
+      this.mode.kind === 'normal' || this.mode.kind === 'buildMenu' || this.mode.kind === 'learnSkillMenu'
+        ? ''
+        : `<span class="cmd-hint">${MOUSE_SVG('left')} 确认 · ${MOUSE_SVG('right')} 取消</span>`
+    }`;
     if (cmdHeaderHtml !== this.lastHtml.cmdHeader) {
       this.lastHtml.cmdHeader = cmdHeaderHtml;
       this.cmdHeaderEl.innerHTML = cmdHeaderHtml;
     }
 
+    const guideCmd = this.guide.cmd;
     const cells: string[] = [];
     for (let i = 0; i < 12; i++) {
       const c = cmds[i];
@@ -1916,7 +1989,7 @@ export class RTSBattleController {
         cells.push(`<div class="cmd-btn" style="opacity:0.16;pointer-events:none"></div>`);
       } else {
         cells.push(`
-          <button class="cmd-btn ${c.active ? 'active' : ''} ${c.learnable ? 'learnable' : ''}" data-cmd-idx="${i}" ${c.disabled ? 'disabled' : ''}>
+          <button class="cmd-btn ${c.active ? 'active' : ''} ${c.learnable ? 'learnable' : ''} ${guideCmd && c.guideKey === guideCmd && !c.disabled ? 'guide-pulse' : ''}" data-cmd-idx="${i}" ${c.disabled ? 'disabled' : ''}>
             ${c.hotkey ? `<span class="cmd-hotkey">${c.hotkey}</span>` : ''}
             <span class="cmd-icon">${c.icon}</span>
             <span class="cmd-label">${c.label}</span>
@@ -1958,12 +2031,15 @@ export class RTSBattleController {
     const tip = this.resultShown ? null : this.advisor.current;
     const html = tip
       ? `<div class="advisor-card ${tip.urgent ? 'urgent' : ''}">
-           <div class="advisor-head"><span class="advisor-icon">${tip.icon}</span><span class="advisor-title">${tip.title}</span><span class="advisor-tag">顾问</span></div>
-           <div class="advisor-text">${tip.text}</div>
+           <span class="advisor-icon">${tip.icon}</span>
+           <div class="advisor-body">
+             <div class="advisor-title">${tip.title}</div>
+             <div class="advisor-text">${tip.text}</div>
+           </div>
            <div class="advisor-actions">
-             ${tip.focus ? '<button class="btn btn-sm" data-adv="focus">📍 查看位置</button>' : ''}
-             <button class="btn btn-sm btn-primary" data-adv="ok">知道了</button>
-             <button class="advisor-off" data-adv="off">不再显示提示</button>
+             ${tip.focus ? '<button class="adv-btn" data-adv="focus" title="镜头移过去">📍</button>' : ''}
+             <button class="adv-btn" data-adv="ok" title="知道了">✓</button>
+             <button class="adv-btn dim" data-adv="off" title="关闭所有新手提示（可在设置中重新开启）">✕</button>
            </div>
          </div>`
       : '';
@@ -1979,7 +2055,7 @@ export class RTSBattleController {
         }
         if (act === 'off') {
           this.callbacks.onSettingsChange({ showTips: false });
-          this.game.pushAlert('已关闭新手提示，可在 Esc 菜单 → 设置中重新开启', '#94a3b8');
+          this.game.pushAlert('新手提示已关闭（设置中可重新开启）', '#94a3b8');
         }
         this.advisor.dismiss();
       });
@@ -2334,12 +2410,20 @@ function unitStatsTooltip(def: ReturnType<typeof getUnitDef>): string {
 }
 
 /** "Good against / weak against" line derived from the attack & armor tables. */
-function matchupLine(def: ReturnType<typeof getUnitDef>): string {
+function matchupLine(def: ReturnType<typeof getUnitDef>, compact = false): string {
+  // The selection panel only shows the two actionable halves; tooltips carry the full picture.
+  if (compact && def.isNonCombatant) return '';
   const m = describeMatchup(def.isNonCombatant ? undefined : def.attackType, def.armorType);
   const parts: string[] = [];
   if (m.strongVs.length) parts.push(`<span class="mu-good">✅ 克制 ${m.strongVs.join('、')}</span>`);
-  if (m.weakVs.length) parts.push(`<span class="mu-weak">➖ 难打 ${m.weakVs.join('、')}</span>`);
+  if (m.weakVs.length && !compact) parts.push(`<span class="mu-weak">➖ 难打 ${m.weakVs.join('、')}</span>`);
   if (m.fears.length) parts.push(`<span class="mu-bad">⚠️ 怕 ${m.fears.join('、')}</span>`);
-  if (m.resists.length) parts.push(`<span class="mu-res">🛡️ 抗 ${m.resists.join('、')}</span>`);
+  if (m.resists.length && !compact) parts.push(`<span class="mu-res">🛡️ 抗 ${m.resists.join('、')}</span>`);
   return parts.length ? `<div class="matchup">${parts.join('')}</div>` : '';
+}
+
+/** Inline mouse glyph with the left or right button lit, for key legends. */
+function MOUSE_SVG(button: 'left' | 'right'): string {
+  const lit = button === 'left' ? 'M1.5 9V7.5a5.5 5.5 0 0 1 5.5-5.5V9z' : 'M7 2a5.5 5.5 0 0 1 5.5 5.5V9H7z';
+  return `<svg class="mouse-ico" viewBox="0 0 14 20" aria-hidden="true"><rect x="1" y="1" width="12" height="18" rx="6"/><path class="lit" d="${lit}"/><path d="M7 1v8M1 9h12"/></svg>`;
 }

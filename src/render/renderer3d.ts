@@ -35,7 +35,21 @@ export interface RenderOverlays3D {
   hoverBuildingId?: string | null;
   /** Emphasize queued waypoints (e.g. while Shift is held) */
   showWaypoints?: boolean;
+  /** Visual guidance: what to click and where (see ui/guide.ts). */
+  guide?: GuideOverlay | null;
 }
+
+export interface GuideOverlay {
+  target?: { x: number; y: number };
+  input?: 'lmb' | 'rmb' | 'drag' | 'key';
+  key?: string;
+  mod?: string;
+  verb?: string;
+}
+
+/** Height of the bottom command console; screen space below it is not part of the battlefield. */
+const CONSOLE_H = 214;
+const TOPBAR_H = 44;
 
 export class RTSRenderer3D {
   private webgl: THREE.WebGLRenderer;
@@ -708,6 +722,93 @@ export class RTSRenderer3D {
     ctx.restore();
   }
 
+  /**
+   * Guidance marker: a pulsing ring on the target with a "mouse button + verb" prompt above it,
+   * or, when the target is off-screen, an arrow on the screen edge pointing at it.
+   */
+  private drawGuide(ctx: CanvasRenderingContext2D, g: GuideOverlay, fullW: number, fullH: number): void {
+    const t = performance.now() / 1000;
+    const top = TOPBAR_H + 26;
+    const bottom = fullH - CONSOLE_H - 26;
+    const left = 30;
+    const right = fullW - 30;
+    ctx.save();
+    if (!g.target) {
+      // Keyboard-only step: prompt just above the console
+      drawGuidePill(ctx, g, fullW / 2, fullH - CONSOLE_H - 70 + Math.sin(t * 3) * 3, 1.15);
+      ctx.restore();
+      return;
+    }
+    const ground = this.worldToScreen(g.target.x, g.target.y, 0, fullW, fullH);
+    const head = this.worldToScreen(g.target.x, g.target.y, 64, fullW, fullH);
+    const onScreen = ground.visible && ground.x > left && ground.x < right && ground.y > top && ground.y < bottom;
+    if (onScreen) {
+      const pulse = (t * 1.4) % 1;
+      const edge = this.worldToScreen(g.target.x + 30, g.target.y, 0, fullW, fullH);
+      const rx = Math.max(16, Math.abs(edge.x - ground.x));
+      for (const k of [0, 0.5]) {
+        const ph = (pulse + k) % 1;
+        ctx.strokeStyle = `rgba(253, 224, 71, ${0.85 * (1 - ph)})`;
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.ellipse(ground.x, ground.y, rx * (0.8 + ph * 0.7), rx * 0.5 * (0.8 + ph * 0.7), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      // Chevron pointing down at the target, prompt above it
+      const bob = Math.sin(t * 4) * 4;
+      const cx = head.x;
+      const cy = Math.max(top + 30, head.y) + bob;
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(cx - 9, cy - 8);
+      ctx.lineTo(cx + 9, cy - 8);
+      ctx.lineTo(cx, cy + 3);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+      drawGuidePill(ctx, g, cx, cy - 26, 1);
+    } else {
+      // Edge arrow toward the off-screen target
+      const cx = fullW / 2;
+      const cy = (top + bottom) / 2;
+      let dx = ground.x - cx;
+      let dy = ground.y - cy;
+      if (!ground.visible) {
+        dx = -dx;
+        dy = -dy;
+      }
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      const sx = dx !== 0 ? (dx > 0 ? right - cx : left - cx) / dx : Infinity;
+      const sy = dy !== 0 ? (dy > 0 ? bottom - cy : top - cy) / dy : Infinity;
+      const s = Math.min(Math.abs(sx), Math.abs(sy));
+      const ax = cx + dx * s;
+      const ay = cy + dy * s;
+      const ang = Math.atan2(dy, dx);
+      const nudge = Math.sin(t * 5) * 4;
+      ctx.translate(ax + dx * nudge, ay + dy * nudge);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(14, 0);
+      ctx.lineTo(-10, -12);
+      ctx.lineTo(-5, 0);
+      ctx.lineTo(-10, 12);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // Prompt sits inward from the arrow so it never leaves the battlefield
+      drawGuidePill(ctx, g, ax - dx * 62, ay - dy * 34, 0.95);
+    }
+    ctx.restore();
+  }
+
   private render2DOverlay(
     ctx: CanvasRenderingContext2D,
     game: RTSGame,
@@ -725,14 +826,18 @@ export class RTSRenderer3D {
       const proj = this.worldToScreen(b.x, b.y, b.tileW >= 4 ? 76 : 56, fullW, fullH);
       if (!proj.visible || proj.x < -60 || proj.x > fullW + 60 || proj.y < -40 || proj.y > fullH - 190) continue;
 
+      // Icons only; the full name appears while hovered or selected
+      const focused = game.selectedBuildingId === b.id || overlays.hoverBuildingId === b.id;
       if (def.isGoldMine) {
-        drawBadgeText(ctx, `🪙 金矿 ${b.goldRemaining ?? 0}`, proj.x, proj.y, '#fef08a');
+        const left = b.goldRemaining ?? 0;
+        if (focused) drawBadgeText(ctx, `🪙 ${left}`, proj.x, proj.y, '#fef08a');
+        else if (left > 0 && left < 1500 && game.fog.isWorldVisible(b.x, b.y)) drawBadgeText(ctx, `⚠ ${left}`, proj.x, proj.y, '#fb923c');
       } else if (def.isFountain) {
-        drawBadgeText(ctx, '💧 生命之泉', proj.x, proj.y, '#67e8f9');
+        drawBadgeText(ctx, focused ? '💧 生命之泉' : '💧', proj.x, proj.y, '#67e8f9');
       } else if (def.isShop) {
-        drawBadgeText(ctx, '🏪 乱世商队', proj.x, proj.y, '#e9d5ff');
-      } else if (def.isCapturableOutpost || def.isCityKeep || b.defId === 'exile_camp') {
-        drawBadgeText(ctx, def.name, proj.x, proj.y - 8, b.team === 0 ? '#93c5fd' : '#fca5a5');
+        drawBadgeText(ctx, focused ? '🏪 商队' : '🏪', proj.x, proj.y, '#e9d5ff');
+      } else if (focused) {
+        drawBadgeText(ctx, def.name, proj.x, proj.y - 8, b.team === 0 ? '#93c5fd' : b.team === 1 ? '#fca5a5' : '#fde68a');
       }
 
       if (!def.isGoldMine && !def.isFountain && !def.isShop) {
@@ -758,6 +863,10 @@ export class RTSRenderer3D {
 
     // Order waypoints of selected units (move = green, attack-move = amber), SC2-style
     this.drawWaypoints(ctx, game, fullW, fullH, !!overlays.showWaypoints);
+
+    if (overlays.guide && (overlays.guide.target || overlays.guide.input)) {
+      this.drawGuide(ctx, overlays.guide, fullW, fullH);
+    }
 
     // Hover highlight under the cursor
     if (overlays.hoverUnitId) {
@@ -800,11 +909,10 @@ export class RTSRenderer3D {
       }
 
       if (u.isProtagonist) {
-        drawBadgeText(ctx, `👑 Lv.${u.heroLevel} ${def.name}`, proj.x, proj.y - 8, '#fef08a');
+        drawBadgeText(ctx, `👑 ${u.heroLevel}`, proj.x, proj.y - 8, '#fef08a');
       } else if (u.isHero || u.defId === 'warlord_boss') {
-        drawBadgeText(ctx, `Lv.${u.heroLevel} ${def.name}`, proj.x, proj.y - 8, u.team === 0 ? '#fde68a' : '#fca5a5');
-      } else if (def.isWorker && isSel) {
-        drawBadgeText(ctx, '非战斗工人', proj.x, proj.y - 7, '#a7f3d0');
+        const named = overlays.hoverUnitId === u.id || u.defId === 'warlord_boss';
+        drawBadgeText(ctx, named ? `${u.heroLevel} · ${def.name}` : `${u.heroLevel}`, proj.x, proj.y - 8, u.team === 0 ? '#fde68a' : '#fca5a5');
       }
     }
 
@@ -815,7 +923,7 @@ export class RTSRenderer3D {
       if (!item) continue;
       const proj = this.worldToScreen(gi.x, gi.y, 18, fullW, fullH);
       if (proj.visible) {
-        drawBadgeText(ctx, `${item.icon} ${item.name}`, proj.x, proj.y, '#e9d5ff');
+        drawBadgeText(ctx, item.icon, proj.x, proj.y, '#e9d5ff');
       }
     }
 
@@ -1059,4 +1167,109 @@ function drawBadgeText(ctx: CanvasRenderingContext2D, text: string, x: number, y
   ctx.strokeText(text, x, y);
   ctx.fillStyle = color;
   ctx.fillText(text, x, y);
+}
+
+/** Rounded "glyph + verb" prompt used by the guidance marker. */
+function drawGuidePill(ctx: CanvasRenderingContext2D, g: GuideOverlay, cx: number, cy: number, scale: number): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(scale, scale);
+  ctx.font = 'bold 13px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+  const verb = g.verb ?? '';
+  const verbW = verb ? ctx.measureText(verb).width : 0;
+  const modW = g.mod ? ctx.measureText(g.mod).width + 14 + 12 : 0;
+  const keyW = g.input === 'key' ? Math.max(22, ctx.measureText(g.key ?? '').width + 12) : g.input === 'drag' ? 34 : 16;
+  const glyphW = g.input ? keyW : 0;
+  const w = 16 + modW + glyphW + (verb && glyphW ? 8 : 0) + verbW;
+  const h = 32;
+  const x0 = -w / 2;
+  roundRect(ctx, x0, -h / 2, w, h, 9);
+  ctx.fillStyle = 'rgba(12, 18, 32, 0.9)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(253, 224, 71, 0.9)';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  let x = x0 + 8;
+  if (g.mod) {
+    x = drawKeycap(ctx, x, g.mod) + 4;
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('+', x, 1);
+    x += 10;
+  }
+  if (g.input === 'key') {
+    x = drawKeycap(ctx, x, g.key ?? '') + 8;
+  } else if (g.input) {
+    drawMouseGlyph(ctx, x + 8, 0, g.input === 'rmb' ? 'right' : 'left');
+    if (g.input === 'drag') {
+      ctx.setLineDash([3, 2]);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(x + 20, -7, 13, 13);
+      ctx.setLineDash([]);
+    }
+    x += glyphW + 8;
+  }
+  if (verb) {
+    ctx.fillStyle = '#fef9c3';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(verb, x, 1);
+  }
+  ctx.restore();
+}
+
+function drawMouseGlyph(ctx: CanvasRenderingContext2D, cx: number, cy: number, button: 'left' | 'right'): void {
+  const w = 14;
+  const h = 20;
+  const x = cx - w / 2;
+  const y = cy - h / 2;
+  roundRect(ctx, x, y, w, h, 7);
+  ctx.fillStyle = '#1e293b';
+  ctx.fill();
+  // Highlight the button to press
+  ctx.save();
+  roundRect(ctx, x, y, w, h, 7);
+  ctx.clip();
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(button === 'left' ? x : cx, y, w / 2, h * 0.45);
+  ctx.restore();
+  roundRect(ctx, x, y, w, h, 7);
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(cx, y);
+  ctx.lineTo(cx, y + h * 0.45);
+  ctx.moveTo(x, y + h * 0.45);
+  ctx.lineTo(x + w, y + h * 0.45);
+  ctx.stroke();
+}
+
+function drawKeycap(ctx: CanvasRenderingContext2D, x: number, text: string): number {
+  ctx.font = 'bold 12px "Segoe UI", "PingFang SC", sans-serif';
+  const w = Math.max(22, ctx.measureText(text).width + 12);
+  roundRect(ctx, x, -11, w, 22, 5);
+  ctx.fillStyle = '#334155';
+  ctx.fill();
+  ctx.strokeStyle = '#f8fafc';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = '#f8fafc';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, x + w / 2, 1);
+  ctx.font = 'bold 13px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif';
+  return x + w;
+}
+
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
