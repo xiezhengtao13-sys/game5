@@ -2189,8 +2189,9 @@ export class RTSBattleController {
           const spec = this.currentCommands[idx];
           if (!spec) return;
           this.tooltipEl.style.display = 'block';
+          const pi = spec.icon.includes('class="pi ') ? spec.icon.replace('class="pi ', 'class="pi tt-pi ') : '';
           this.tooltipEl.innerHTML = `
-            <div style="font-weight:800;color:#fde68a;margin-bottom:4px">${spec.tooltipTitle}</div>
+            <div class="tt-head">${pi}<div style="font-weight:800;color:#fde68a">${spec.tooltipTitle}</div></div>
             <div style="color:#cbd5e1;line-height:1.45">${spec.tooltipBody}</div>
           `;
         });
@@ -2394,14 +2395,6 @@ export class RTSBattleController {
             ? '敌方所有建筑已被摧毁。'
             : '你的所有建筑都已被摧毁。';
     const diffLabel = { easy: '简单', normal: '普通', hard: '困难' }[this.game.difficulty];
-    const metaLine = [
-      finalResult.mapName,
-      isStory ? '' : `难度 ${diffLabel}`,
-      `用时 ${mins}分${String(secs).padStart(2, '0')}秒`,
-      r && r.stars > 0 ? `${'★'.repeat(r.stars)}${'☆'.repeat(3 - r.stars)}` : '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
 
     const rows = isStory
       ? null
@@ -2432,14 +2425,32 @@ export class RTSBattleController {
       defeatReason: finalResult.defeatReason,
     });
 
+    const leadUnit =
+      this.game.units.find((u) => u.team === 0 && u.isProtagonist) ?? this.game.units.find((u) => u.team === 0 && u.isHero);
+    const leadId = leadUnit?.defId ?? (this.game.mode !== 'skirmish' ? this.game.protagonistClass : '');
+    const emblem = leadId ? portraitIcon('unit', leadId, '', 'end-face') : '';
+    const stars = r ? r.stars : win ? 3 : 0;
+    const starRow = win
+      ? `<div class="end-stars">${[0, 1, 2].map((i) => `<i class="${i < stars ? 'on' : ''}" style="animation-delay:${0.35 + i * 0.22}s">★</i>`).join('')}</div>`
+      : '';
+    const statTiles = [
+      ['🪙', finalResult.stats.goldGathered, '采金'],
+      ['⚔️', finalResult.stats.enemiesKilled, '歼敌'],
+      ['🛡️', finalResult.stats.unitsTrained, '招募'],
+      ['👑', `Lv.${finalResult.stats.heroMaxLevel}`, '主角等级'],
+    ]
+      .map(([icon, val, label]) => `<div class="end-tile"><span>${icon}</span><b>${val}</b><small>${label}</small></div>`)
+      .join('');
+
     this.modalEl.innerHTML = `
       <div class="modal-backdrop">
         <div class="modal-box end-box ${win ? 'win' : 'lose'}">
-          <div style="text-align:center;margin-bottom:14px">
-            <div style="font-size:38px">${win ? '👑' : '💀'}</div>
-            <div style="font-size:23px;font-weight:900;color:${win ? '#fde047' : '#f87171'}">${title}</div>
-            <div style="font-size:13px;color:#cbd5e1;margin-top:6px;line-height:1.5">${subtitle}</div>
-            <div style="font-size:12px;color:#fbbf24;margin-top:4px">${metaLine}</div>
+          <div class="end-head">
+            <div class="end-emblem ${win ? '' : 'fallen'}">${emblem || `<span>${win ? '👑' : '💀'}</span>`}</div>
+            ${starRow}
+            <div class="end-title">${title}</div>
+            <div class="end-sub">${subtitle}</div>
+            <div class="end-meta">${finalResult.mapName} · ⏱ ${mins}:${String(secs).padStart(2, '0')}${isStory ? '' : ` · ${diffLabel}`}</div>
           </div>
 
           ${
@@ -2448,48 +2459,40 @@ export class RTSBattleController {
                    <div class="db-head"><span>📊 战况对比</span><span class="db-you">你</span><span></span><span class="db-foe">敌军</span></div>
                    ${rows}
                  </div>`
-              : `<div class="panel-card" style="margin-bottom:12px">
-                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">📊 战场战绩统计</div>
-                   <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;font-size:12.5px">
-                     <div>🪙 累计采金：<b>${finalResult.stats.goldGathered}</b></div>
-                     <div>⚔️ 歼灭敌军：<b>${finalResult.stats.enemiesKilled}</b></div>
-                     <div>🛡️ 招募单位：<b>${finalResult.stats.unitsTrained}</b></div>
-                     <div>👑 主角最高等级：<b>Lv.${finalResult.stats.heroMaxLevel}</b></div>
-                   </div>
-                 </div>`
+              : `<div class="end-tiles">${statTiles}</div>`
           }
-
-          <div class="panel-card debrief-tips" style="margin-bottom:12px">
-            <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:6px">${win ? '🧭 下一步' : '📝 复盘建议'}</div>
-            <ul>${tips.map((t) => `<li>${t}</li>`).join('')}</ul>
-          </div>
 
           ${
             r
-              ? `<div class="panel-card gold-border" style="margin-bottom:14px">
-                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">🎁 战利品</div>
-                   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:${loot ? '10px' : '0'}">
-                     <span class="res-pill gold">👑 +${r.crownGold} 金币</span>
-                     <span class="res-pill stone">🪨 +${r.stone} 石材</span>
-                     <span class="res-pill essence">✨ +${r.starEssence} 精粹</span>
-                     <span class="stat-chip">⭐ 英雄局外经验 +${r.heroXp}</span>
-                   </div>
-                   ${
-                     loot && lootEff
-                       ? `<div style="padding:8px 10px;border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid ${RARITY_COLORS[loot.rarity]}">
-                            <div style="font-weight:800;color:${RARITY_COLORS[loot.rarity]}">
-                              ${loot.icon} 获得传世圣物：[${RARITY_LABELS[loot.rarity]}] ${loot.name}
-                            </div>
-                          </div>`
-                       : ''
-                   }
-                 </div>`
+              ? `<div class="end-loot">
+                   <span class="res-pill gold">👑 +${r.crownGold}</span>
+                   <span class="res-pill stone">🪨 +${r.stone}</span>
+                   <span class="res-pill essence">✨ +${r.starEssence}</span>
+                   <span class="stat-chip" title="英雄局外经验">⭐ +${r.heroXp}</span>
+                 </div>
+                 ${
+                   loot && lootEff
+                     ? `<div class="end-relic" style="--rc:${RARITY_COLORS[loot.rarity]}" title="已放入背包：在「英雄」页装备">
+                          <span class="er-icon">${loot.icon}</span>
+                          <div><small>${RARITY_LABELS[loot.rarity]} · 圣物</small><b>${loot.name}</b></div>
+                        </div>`
+                     : ''
+                 }`
               : ''
           }
 
+          ${
+            win
+              ? `<div class="end-next">🧭 ${tips[0] ?? ''}</div>`
+              : `<div class="panel-card debrief-tips" style="margin-bottom:12px">
+                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:6px">📝 复盘建议</div>
+                   <ul>${tips.map((t) => `<li>${t}</li>`).join('')}</ul>
+                 </div>`
+          }
+
           <div style="display:flex;justify-content:center;gap:12px">
-            <button class="btn btn-primary" id="btn-retry-match">🔄 再战一次</button>
-            <button class="btn" id="btn-back-citadel">🏰 返回领地</button>
+            <button class="btn ${win ? '' : 'btn-primary'}" id="btn-retry-match">🔄 再战一次</button>
+            <button class="btn ${win ? 'btn-primary pulse-cta' : ''}" id="btn-back-citadel">🏰 返回领地</button>
           </div>
         </div>
       </div>
