@@ -116,6 +116,9 @@ export class RTSGame {
   gameSpeed = 1;
   matchEnded = false;
   victory = false;
+  /** Once the enemy is down to its last few buildings they are revealed, so the final hunt doesn't drag on */
+  enemyRemnants: BuildingEntity[] = [];
+  private enemyPeakBuildings = 0;
   defeatReason?: 'hero_died' | 'base_destroyed';
   lastAlertPos: { x: number; y: number } | null = null;
 
@@ -3343,7 +3346,27 @@ export class RTSGame {
       return;
     }
     const playerBuildings = this.buildings.some((b) => b.alive && b.team === 0);
-    const enemyBuildings = this.buildings.some((b) => b.alive && b.team === 1);
+    const enemyLeft = this.buildings.filter((b) => b.alive && b.team === 1);
+    const enemyBuildings = enemyLeft.length > 0;
+    this.enemyPeakBuildings = Math.max(this.enemyPeakBuildings, enemyLeft.length);
+    if (this.enemyPeakBuildings >= 6 && enemyLeft.length > 0 && enemyLeft.length <= 3) {
+      if (this.enemyRemnants.length === 0) {
+        this.pushAlert(`敌军只剩 ${enemyLeft.length} 座建筑——已在小地图标出`, '#facc15', enemyLeft[0].x, enemyLeft[0].y);
+        // Lift the black shroud around them (explored, not live sight) so they can be seen on the map
+        for (const b of enemyLeft) {
+          for (let ty = b.tileY - 3; ty < b.tileY + b.tileH + 3; ty++) {
+            for (let tx = b.tileX - 3; tx < b.tileX + b.tileW + 3; tx++) {
+              if (tx < 0 || ty < 0 || tx >= this.fog.width || ty >= this.fog.height) continue;
+              const i = ty * this.fog.width + tx;
+              if (this.fog.grid[i] === 0) this.fog.grid[i] = 1;
+            }
+          }
+        }
+      }
+      this.enemyRemnants = enemyLeft;
+    } else {
+      this.enemyRemnants = [];
+    }
     if (!enemyBuildings) {
       this.matchEnded = true;
       this.victory = true;

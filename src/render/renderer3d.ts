@@ -1495,7 +1495,7 @@ export class RTSRenderer3D {
     // Buildings
     for (const b of game.buildings) {
       if (!b.alive) continue;
-      if (b.team === 1 && !game.fog.isWorldExplored(b.x, b.y)) continue;
+      if (b.team === 1 && !game.fog.isWorldExplored(b.x, b.y) && !game.enemyRemnants.includes(b)) continue;
       const mx = b.x * scaleX;
       const my = b.y * scaleY;
       if (b.defId === 'gold_mine') {
@@ -1514,6 +1514,16 @@ export class RTSRenderer3D {
         ctx.fillStyle = b.team === 0 ? '#60a5fa' : '#f87171';
         ctx.fillRect(mx - 3.5, my - 3.5, 7, 7);
       }
+    }
+
+    // The enemy's last buildings pulse so the player can finish the match
+    for (const b of game.enemyRemnants) {
+      const r = 6 + ((game.elapsedTime * 1.2) % 1) * 7;
+      ctx.strokeStyle = `rgba(250, 204, 21, ${1 - (r - 6) / 7})`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(b.x * scaleX, b.y * scaleY, r, 0, Math.PI * 2);
+      ctx.stroke();
     }
 
     // Units

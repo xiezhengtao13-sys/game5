@@ -117,6 +117,8 @@ export class CitadelHubController {
   private expeditionRelaxed = true;
   /** Chapter highlighted on the campaign map (defaults to the next one to play) */
   private selectedExpId: string | null = null;
+  /** Progress the gold road was last drawn to, so it only animates when it grows */
+  private drawnReach = -1;
 
   private rafId = 0;
   private canvas: HTMLCanvasElement | null = null;
@@ -1131,6 +1133,8 @@ export class CitadelHubController {
   /** Painted world map with chapter nodes, plus a detail card for the highlighted chapter */
   private campaignMapHtml(nextExp: MapDef | undefined, power: number, pickedCls: ProtagonistClassId): string {
     const reached = nextExp ? EXPEDITION_MAPS.indexOf(nextExp) : EXPEDITION_MAPS.length - 1;
+    const animateRoad = reached !== this.drawnReach;
+    this.drawnReach = reached;
     const sel = EXPEDITION_MAPS.find((m) => m.id === this.selectedExpId) ?? nextExp ?? EXPEDITION_MAPS[EXPEDITION_MAPS.length - 1];
     const nodes = EXPEDITION_MAPS.map((m, i) => {
       const n = CAMP_NODES[i];
@@ -1167,7 +1171,7 @@ export class CitadelHubController {
     return `
       <div class="camp-wrap">
         <div class="camp-map">
-          ${campaignMapSvg(reached)}
+          ${campaignMapSvg(reached, animateRoad)}
           ${nodes}
         </div>
         <div class="camp-detail ${m === nextExp ? 'is-next' : ''}">

@@ -127,6 +127,7 @@ export class RTSBattleController {
   /** Seconds left of the slow opening camera push-in. */
   private introZoomSlow = 0;
   private questCollapsed = true;
+  private remnantCursor = 0;
   private currentCommands: CommandButtonSpec[] = [];
   private hudPointerDown = false;
   private get edgeScrollEnabled(): boolean {
@@ -1522,6 +1523,26 @@ export class RTSBattleController {
         this.questEl.querySelector('#btn-toggle-quest')?.addEventListener('click', () => {
           this.questCollapsed = !this.questCollapsed;
           this.refreshHUD();
+        });
+      }
+    } else if (this.game.enemyRemnants.length > 0) {
+      // Endgame helper: the enemy's last buildings, with a button that cycles the camera through them
+      this.questEl.style.display = 'block';
+      const n = this.game.enemyRemnants.length;
+      const html = `
+        <div class="quest-head remnant-head">
+          <span class="remnant-ico">🏰</span>
+          <span class="quest-count" title="摧毁它们即可获胜">残余敌营 ×${n}</span>
+          <button class="quest-btn" id="btn-jump-remnant" title="镜头移到下一座敌方建筑">🎯</button>
+        </div>`;
+      if (html !== this.lastHtml.quest) {
+        this.lastHtml.quest = html;
+        this.questEl.innerHTML = html;
+        this.questEl.querySelector('#btn-jump-remnant')?.addEventListener('click', () => {
+          const list = this.game.enemyRemnants;
+          if (list.length === 0) return;
+          const b = list[this.remnantCursor++ % list.length];
+          this.centerCameraOn(b.x, b.y);
         });
       }
     } else {

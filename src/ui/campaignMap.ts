@@ -67,7 +67,7 @@ function forest(r: () => number, cx: number, cy: number, n: number, spread: numb
  * The map's SVG. `reached` is the index of the furthest chapter the player can see clearly
  * (the next one to play); regions beyond it sit under drifting fog.
  */
-export function campaignMapSvg(reached: number): string {
+export function campaignMapSvg(reached: number, animate = true): string {
   const r = rng(20261209);
   const blobs = CAMP_NODES.map(
     (n, i) => `<ellipse cx="${n.x}" cy="${n.y}" rx="190" ry="150" fill="${REGION_TINT[i]}" opacity="0.55"/>`
@@ -114,7 +114,7 @@ export function campaignMapSvg(reached: number): string {
     ${forest(r, 50, 330, 10, 35)}
     <path d="${road}" stroke="#2a1d10" stroke-width="11" fill="none" stroke-linecap="round" opacity="0.85"/>
     <path d="${road}" stroke="#c9a96a" stroke-width="2.4" fill="none" stroke-dasharray="3 9" stroke-linecap="round" opacity="0.6"/>
-    ${done ? `<path class="cm-done" d="${done}" stroke="#fbbf24" stroke-width="4" fill="none" stroke-linecap="round" filter="url(#cm-glow)"/>` : ''}
+    ${done ? `<path class="cm-done ${animate ? 'anim' : ''}" d="${done}" stroke="#fbbf24" stroke-width="4" fill="none" stroke-linecap="round" filter="url(#cm-glow)"/>` : ''}
     <g filter="url(#cm-soft)">${fog}</g>
     <rect width="${CAMP_W}" height="${CAMP_H}" fill="url(#cm-vig)"/>
   </svg>`;
