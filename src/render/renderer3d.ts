@@ -7,6 +7,7 @@ import type { RTSGame } from '../engine/game';
 import { FowField, fowUniforms, patchObjectFow } from './fow3d';
 import { glbRegistry } from './gltfRegistry';
 import { TreeField } from './trees3d';
+import { makeDummyBuilding } from './turntable3d';
 import { Terrain3D } from './terrain3d';
 import {
   createBoulderMesh3D,
@@ -91,6 +92,17 @@ export class RTSRenderer3D {
   }[] = [];
 
   private buildGhostMesh: THREE.Mesh;
+  /** Translucent model of the building being placed, tinted green (valid) or red (blocked). */
+  private ghostModel: { defId: string; root: THREE.Object3D } | null = null;
+  private ghostMat = new THREE.MeshStandardMaterial({
+    color: 0x4ade80,
+    emissive: 0x0b2e17,
+    transparent: true,
+    opacity: 0.6,
+    // Writing depth keeps only the outer surfaces, so the preview reads as a shape, not a blob
+    depthWrite: true,
+    roughness: 0.6,
+  });
   private spellRingMesh: THREE.Mesh;
   private questBeacon: THREE.Group;
   private rallyLine: THREE.Line;
@@ -930,6 +942,37 @@ export class RTSRenderer3D {
     }
   }
 
+  private ensureGhostModel(defId: string, tileW: number, tileH: number, faction: string): THREE.Object3D | null {
+    if (this.ghostModel?.defId === defId) return this.ghostModel.root;
+    if (this.ghostModel) this.scene.remove(this.ghostModel.root);
+    this.ghostModel = null;
+    try {
+      const dummy = makeDummyBuilding(defId);
+      dummy.team = 0;
+      dummy.faction = faction === 'orc' ? 'orc' : 'human';
+      dummy.tileW = tileW;
+      dummy.tileH = tileH;
+      const rig = createBuildingRig3D(dummy);
+      rig.selectionRing.visible = false;
+      if (rig.scaffold) rig.scaffold.visible = false;
+      if (rig.fireGlow) rig.fireGlow.visible = false;
+      rig.root.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.material = this.ghostMat;
+          m.castShadow = false;
+          m.receiveShadow = false;
+        }
+      });
+      rig.root.renderOrder = 8;
+      this.scene.add(rig.root);
+      this.ghostModel = { defId, root: rig.root };
+      return rig.root;
+    } catch {
+      return null;
+    }
+  }
+
   private syncInteractiveMarkers(game: RTSGame, overlays: RenderOverlays3D): void {
     // Build Ghost
     if (overlays.buildGhost) {
@@ -937,17 +980,27 @@ export class RTSRenderer3D {
       if (def) {
         const bw = def.tileW * TILE_SIZE;
         const bd = def.tileH * TILE_SIZE;
+        const valid = overlays.buildGhost.valid;
+        // Flat footprint on the ground plus the building itself as a see-through preview
         this.buildGhostMesh.visible = true;
-        this.buildGhostMesh.scale.set(bw, 1, bd);
+        this.buildGhostMesh.scale.set(bw, 0.12, bd);
         const gx = (overlays.buildGhost.tileX + def.tileW / 2) * TILE_SIZE;
         const gz = (overlays.buildGhost.tileY + def.tileH / 2) * TILE_SIZE;
-        this.buildGhostMesh.position.set(gx, this.groundY(gx, gz) + 10, gz);
-        (this.buildGhostMesh.material as THREE.MeshBasicMaterial).color.setHex(
-          overlays.buildGhost.valid ? 0x4ade80 : 0xef4444
-        );
+        const gy = this.groundY(gx, gz);
+        this.buildGhostMesh.position.set(gx, gy + 1.5, gz);
+        (this.buildGhostMesh.material as THREE.MeshBasicMaterial).color.setHex(valid ? 0x4ade80 : 0xef4444);
+        const model = this.ensureGhostModel(overlays.buildGhost.defId, def.tileW, def.tileH, def.faction);
+        if (model) {
+          model.visible = true;
+          model.position.set(gx, gy, gz);
+          this.ghostMat.color.setHex(valid ? 0x4ade80 : 0xef4444);
+          this.ghostMat.emissive.setHex(valid ? 0x0b2e17 : 0x3b0a0a);
+          this.ghostMat.opacity = 0.58 + Math.sin(performance.now() / 260) * 0.08;
+        }
       }
     } else {
       this.buildGhostMesh.visible = false;
+      if (this.ghostModel) this.ghostModel.root.visible = false;
     }
 
     // Spell targeting ring
