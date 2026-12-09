@@ -2062,8 +2062,7 @@ export class RTSBattleController {
            </div>
            <div class="advisor-actions">
              ${tip.focus ? '<button class="adv-btn" data-adv="focus" title="镜头移过去">📍</button>' : ''}
-             <button class="adv-btn" data-adv="ok" title="知道了">✓</button>
-             <button class="adv-btn dim" data-adv="off" title="关闭所有新手提示（可在设置中重新开启）">✕</button>
+             <button class="adv-btn" data-adv="ok" title="知道了（全部提示可在设置中关闭）">✕</button>
            </div>
          </div>`
       : '';
@@ -2076,10 +2075,6 @@ export class RTSBattleController {
         if (act === 'focus' && tip?.focus) {
           this.centerCameraOn(tip.focus.x, tip.focus.y);
           return;
-        }
-        if (act === 'off') {
-          this.callbacks.onSettingsChange({ showTips: false });
-          this.game.pushAlert('新手提示已关闭（设置中可重新开启）', '#94a3b8');
         }
         this.advisor.dismiss();
       });
