@@ -224,6 +224,8 @@ export class RTSBattleController {
     this.advisorEl = this.container.querySelector('#rts-advisor')!;
 
     this.renderer = new RTSRenderer3D(this.canvas3d);
+    // Thunder rolls in a moment after the flash
+    this.renderer.onLightning = () => window.setTimeout(() => this.game.playSfx('thunder'), 450 + Math.random() * 900);
     this.portrait3d = new Portrait3DViewer(this.portraitCanvas);
     this.handleResize();
     this.renderStoryBanner();

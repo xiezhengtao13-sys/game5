@@ -64,6 +64,7 @@ export type SfxCallback = (
     | 'victory'
     | 'defeat'
     | 'collapse'
+    | 'thunder'
 ) => void;
 
 export interface RTSGameOptions {
@@ -1851,6 +1852,11 @@ export class RTSGame {
   // ==========================================
   // MAIN SIMULATION STEP
   // ==========================================
+
+  /** Presentation-only sounds triggered by the view (weather, UI). */
+  playSfx(event: Parameters<SfxCallback>[0]): void {
+    this.onSfx?.(event);
+  }
 
   step(rawDt: number): void {
     if (this.paused) return;

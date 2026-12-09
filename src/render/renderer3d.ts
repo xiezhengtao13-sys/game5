@@ -105,6 +105,8 @@ export class RTSRenderer3D {
   private rainSeeds = new Float32Array(0);
   private lightningTimer = 12;
   private lightningFlash = 0;
+  /** Called at each lightning flash (the HUD plays thunder). */
+  onLightning?: () => void;
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
   private raycaster = new THREE.Raycaster();
   private tmpVec2 = new THREE.Vector2();
@@ -474,6 +476,7 @@ export class RTSRenderer3D {
     if (this.lightningTimer <= 0) {
       this.lightningTimer = 9 + Math.random() * 14;
       this.lightningFlash = 1;
+      this.onLightning?.();
     }
     if (this.lightningFlash > 0) {
       this.lightningFlash = Math.max(0, this.lightningFlash - dt * 3.2);

@@ -66,6 +66,7 @@ export class CrownfallApp {
     this.citadelHub = null;
     this.battleCtrl?.destroy();
 
+    this.sfx.setWeather(cfg.map.atmosphere === 'storm' ? 'rain' : 'fair');
     this.sfx.setMood('battle');
     const metaBonuses = cfg.mode === 'expedition' ? computeExpeditionBonuses(this.save) : undefined;
     const game = new RTSGame({

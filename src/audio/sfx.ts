@@ -27,6 +27,7 @@ export class SoundEngine {
   /** Battlefield ambience: wind bed + occasional birdsong (battle mood only). */
   private ambience: { src: AudioBufferSourceNode; gain: GainNode; lfos: OscillatorNode[] } | null = null;
   private birdTimer = 0;
+  private weather: 'fair' | 'rain' = 'fair';
 
   get muted(): boolean {
     return this._muted;
@@ -51,6 +52,16 @@ export class SoundEngine {
     if (ctx && !this.music?.running) this.startMusic();
   }
 
+  /** Weather for the battle ambience: wind and birds, or steady rain. */
+  setWeather(w: 'fair' | 'rain'): void {
+    if (w === this.weather) return;
+    this.weather = w;
+    if (this.ambience) {
+      this.stopAmbience();
+      this.startAmbience();
+    }
+  }
+
   setMood(mood: MusicMood): void {
     this.mood = mood;
     this.combatHeat = 0;
@@ -66,13 +77,15 @@ export class SoundEngine {
     src.buffer = this.noiseBuf;
     src.loop = true;
     // Wind: band-limited noise whose colour and loudness swell slowly
+    const rain = this.weather === 'rain';
     const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 420;
-    bp.Q.value = 0.55;
+    // Rain is a bright steady hiss; wind is a low, breathing band
+    bp.type = rain ? 'highpass' : 'bandpass';
+    bp.frequency.value = rain ? 1500 : 420;
+    bp.Q.value = rain ? 0.4 : 0.55;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    gain.gain.setTargetAtTime(0.03, ctx.currentTime, 2.5);
+    gain.gain.setTargetAtTime(rain ? 0.05 : 0.03, ctx.currentTime, 2.5);
     const lfoA = ctx.createOscillator();
     lfoA.frequency.value = 0.071;
     const lfoAGain = ctx.createGain();
@@ -88,7 +101,7 @@ export class SoundEngine {
     lfoA.start();
     lfoB.start();
     this.ambience = { src, gain, lfos: [lfoA, lfoB] };
-    this.scheduleBird();
+    if (!rain) this.scheduleBird();
   }
 
   private stopAmbience(): void {
@@ -198,7 +211,7 @@ export class SoundEngine {
     const now = ctx.currentTime;
 
     // Rate-limit frequent combat sounds so big fights stay readable
-    const minGap: Record<string, number> = { hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3 };
+    const minGap: Record<string, number> = { hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4 };
     const gap = minGap[event];
     if (gap !== undefined) {
       if (now - (this.lastPlayed.get(event) ?? -1) < gap) return;
@@ -274,6 +287,13 @@ export class SoundEngine {
           this.noise(d + Math.random() * 0.04, 0.12, 0.05, 'bandpass', 900 + Math.random() * 900, 1.1, out);
         }
         this.bumpHeat(0.25);
+        break;
+      case 'thunder':
+        // distant crack, then a long rolling rumble
+        this.noise(0, 0.25, 0.05, 'bandpass', 1400, 0.8, out);
+        this.osc('sine', 62, 34, 0.05, 2.6, 0.13, out, 1.2);
+        this.noise(0.05, 2.8, 0.11, 'lowpass', 240, 0.6, out);
+        this.noise(0.6, 1.6, 0.06, 'lowpass', 420, 0.7, out);
         break;
       case 'alert':
         // war horn
