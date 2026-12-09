@@ -2610,3 +2610,69 @@ button.ao-chip:hover { border-color: #fbbf24; }
 /* Endgame: the enemy's last buildings (hud.ts) */
 .remnant-head .remnant-ico { font-size: 16px; animation: cm-bob 1.4s ease-in-out infinite; }
 .remnant-head .quest-count { flex: 1; font-size: 12.5px; color: #fde68a; }
+
+/* Title card (ui/app.ts) */
+#app { transition: opacity 0.7s ease; }
+body.at-title #app { opacity: 0; pointer-events: none; }
+.title-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  background: radial-gradient(ellipse at 50% 42%, rgba(6, 10, 22, 0.05) 0%, rgba(4, 6, 14, 0.7) 75%);
+  animation: veil-in 1s ease both;
+}
+.title-screen.out { animation: ts-out 0.8s ease forwards; pointer-events: none; }
+@keyframes ts-out { to { opacity: 0; transform: scale(1.04); } }
+.ts-body { display: flex; flex-direction: column; align-items: center; margin-top: -6vh; }
+.ts-crest {
+  width: 132px;
+  height: 143px;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.6)) drop-shadow(0 0 30px rgba(245, 184, 61, 0.25));
+  animation: ts-drop 0.9s 0.1s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+@keyframes ts-drop { from { opacity: 0; transform: translateY(-30px) scale(0.85); } }
+.ts-name {
+  margin-top: 10px;
+  font-size: clamp(44px, 7vw, 76px);
+  font-weight: 900;
+  letter-spacing: 0.25em;
+  padding-left: 0.25em;
+  background: linear-gradient(100deg, #b7791f 0%, #fde68a 30%, #fffbeb 45%, #fde68a 60%, #b7791f 100%);
+  background-size: 250% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 14px rgba(0, 0, 0, 0.7));
+  animation: ts-shine 4.5s 0.6s ease-in-out infinite, ts-rise 0.9s 0.3s ease both;
+}
+@keyframes ts-shine { 0% { background-position: 100% 0; } 60%, 100% { background-position: -50% 0; } }
+@keyframes ts-rise { from { opacity: 0; transform: translateY(14px); } }
+.ts-sub {
+  margin-top: 4px;
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.6em;
+  padding-left: 0.6em;
+  color: #cbd5e1;
+  animation: ts-rise 0.9s 0.5s ease both;
+}
+.ts-start {
+  margin-top: 42px;
+  padding: 12px 46px;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.3em;
+  color: #fff7e0;
+  cursor: pointer;
+  border-radius: 999px;
+  border: 1px solid rgba(253, 230, 138, 0.7);
+  background: linear-gradient(180deg, rgba(217, 119, 6, 0.9), rgba(146, 64, 14, 0.9));
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.15), 0 10px 26px rgba(0, 0, 0, 0.5);
+  animation: ts-rise 0.9s 0.8s ease both, cta-breathe 1.8s 1.7s ease-in-out infinite;
+}
+.ts-hint { margin-top: 12px; font-size: 12px; color: #64748b; letter-spacing: 0.2em; animation: ts-rise 0.9s 1s ease both; }
+.ts-foot { position: absolute; bottom: 18px; font-size: 11px; letter-spacing: 0.4em; color: rgba(148, 163, 184, 0.5); }
