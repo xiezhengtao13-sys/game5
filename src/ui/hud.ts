@@ -51,6 +51,7 @@ export class RTSBattleController {
   private callbacks: BattleViewCallbacks;
   private renderer!: RTSRenderer3D;
   private portrait3d!: Portrait3DViewer;
+  private voiceSel = new Set<string>();
 
   private canvas3d!: HTMLCanvasElement;
   private portraitCanvas!: HTMLCanvasElement;
@@ -776,6 +777,7 @@ export class RTSBattleController {
           this.game.issueRightBoxCommand(ids, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, true);
         }
       }
+      this.bark('order');
       this.rightDragStart = null;
       this.rightDragCur = null;
       this.refreshHUD();
@@ -1324,7 +1326,30 @@ export class RTSBattleController {
   // HUD RENDERING
   // ==========================================
 
+  /** The lead selected unit answers with a short voice line. */
+  private bark(intent: 'select' | 'order'): void {
+    if (this.game.selectedBuildingId || this.resultShown) return;
+    const lead = this.game.getActiveSubgroupUnits().find((u) => u.team === 0) ?? this.game.getSelectedUnits().find((u) => u.team === 0);
+    if (!lead) return;
+    this.game.playSfx('voice', `${voiceKind(getUnitDef(lead.defId))}:${lead.faction}:${intent}`);
+  }
+
+  /** Bark when the selection gains a unit it did not have (not when someone in it dies). */
+  private watchSelectionVoice(): void {
+    const ids = this.game.selectedUnitIds;
+    let gained = false;
+    for (const id of ids) {
+      if (!this.voiceSel.has(id)) {
+        gained = true;
+        break;
+      }
+    }
+    if (gained || ids.size !== this.voiceSel.size) this.voiceSel = new Set(ids);
+    if (gained) this.bark('select');
+  }
+
   private refreshHUD(): void {
+    this.watchSelectionVoice();
     const pTeam = this.game.teams[0];
     const mins = Math.floor(this.game.elapsedTime / 60);
     const secs = Math.floor(this.game.elapsedTime % 60);
@@ -2544,6 +2569,18 @@ function resolveHotkeys(cmds: CommandButtonSpec[]): void {
 /** Thick value bar with its numbers printed inside, used on the selection panel. */
 function statBar(pct: number, text: string, kind: string, label: string): string {
   return `<div class="sbar sbar-${kind}" title="${label}"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i><span>${text}</span></div>`;
+}
+
+/** Which synthesized voice a unit answers with. */
+function voiceKind(def: ReturnType<typeof getUnitDef>): string {
+  if (def.isHero) return 'hero';
+  if (def.isWorker) return 'worker';
+  if (def.isMechanical) return 'machine';
+  if (def.isFlying) return 'flyer';
+  if (def.isCaster) return 'caster';
+  if (def.isSummon) return 'beast';
+  if (def.attackRange >= 150) return 'ranged';
+  return 'soldier';
 }
 
 /** Compact role glyph used on selection cards and control-group chips. */

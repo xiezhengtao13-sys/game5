@@ -65,6 +65,9 @@ export type SfxCallback = (
     | 'defeat'
     | 'collapse'
     | 'thunder'
+    | 'voice',
+  /** For 'voice': "<kind>:<faction>:<select|order>", e.g. "soldier:orc:order". */
+  detail?: string
 ) => void;
 
 export interface RTSGameOptions {
@@ -1854,8 +1857,8 @@ export class RTSGame {
   // ==========================================
 
   /** Presentation-only sounds triggered by the view (weather, UI). */
-  playSfx(event: Parameters<SfxCallback>[0]): void {
-    this.onSfx?.(event);
+  playSfx(event: Parameters<SfxCallback>[0], detail?: string): void {
+    this.onSfx?.(event, detail);
   }
 
   step(rawDt: number): void {

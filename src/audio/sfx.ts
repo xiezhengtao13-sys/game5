@@ -204,11 +204,15 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  play: SfxCallback = (event) => {
+  play: SfxCallback = (event, detail) => {
     if (this._muted) return;
     const ctx = this.ensureContext();
     if (!ctx || !this.sfxBus) return;
     const now = ctx.currentTime;
+    if (event === 'voice') {
+      this.voice(detail ?? 'soldier:human:select');
+      return;
+    }
 
     // Rate-limit frequent combat sounds so big fights stay readable
     const minGap: Record<string, number> = { hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4 };
@@ -448,6 +452,125 @@ export class SoundEngine {
     if (reverb > 0) this.send(g, reverb);
     src.start(t, Math.random() * 0.5);
     src.stop(t + dur + 0.02);
+  }
+
+  /**
+   * A short synthesized "bark" when units are selected or ordered: a glottal sawtooth through
+   * two vowel formants, pitched and coloured by unit kind and faction. Kept quiet and rate-limited
+   * so it reads as character, not chatter.
+   */
+  private lastVoice = -1;
+  private voiceAlt = 0;
+  private voice(detail: string): void {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    if (now - this.lastVoice < 0.32) return;
+    this.lastVoice = now;
+    const [kind, faction, intent] = detail.split(':');
+    const orc = faction === 'orc';
+    const out = this.sfxBus!;
+    const alt = this.voiceAlt++ % 2;
+
+    if (kind === 'machine') {
+      // steam hiss + valve clank
+      this.noiseSweep(0, 0.22, 0.05, 5200, 2600, 1.2, out);
+      this.osc('square', 220, 180, 0.04, 0.06, 0.02, out);
+      return;
+    }
+    if (kind === 'flyer') {
+      this.noiseSweep(0, 0.12, 0.05, 900, 400, 0.8, out);
+      this.osc('sawtooth', orc ? 640 : 900, orc ? 420 : 1300, 0.08, 0.16, 0.018, out, 0.2);
+      return;
+    }
+
+    // vowel formants [F1, F2]
+    const V: Record<string, [number, number]> = { a: [760, 1250], o: [520, 900], u: [360, 820], e: [460, 1900], i: [320, 2250], ah: [640, 1150] };
+    const base: Record<string, number> = { worker: 190, soldier: 128, ranged: 150, caster: 165, hero: 108, beast: 95 };
+    let f0 = (base[kind] ?? 135) * (orc ? 0.78 : 1) * (0.96 + Math.random() * 0.08);
+    // syllable scripts: [vowel, duration, pitch end ratio, breathy onset]
+    const scripts: Record<string, Array<Array<[string, number, number, boolean]>>> = {
+      select: [
+        [['u', 0.15, 1.18, true]], // "hm?"
+        [['a', 0.12, 1.12, false], ['e', 0.08, 1.2, false]], // "ja-e?"
+      ],
+      order: [
+        [['a', 0.11, 0.82, true]], // "ha!"
+        [['o', 0.08, 0.95, false], ['e', 0.1, 0.8, false]], // "o-ke"
+      ],
+    };
+    if (kind === 'hero') f0 *= 0.95;
+    const script = scripts[intent === 'order' ? 'order' : 'select'][alt];
+    let t = now + 0.005;
+    const gainPeak = kind === 'hero' ? 0.11 : 0.075;
+    for (const [vowel, dur, bend, breathy] of script) {
+      const [F1, F2] = V[vowel] ?? V.ah;
+      if (breathy) {
+        // "h" onset
+        const n = ctx.createBufferSource();
+        n.buffer = this.noiseBuf;
+        const nf = ctx.createBiquadFilter();
+        nf.type = 'bandpass';
+        nf.frequency.value = F2;
+        nf.Q.value = 1.5;
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.0001, t);
+        ng.gain.exponentialRampToValueAtTime(0.035, t + 0.015);
+        ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+        n.connect(nf).connect(ng).connect(out);
+        n.start(t, Math.random() * 0.5);
+        n.stop(t + 0.06);
+        t += 0.03;
+      }
+      const src = ctx.createOscillator();
+      src.type = 'sawtooth';
+      src.frequency.setValueAtTime(f0, t);
+      src.frequency.exponentialRampToValueAtTime(f0 * bend, t + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(gainPeak, t + 0.02);
+      g.gain.setValueAtTime(gainPeak, t + dur * 0.6);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      const mix = ctx.createGain();
+      mix.gain.value = 1;
+      for (const [fc, q, amp] of [[F1, 7, 1], [F2, 9, 0.55], [2700, 6, orc ? 0.12 : 0.22]] as const) {
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.value = fc * (orc ? 0.9 : 1);
+        bp.Q.value = q;
+        const a = ctx.createGain();
+        a.gain.value = amp * 3.2;
+        src.connect(bp).connect(a).connect(mix);
+      }
+      if (orc) {
+        // gravel: a detuned sub voice
+        const sub = ctx.createOscillator();
+        sub.type = 'sawtooth';
+        sub.frequency.setValueAtTime(f0 * 0.5, t);
+        sub.frequency.exponentialRampToValueAtTime(f0 * 0.5 * bend, t + dur);
+        const lp = ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.value = 600;
+        const sg = ctx.createGain();
+        sg.gain.value = 0.5;
+        sub.connect(lp).connect(sg).connect(mix);
+        sub.start(t);
+        sub.stop(t + dur + 0.03);
+      }
+      mix.connect(g).connect(out);
+      if (kind === 'hero' || kind === 'caster') this.send(g, 0.35);
+      src.start(t);
+      src.stop(t + dur + 0.03);
+      t += dur + 0.025;
+      f0 *= bend;
+    }
+    if (kind === 'soldier' && intent === 'order') {
+      // armour rattle
+      this.noise(0.02, 0.06, 0.025, 'highpass', 6000, 0.8, out);
+    }
+    if (kind === 'caster') {
+      const f = 1320 * (orc ? 0.8 : 1);
+      this.osc('sine', f, f * 1.01, 0.05, 0.35, 0.012, out, 0.6);
+    }
   }
 
   private send(node: AudioNode, amount: number): void {
