@@ -1853,7 +1853,12 @@ export class RTSGame {
   // ==========================================
 
   step(rawDt: number): void {
-    if (this.paused || this.matchEnded) return;
+    if (this.paused) return;
+    if (this.matchEnded) {
+      // The battle is decided: only let the last explosions and smoke play out, in slow motion
+      this.updateVfx(Math.min(0.05, rawDt) * 0.45);
+      return;
+    }
     const dt = Math.min(0.05, rawDt) * this.gameSpeed;
     this.elapsedTime += dt;
 
