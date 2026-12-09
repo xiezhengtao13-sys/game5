@@ -1229,3 +1229,94 @@ kbd {
   border-radius: 6px;
   line-height: 1.5;
 }
+
+/* ==========================================
+   MATCH END: banner + debrief
+   ========================================== */
+
+.end-banner {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(2, 6, 23, 0.55) 0%, rgba(2, 6, 23, 0) 65%);
+  animation: end-fade 0.5s ease-out both;
+}
+
+.end-banner-text {
+  font: 900 76px/1 var(--font-display, var(--font-ui));
+  letter-spacing: 0.2em;
+  text-shadow: 0 4px 0 rgba(0, 0, 0, 0.55), 0 0 40px currentColor;
+  animation: end-pop 0.65s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+.end-banner-sub {
+  margin-top: 10px;
+  font: 700 15px/1 var(--font-ui);
+  letter-spacing: 0.6em;
+  opacity: 0.8;
+}
+
+.end-banner.win { color: #fde047; }
+.end-banner.lose { color: #f87171; }
+
+@keyframes end-pop {
+  from { transform: scale(1.8); opacity: 0; filter: blur(6px); }
+  to { transform: scale(1); opacity: 1; filter: blur(0); }
+}
+
+@keyframes end-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.end-box { width: min(600px, 100%); animation: end-fade 0.35s ease-out both; }
+.end-box.lose { border-color: rgba(248, 113, 113, 0.55); }
+
+.db-head,
+.db-row {
+  display: grid;
+  grid-template-columns: 110px 54px 1fr 54px;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.db-head {
+  margin-bottom: 6px;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.db-row { padding: 3px 0; color: #cbd5e1; }
+.db-row + .db-row { border-top: 1px solid rgba(148, 163, 184, 0.1); }
+.db-you { text-align: right; color: #93c5fd; }
+.db-foe { text-align: left; color: #fca5a5; }
+.db-row b.ahead { color: #fde047; }
+
+.db-bar {
+  position: relative;
+  height: 7px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.55), rgba(239, 68, 68, 0.75));
+}
+
+.db-bar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #2563eb, #60a5fa);
+  border-right: 2px solid #0f172a;
+}
+
+.debrief-tips ul {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: #e2e8f0;
+}

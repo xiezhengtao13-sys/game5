@@ -70,29 +70,53 @@ export class PathGrid {
     }
   }
 
-  findNearestWalkableTile(tx: number, ty: number, maxRadius = 10, flying = false): { tx: number; ty: number } {
+  /**
+   * Nearest walkable tile to (tx, ty). When the exact point (exactX, exactY) in world pixels is
+   * given, candidates are ranked by true distance to it, and exact ties go to the tile nearest
+   * (towardX, towardY): the other end of the path. Ranking never depends on scan order, so a
+   * mirrored map yields mirrored choices and a worker heads for the face of a building it can
+   * actually reach first.
+   */
+  findNearestWalkableTile(
+    tx: number,
+    ty: number,
+    maxRadius = 10,
+    flying = false,
+    exactX?: number,
+    exactY?: number,
+    towardX?: number,
+    towardY?: number
+  ): { tx: number; ty: number } {
     const startX = Math.max(0, Math.min(this.width - 1, tx));
     const startY = Math.max(0, Math.min(this.height - 1, ty));
     if (this.isWalkable(startX, startY, flying)) return { tx: startX, ty: startY };
 
-    for (let r = 1; r <= maxRadius; r++) {
-      let best: { tx: number; ty: number; d2: number } | null = null;
+    const ex = exactX ?? (startX + 0.5) * TILE_SIZE;
+    const ey = exactY ?? (startY + 0.5) * TILE_SIZE;
+    let best: { tx: number; ty: number } | null = null;
+    let bestScore = Infinity;
+    let lastRing = maxRadius;
+    for (let r = 1; r <= Math.min(maxRadius, lastRing); r++) {
       for (let dy = -r; dy <= r; dy++) {
         for (let dx = -r; dx <= r; dx++) {
           if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
           const nx = startX + dx;
           const ny = startY + dy;
-          if (this.isWalkable(nx, ny, flying)) {
-            const d2 = dx * dx + dy * dy;
-            if (!best || d2 < best.d2) {
-              best = { tx: nx, ty: ny, d2 };
-            }
+          if (!this.isWalkable(nx, ny, flying)) continue;
+          const cx = (nx + 0.5) * TILE_SIZE;
+          const cy = (ny + 0.5) * TILE_SIZE;
+          let score = Math.hypot(cx - ex, cy - ey);
+          if (towardX !== undefined && towardY !== undefined) score += Math.hypot(cx - towardX, cy - towardY) * 1e-4;
+          if (score < bestScore) {
+            bestScore = score;
+            best = { tx: nx, ty: ny };
           }
         }
       }
-      if (best) return { tx: best.tx, ty: best.ty };
+      // The next ring can still hold a tile closer to the exact point; look one ring further.
+      if (best && lastRing === maxRadius) lastRing = r + 1;
     }
-    return { tx: startX, ty: startY };
+    return best ?? { tx: startX, ty: startY };
   }
 
   /**
@@ -103,8 +127,12 @@ export class PathGrid {
       return [{ x: goalX, y: goalY }];
     }
 
-    const sTile = this.findNearestWalkableTile(Math.floor(startX / TILE_SIZE), Math.floor(startY / TILE_SIZE), 4, false);
-    const gTile = this.findNearestWalkableTile(Math.floor(goalX / TILE_SIZE), Math.floor(goalY / TILE_SIZE), 7, false);
+    const sTile = this.findNearestWalkableTile(
+      Math.floor(startX / TILE_SIZE), Math.floor(startY / TILE_SIZE), 4, false, startX, startY, goalX, goalY
+    );
+    const gTile = this.findNearestWalkableTile(
+      Math.floor(goalX / TILE_SIZE), Math.floor(goalY / TILE_SIZE), 7, false, goalX, goalY, startX, startY
+    );
 
     if (sTile.tx === gTile.tx && sTile.ty === gTile.ty) {
       return [{ x: goalX, y: goalY }];
@@ -166,10 +194,16 @@ export class PathGrid {
       return top;
     };
 
+    // Octile distance plus a tiny pull toward the straight start-goal line. The cross product is
+    // unchanged when the map is mirrored, so equal-cost routes resolve the same way on both sides
+    // instead of by neighbour scan order (and paths hug the direct line, which smooths better).
+    const lineX = sTile.tx - gTile.tx;
+    const lineY = sTile.ty - gTile.ty;
     const heuristic = (tx: number, ty: number) => {
       const dx = Math.abs(tx - gTile.tx);
       const dy = Math.abs(ty - gTile.ty);
-      return Math.max(dx, dy) + 0.414 * Math.min(dx, dy);
+      const cross = Math.abs((tx - gTile.tx) * lineY - lineX * (ty - gTile.ty));
+      return Math.max(dx, dy) + 0.414 * Math.min(dx, dy) + cross * 0.0005;
     };
 
     gScore[startIdx] = 0;
@@ -291,9 +325,13 @@ export class PathGrid {
     if (steps === 0) return true;
     for (let i = 1; i <= steps; i++) {
       const t = i / steps;
-      const tx = Math.round(x0 + dx * t);
-      const ty = Math.round(y0 + dy * t);
-      if (!this.isWalkable(tx, ty, false)) return false;
+      const fx = x0 + dx * t;
+      const fy = y0 + dy * t;
+      // A sample exactly between two tiles must clear both, so the answer does not depend on
+      // which way the line runs (Math.round always rounds .5 up).
+      const xs = fx % 1 === 0.5 ? [fx - 0.5, fx + 0.5] : [Math.round(fx)];
+      const ys = fy % 1 === 0.5 ? [fy - 0.5, fy + 0.5] : [Math.round(fy)];
+      for (const tx of xs) for (const ty of ys) if (!this.isWalkable(tx, ty, false)) return false;
     }
     return true;
   }

@@ -35,6 +35,9 @@ import {
 import { FogOfWar, TILE_SIZE } from './fog';
 import { PathGrid } from './pathfinding';
 
+/** Workers per gold mine before extra workers are better spent on lumber. */
+export const GOLD_MINE_SATURATION = 6;
+
 export interface GameAlert {
   id: number;
   text: string;
@@ -205,11 +208,13 @@ export class RTSGame {
     const m = this.map;
 
     // 1. Subtle terrain base (dirt roads connecting key landmarks + stone around center)
-    const cx = Math.floor(m.width / 2);
-    const cy = Math.floor(m.height / 2);
+    // All terrain maths below works on tile centres (tile t spans t..t+1, centre t+0.5), so a
+    // point-symmetric map definition produces a point-symmetric grid.
+    const cx = m.width / 2;
+    const cy = m.height / 2;
     for (let y = 0; y < m.height; y++) {
       for (let x = 0; x < m.width; x++) {
-        const dCenter = Math.hypot(x - cx, y - cy);
+        const dCenter = Math.hypot(x + 0.5 - cx, y + 0.5 - cy);
         if (dCenter < 6) {
           this.grid.setTerrain(x, y, 'stone');
         } else {
@@ -219,25 +224,15 @@ export class RTSGame {
     }
 
     // Paint dirt roads between start bases & center
-    this.paintRoad(m.playerStart.tileX, m.playerStart.tileY, cx, cy, 2);
-    this.paintRoad(m.enemyStart.tileX, m.enemyStart.tileY, cx, cy, 2);
+    this.paintRoad(m.playerStart.tileX + 1.5, m.playerStart.tileY + 1.5, cx, cy, 2.2);
+    this.paintRoad(m.enemyStart.tileX + 1.5, m.enemyStart.tileY + 1.5, cx, cy, 2.2);
 
     // 2. Paint rivers
     for (const r of m.rivers) {
-      const steps = Math.ceil(Math.hypot(r.x2 - r.x1, r.y2 - r.y1) * 2);
-      for (let i = 0; i <= steps; i++) {
-        const t = i / Math.max(1, steps);
-        const rx = r.x1 + (r.x2 - r.x1) * t;
-        const ry = r.y1 + (r.y2 - r.y1) * t;
-        const rad = Math.ceil(r.width);
-        for (let dy = -rad; dy <= rad; dy++) {
-          for (let dx = -rad; dx <= rad; dx++) {
-            if (Math.hypot(dx, dy) <= r.width) {
-              this.grid.setTerrain(Math.round(rx + dx), Math.round(ry + dy), 'water');
-            }
-          }
-        }
-      }
+      const reach = r.width + 0.35;
+      this.forTilesNearSegment(r.x1 + 0.5, r.y1 + 0.5, r.x2 + 0.5, r.y2 + 0.5, reach, (tx, ty) =>
+        this.grid.setTerrain(tx, ty, 'water')
+      );
     }
 
     // 3. Paint bridges over rivers: a ~3-tile wide deck strip running perpendicular to the
@@ -252,8 +247,8 @@ export class RTSGame {
         const vx = r.x2 - r.x1;
         const vy = r.y2 - r.y1;
         const len2 = vx * vx + vy * vy || 1;
-        const t = Math.max(0, Math.min(1, ((cx - r.x1) * vx + (cy - r.y1) * vy) / len2));
-        const d = Math.hypot(cx - (r.x1 + vx * t), cy - (r.y1 + vy * t));
+        const t = Math.max(0, Math.min(1, ((cx - r.x1 - 0.5) * vx + (cy - r.y1 - 0.5) * vy) / len2));
+        const d = Math.hypot(cx - (r.x1 + 0.5 + vx * t), cy - (r.y1 + 0.5 + vy * t));
         if (d < bestD) {
           bestD = d;
           best = r;
@@ -294,25 +289,31 @@ export class RTSGame {
 
     // 4. Clear safe zones around starts, gold mines, fountains, shops, creep camps
     const clearZones: { x: number; y: number; r: number }[] = [
-      { x: m.playerStart.tileX, y: m.playerStart.tileY, r: 7 },
-      { x: m.enemyStart.tileX, y: m.enemyStart.tileY, r: 7 },
-      ...m.goldMines.map((g) => ({ x: g.tileX + 1, y: g.tileY + 1, r: 4 })),
-      ...m.fountains.map((f) => ({ x: f.tileX + 1, y: f.tileY + 1, r: 4 })),
-      ...m.shops.map((s) => ({ x: s.tileX + 1, y: s.tileY + 1, r: 4 })),
-      ...m.creepCamps.map((c) => ({ x: c.tileX, y: c.tileY, r: 4 })),
-      ...(m.storyZones ?? []).map((z) => ({ x: z.tileX, y: z.tileY, r: 6 })),
+      { x: m.playerStart.tileX + 1.5, y: m.playerStart.tileY + 1.5, r: 7 },
+      { x: m.enemyStart.tileX + 1.5, y: m.enemyStart.tileY + 1.5, r: 7 },
+      ...m.goldMines.map((g) => ({ x: g.tileX + 1.5, y: g.tileY + 1.5, r: 4 })),
+      ...m.fountains.map((f) => ({ x: f.tileX + 1.5, y: f.tileY + 1.5, r: 4 })),
+      ...m.shops.map((s) => ({ x: s.tileX + 1.5, y: s.tileY + 1.5, r: 4 })),
+      ...m.creepCamps.map((c) => ({ x: c.tileX + 0.5, y: c.tileY + 0.5, r: 4 })),
+      ...(m.storyZones ?? []).map((z) => ({ x: z.tileX + 0.5, y: z.tileY + 0.5, r: 6 })),
     ];
 
     const isInClearZone = (tx: number, ty: number) =>
-      clearZones.some((z) => Math.hypot(tx - z.x, ty - z.y) < z.r);
+      clearZones.some((z) => Math.hypot(tx + 0.5 - z.x, ty + 0.5 - z.y) < z.r);
 
-    // 5. Forest clusters (harvestable trees!)
-    let seed = 1337;
-    const seededRand = () => {
-      seed = (seed * 16807) % 2147483647;
-      return (seed - 1) / 2147483646;
+    // 5. Forest clusters (harvestable trees!). Each tile rolls a hash shared with its point-mirror
+    //    tile, so mirrored cluster data grows mirrored woods; overlapping clusters use the densest.
+    const W = m.width;
+    const H = m.height;
+    const tileRoll = (tx: number, ty: number, salt: number) => {
+      const a = ty * W + tx;
+      const b = (H - 1 - ty) * W + (W - 1 - tx);
+      let h = (Math.min(a, b) + 1) * 374761393 + salt * 668265263;
+      h = Math.imul(h ^ (h >>> 13), 1274126177);
+      h ^= h >>> 16;
+      return (h >>> 0) / 4294967296;
     };
-
+    const forestDensity = new Map<number, number>();
     for (const fc of m.forestClusters) {
       for (let dy = -fc.ry; dy <= fc.ry; dy++) {
         for (let dx = -fc.rx; dx <= fc.rx; dx++) {
@@ -321,25 +322,30 @@ export class RTSGame {
           const tx = fc.tileX + dx;
           const ty = fc.tileY + dy;
           if (!this.grid.inBounds(tx, ty)) continue;
-          if (isInClearZone(tx, ty)) continue;
-          const cur = this.grid.getTerrain(tx, ty);
-          if (cur === 'water' || cur === 'bridge' || cur === 'forest') continue;
-          if (seededRand() <= fc.density) {
-            this.grid.setTerrain(tx, ty, 'forest');
-            this.trees.push({
-              id: this.genId('tree'),
-              tileX: tx,
-              tileY: ty,
-              x: tx * TILE_SIZE + TILE_SIZE / 2,
-              y: ty * TILE_SIZE + TILE_SIZE / 2,
-              lumber: 50,
-              maxLumber: 50,
-              variant: Math.floor(seededRand() * 3),
-              alive: true,
-            });
-          }
+          const key = ty * W + tx;
+          forestDensity.set(key, Math.max(forestDensity.get(key) ?? 0, fc.density));
         }
       }
+    }
+    for (const [key, density] of [...forestDensity].sort((p, q) => p[0] - q[0])) {
+      const tx = key % W;
+      const ty = Math.floor(key / W);
+      if (isInClearZone(tx, ty)) continue;
+      const cur = this.grid.getTerrain(tx, ty);
+      if (cur === 'water' || cur === 'bridge' || cur === 'forest') continue;
+      if (tileRoll(tx, ty, 1) > density) continue;
+      this.grid.setTerrain(tx, ty, 'forest');
+      this.trees.push({
+        id: this.genId('tree'),
+        tileX: tx,
+        tileY: ty,
+        x: tx * TILE_SIZE + TILE_SIZE / 2,
+        y: ty * TILE_SIZE + TILE_SIZE / 2,
+        lumber: 50,
+        maxLumber: 50,
+        variant: Math.floor(tileRoll(tx, ty, 2) * 3),
+        alive: true,
+      });
     }
 
     // 6. Neutral structures (Gold Mines, Healing Fountains, Goblin Shops)
@@ -356,8 +362,10 @@ export class RTSGame {
 
     // 7. Neutral Creep Camps
     for (const camp of m.creepCamps) {
+      // Orient the ring by the camp's bearing from the map centre so mirrored camps stand mirrored.
+      const facing = Math.atan2(camp.tileY + 0.5 - m.height / 2, camp.tileX + 0.5 - m.width / 2);
       camp.units.forEach((uDefId, idx) => {
-        const ang = (idx / Math.max(1, camp.units.length)) * Math.PI * 2;
+        const ang = facing + (idx / Math.max(1, camp.units.length)) * Math.PI * 2;
         const dist = idx === 0 ? 0 : 34;
         const wx = (camp.tileX + 0.5) * TILE_SIZE + Math.cos(ang) * dist;
         const wy = (camp.tileY + 0.5) * TILE_SIZE + Math.sin(ang) * dist;
@@ -442,20 +450,34 @@ export class RTSGame {
     this.pushAlert('序章开启：右键点击敌人即可进攻。切记：主角阵亡则战役失败！', '#fde047', hero.x, hero.y);
   }
 
-  private paintRoad(x0: number, y0: number, x1: number, y1: number, width: number): void {
-    const steps = Math.ceil(Math.hypot(x1 - x0, y1 - y0));
-    for (let i = 0; i <= steps; i++) {
-      const t = i / Math.max(1, steps);
-      const rx = Math.round(x0 + (x1 - x0) * t);
-      const ry = Math.round(y0 + (y1 - y0) * t);
-      for (let dy = -width; dy <= width; dy++) {
-        for (let dx = -width; dx <= width; dx++) {
-          if (Math.hypot(dx, dy) <= width && this.grid.getTerrain(rx + dx, ry + dy) === 'grass') {
-            this.grid.setTerrain(rx + dx, ry + dy, 'dirt');
-          }
-        }
+  /** Calls `fn` for every in-bounds tile whose centre lies within `reach` of segment (x0,y0)-(x1,y1). */
+  private forTilesNearSegment(
+    x0: number,
+    y0: number,
+    x1: number,
+    y1: number,
+    reach: number,
+    fn: (tx: number, ty: number) => void
+  ): void {
+    const vx = x1 - x0;
+    const vy = y1 - y0;
+    const len2 = vx * vx + vy * vy || 1;
+    for (let ty = Math.floor(Math.min(y0, y1) - reach); ty <= Math.ceil(Math.max(y0, y1) + reach); ty++) {
+      for (let tx = Math.floor(Math.min(x0, x1) - reach); tx <= Math.ceil(Math.max(x0, x1) + reach); tx++) {
+        if (!this.grid.inBounds(tx, ty)) continue;
+        const px = tx + 0.5;
+        const py = ty + 0.5;
+        const t = Math.max(0, Math.min(1, ((px - x0) * vx + (py - y0) * vy) / len2));
+        if (Math.hypot(px - (x0 + vx * t), py - (y0 + vy * t)) <= reach) fn(tx, ty);
       }
     }
+  }
+
+  /** Dirt road between two points given in continuous tile coordinates. */
+  private paintRoad(x0: number, y0: number, x1: number, y1: number, width: number): void {
+    this.forTilesNearSegment(x0, y0, x1, y1, width, (tx, ty) => {
+      if (this.grid.getTerrain(tx, ty) === 'grass') this.grid.setTerrain(tx, ty, 'dirt');
+    });
   }
 
   private setupStartingBase(team: TeamId, tileX: number, tileY: number): void {
@@ -470,7 +492,7 @@ export class RTSGame {
     const nearestTree = this.findNearestTree(hall.x, hall.y);
 
     for (let i = 0; i < 5; i++) {
-      const ang = (i / 5) * Math.PI * 2 + 0.5;
+      const ang = (i / 5) * Math.PI * 2 + 0.5 + (team === 1 ? Math.PI : 0);
       const wx = hall.x + Math.cos(ang) * 76;
       const wy = hall.y + Math.sin(ang) * 76;
       const w = this.spawnUnit(fMeta.workerId, team, factionId, wx, wy);
@@ -1973,7 +1995,9 @@ export class RTSGame {
           (m) => m.alive && this.getBuildingDef(m.defId).isGoldMine && Math.hypot(m.x - b.x, m.y - b.y) < 360
         );
         const treeNear = this.findNearestTree(b.x, b.y);
-        if (ownedMine && (this.outpostCaptured || !this.map.isStoryTutorial)) {
+        // Auto-balance: fill the mine up to saturation, then send new workers to the trees
+        const mineSaturated = ownedMine ? this.countGoldMiners(b.team, ownedMine.id) >= GOLD_MINE_SATURATION : true;
+        if (ownedMine && (!mineSaturated || !treeNear) && (this.outpostCaptured || !this.map.isStoryTutorial)) {
           this.issueGatherGold([u.id], ownedMine.id);
         } else if (treeNear) {
           this.issueGatherLumber([u.id], treeNear.id);
@@ -3390,6 +3414,17 @@ export class RTSGame {
   // ==========================================
   // QUERIES & HELPERS
   // ==========================================
+
+  /** Workers of a team currently mining (or carrying gold back from) the given mine. */
+  countGoldMiners(team: TeamId, mineId: string): number {
+    let n = 0;
+    for (const u of this.units) {
+      if (!u.alive || u.team !== team) continue;
+      if (u.order.type === 'gatherGold' && u.order.targetEntityId === mineId) n++;
+      else if (u.order.type === 'returnResource' && u.carryType === 'gold' && u.homeMineId === mineId) n++;
+    }
+    return n;
+  }
 
   /** Path to the side of a building facing the unit (not to whichever open tile is nearest its centre). */
   private pathToBuilding(u: UnitEntity, b: BuildingEntity, flying: boolean): Vec2[] {

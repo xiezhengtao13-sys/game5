@@ -10,6 +10,7 @@ import { Portrait3DViewer } from '../render/turntable3d';
 import type { MatchResult, UnitEntity } from '../types';
 import type { GameSettings } from '../save/settings';
 import { Advisor } from './advisor';
+import { debriefRows, debriefTips } from './debrief';
 
 export interface BattleViewCallbacks {
   onMatchFinish: (result: MatchResult) => MatchResult;
@@ -99,6 +100,7 @@ export class RTSBattleController {
   private lastFrameTime = 0;
   private hudRefreshTimer = 0;
   private resultShown = false;
+  private endBannerTimer = 0;
   private showHelpModal = false;
   private storyIntroOpen = false;
   private questCollapsed = false;
@@ -344,6 +346,7 @@ export class RTSBattleController {
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
+    window.clearTimeout(this.endBannerTimer);
     this.renderer.dispose();
     this.portrait3d.dispose();
     window.removeEventListener('resize', this.handleResize);
@@ -998,7 +1001,10 @@ export class RTSBattleController {
 
     if (this.game.matchEnded && !this.resultShown) {
       this.resultShown = true;
-      this.showMatchEndModal();
+      if (this.menuOpen) this.closeMenu();
+      this.showEndBanner();
+      // Let the final blow land on screen before the score sheet covers it.
+      this.endBannerTimer = window.setTimeout(() => this.showMatchEndModal(), 1900);
     }
 
     this.rafId = requestAnimationFrame(this.loop);
@@ -2119,8 +2125,19 @@ export class RTSBattleController {
     });
   }
 
+  private showEndBanner(): void {
+    const win = this.game.victory;
+    this.modalEl.innerHTML = `
+      <div class="end-banner ${win ? 'win' : 'lose'}">
+        <div class="end-banner-text">${win ? '胜 利' : '失 败'}</div>
+        <div class="end-banner-sub">${win ? 'VICTORY' : 'DEFEAT'}</div>
+      </div>`;
+  }
+
   private showMatchEndModal(): void {
     const pTeam = this.game.teams[0];
+    const foeTeam = this.game.teams[1];
+    const isStory = !!this.game.map.isStoryTutorial;
     const baseResult: MatchResult = {
       victory: this.game.victory,
       defeatReason: this.game.defeatReason,
@@ -2140,49 +2157,100 @@ export class RTSBattleController {
 
     const mins = Math.floor(finalResult.durationSec / 60);
     const secs = finalResult.durationSec % 60;
-    const title = finalResult.victory
-      ? this.game.map.isStoryTutorial
-        ? '🏆 晨曦城光复 · 立国称王！'
-        : '🏆 战役凯旋 · 荣耀加冕！'
+    const win = finalResult.victory;
+    const title = win
+      ? isStory
+        ? '晨曦城光复 · 立国称王！'
+        : this.game.mode === 'skirmish'
+          ? '遭遇战胜利！'
+          : '远征凯旋 · 荣耀加冕！'
       : finalResult.defeatReason === 'hero_died'
-        ? '💀 领主陨落 · 起兵失败'
-        : '💀 战线失守 · 战略撤退';
+        ? '领主陨落 · 起兵失败'
+        : '主城陷落 · 战略撤退';
 
     const subtitle =
-      finalResult.victory && this.game.map.isStoryTutorial
+      win && isStory
         ? '你亲手率领义军攻陷了第一座城池，晨曦城从此成为你的永久大本营！'
         : finalResult.defeatReason === 'hero_died'
-          ? '主角英雄一旦阵亡，义军便会群龙无首。善用战士前排抗伤、英雄技能与生命药水再战一次！'
-          : `${finalResult.mapName} · 用时 ${mins}分${secs}秒`;
+          ? '主角英雄一旦阵亡，义军便会群龙无首。'
+          : win
+            ? '敌方所有建筑已被摧毁。'
+            : '你的所有建筑都已被摧毁。';
+    const diffLabel = { easy: '简单', normal: '普通', hard: '困难' }[this.game.difficulty];
+    const metaLine = [
+      finalResult.mapName,
+      isStory ? '' : `难度 ${diffLabel}`,
+      `用时 ${mins}分${String(secs).padStart(2, '0')}秒`,
+      r && r.stars > 0 ? `${'★'.repeat(r.stars)}${'☆'.repeat(3 - r.stars)}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const rows = isStory
+      ? null
+      : debriefRows(pTeam.stats, foeTeam.stats)
+          .map((row) => {
+            const total = row.you + row.foe;
+            const share = total > 0 ? row.you / total : 0.5;
+            const youAhead = row.lowerIsBetter ? row.you < row.foe : row.you > row.foe;
+            const foeAhead = row.lowerIsBetter ? row.foe < row.you : row.foe > row.you;
+            return `
+              <div class="db-row">
+                <span class="db-label">${row.label}</span>
+                <b class="db-you ${youAhead ? 'ahead' : ''}">${row.you}</b>
+                <span class="db-bar"><i style="width:${(share * 100).toFixed(1)}%"></i></span>
+                <b class="db-foe ${foeAhead ? 'ahead' : ''}">${row.foe}</b>
+              </div>`;
+          })
+          .join('');
+
+    const tips = debriefTips({
+      victory: win,
+      mode: this.game.mode,
+      isStory,
+      difficulty: this.game.difficulty,
+      durationSec: finalResult.durationSec,
+      you: pTeam.stats,
+      foe: foeTeam.stats,
+      defeatReason: finalResult.defeatReason,
+    });
 
     this.modalEl.innerHTML = `
       <div class="modal-backdrop">
-        <div class="modal-box">
+        <div class="modal-box end-box ${win ? 'win' : 'lose'}">
           <div style="text-align:center;margin-bottom:14px">
-            <div style="font-size:38px">${finalResult.victory ? '👑' : '💀'}</div>
-            <div style="font-size:23px;font-weight:900;color:${finalResult.victory ? '#fde047' : '#f87171'}">${title}</div>
+            <div style="font-size:38px">${win ? '👑' : '💀'}</div>
+            <div style="font-size:23px;font-weight:900;color:${win ? '#fde047' : '#f87171'}">${title}</div>
             <div style="font-size:13px;color:#cbd5e1;margin-top:6px;line-height:1.5">${subtitle}</div>
-            <div style="font-size:12px;color:#fbbf24;margin-top:4px">
-              用时 ${mins}分${secs}秒 ${r && r.stars > 0 ? `· ${'★'.repeat(r.stars)}${'☆'.repeat(3 - r.stars)}` : ''}
-            </div>
+            <div style="font-size:12px;color:#fbbf24;margin-top:4px">${metaLine}</div>
           </div>
 
-          <div class="panel-card" style="margin-bottom:12px">
-            <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">📊 战场战绩统计</div>
-            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;font-size:12.5px">
-              <div>🪙 累计采金：<b>${finalResult.stats.goldGathered}</b></div>
-              <div>🪵 累计伐木：<b>${finalResult.stats.lumberGathered}</b></div>
-              <div>⚔️ 歼灭敌军：<b>${finalResult.stats.enemiesKilled}</b></div>
-              <div>🛡️ 招募战士/工人：<b>${finalResult.stats.unitsTrained}</b></div>
-              <div>🏗️ 建成建筑：<b>${finalResult.stats.buildingsConstructed}</b></div>
-              <div>👑 主角最高等级：<b>Lv.${finalResult.stats.heroMaxLevel}</b></div>
-            </div>
+          ${
+            rows
+              ? `<div class="panel-card" style="margin-bottom:12px">
+                   <div class="db-head"><span>📊 战况对比</span><span class="db-you">你</span><span></span><span class="db-foe">敌军</span></div>
+                   ${rows}
+                 </div>`
+              : `<div class="panel-card" style="margin-bottom:12px">
+                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">📊 战场战绩统计</div>
+                   <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px;font-size:12.5px">
+                     <div>🪙 累计采金：<b>${finalResult.stats.goldGathered}</b></div>
+                     <div>⚔️ 歼灭敌军：<b>${finalResult.stats.enemiesKilled}</b></div>
+                     <div>🛡️ 招募单位：<b>${finalResult.stats.unitsTrained}</b></div>
+                     <div>👑 主角最高等级：<b>Lv.${finalResult.stats.heroMaxLevel}</b></div>
+                   </div>
+                 </div>`
+          }
+
+          <div class="panel-card debrief-tips" style="margin-bottom:12px">
+            <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:6px">${win ? '🧭 下一步' : '📝 复盘建议'}</div>
+            <ul>${tips.map((t) => `<li>${t}</li>`).join('')}</ul>
           </div>
 
           ${
             r
               ? `<div class="panel-card gold-border" style="margin-bottom:14px">
-                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">🎁 圣域大本营战利品结算（用于局外解锁更高上限！）</div>
+                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">🎁 圣域战利品（回到主城后可用于强化建筑与英雄）</div>
                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:${loot ? '10px' : '0'}">
                      <span class="res-pill gold">👑 +${r.crownGold} 金币</span>
                      <span class="res-pill stone">🪨 +${r.stone} 石材</span>
@@ -2204,7 +2272,7 @@ export class RTSBattleController {
 
           <div style="display:flex;justify-content:center;gap:12px">
             <button class="btn btn-primary" id="btn-retry-match">🔄 再战一次</button>
-            <button class="btn" id="btn-back-citadel">🏰 返回圣域主城（突破上限）</button>
+            <button class="btn" id="btn-back-citadel">🏰 返回圣域</button>
           </div>
         </div>
       </div>

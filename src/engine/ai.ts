@@ -2,7 +2,7 @@ import { ABILITIES, BUILDINGS, FACTION_META, UNITS } from '../data/factions';
 import type { Difficulty, TeamId, UnitEntity } from '../types';
 import { TILE_SIZE } from './fog';
 import { canLearnAbility } from './combat';
-import type { RTSGame } from './game';
+import { GOLD_MINE_SATURATION, type RTSGame } from './game';
 
 /** Attack pacing per difficulty: earliest first wave (seconds), first wave size and wave size cap. */
 export const AI_PACING: Record<Difficulty, { firstAttackSec: number; firstWave: number; waveCap: number }> = {
@@ -57,8 +57,8 @@ export class RTSAI {
     this.manageWorkers(game, workers, mainHall, myBuildings);
 
     // 2. Train workers up to target
-    // 5 on gold saturates a mine; the rest chop lumber (lumber gates every tech and most units)
-    const targetWorkers = this.difficulty === 'hard' ? 14 : this.difficulty === 'normal' ? 11 : 8;
+    // ~6 on gold saturates a mine; the rest chop lumber (lumber gates every tech and most units)
+    const targetWorkers = this.difficulty === 'hard' ? 13 : this.difficulty === 'normal' ? 11 : 9;
     if (workers.length + this.countQueued(myTownHalls, faction.workerId) < targetWorkers) {
       game.issueTrainUnit(mainHall.id, faction.workerId);
     }
@@ -109,9 +109,29 @@ export class RTSAI {
 
     const nearestMine = game.findNearestGoldMine(mainHall.x, mainHall.y);
 
+    // Rebalance gold vs lumber workers from the current banks (one worker per decision, no thrashing)
+    const team = game.teams[this.team];
+    let wantGold = GOLD_MINE_SATURATION;
+    if (team.lumber > 500 && team.gold < 300) wantGold = GOLD_MINE_SATURATION + 2;
+    else if (team.lumber < 80 && team.gold > 500) wantGold = GOLD_MINE_SATURATION - 2;
+    if (goldWorkers > wantGold) {
+      const w = workers.find((x) => x.order.type === 'gatherGold');
+      const tree = game.findNearestTree(mainHall.x, mainHall.y);
+      if (w && tree) {
+        game.issueGatherLumber([w.id], tree.id);
+        goldWorkers--;
+      }
+    } else if (goldWorkers < wantGold && nearestMine) {
+      const w = workers.find((x) => x.order.type === 'gatherLumber');
+      if (w) {
+        game.issueGatherGold([w.id], nearestMine.id);
+        goldWorkers++;
+      }
+    }
+
     for (const w of workers) {
       if (w.order.type === 'idle') {
-        if (nearestMine && goldWorkers < 5) {
+        if (nearestMine && goldWorkers < GOLD_MINE_SATURATION) {
           game.issueGatherGold([w.id], nearestMine.id);
           goldWorkers++;
         } else {
@@ -174,11 +194,16 @@ export class RTSAI {
     tileW: number,
     tileH: number
   ): { tx: number; ty: number } | null {
+    // The search spiral turns half a circle for team 1 so both starts of a point-symmetric map
+    // grow mirrored bases.
+    const turn = this.team === 1 ? Math.PI : 0;
+    const centerX = cx + 1.5 - tileW / 2;
+    const centerY = cy + 1.5 - tileH / 2;
     for (let r = 4; r <= 12; r += 1) {
       for (let attempt = 0; attempt < 18; attempt++) {
-        const ang = (attempt / 18) * Math.PI * 2 + r * 0.4;
-        const tx = Math.round(cx + Math.cos(ang) * r);
-        const ty = Math.round(cy + Math.sin(ang) * r);
+        const ang = (attempt / 18) * Math.PI * 2 + r * 0.4 + turn;
+        const tx = Math.round(centerX + Math.cos(ang) * r);
+        const ty = Math.round(centerY + Math.sin(ang) * r);
         if (game.canPlaceBuilding(tx, ty, tileW, tileH)) {
           return { tx, ty };
         }
@@ -429,8 +454,8 @@ export class RTSAI {
           .filter((c) => hasAliveCreeps(c.id))
           .sort(
             (a, b) =>
-              Math.hypot(a.tileX * TILE_SIZE - mainHall.x, a.tileY * TILE_SIZE - mainHall.y) -
-              Math.hypot(b.tileX * TILE_SIZE - mainHall.x, b.tileY * TILE_SIZE - mainHall.y)
+              Math.hypot((a.tileX + 0.5) * TILE_SIZE - mainHall.x, (a.tileY + 0.5) * TILE_SIZE - mainHall.y) -
+              Math.hypot((b.tileX + 0.5) * TILE_SIZE - mainHall.x, (b.tileY + 0.5) * TILE_SIZE - mainHall.y)
           );
         targetCamp = candidates[0];
         this.creepTargetId = targetCamp?.id ?? null;

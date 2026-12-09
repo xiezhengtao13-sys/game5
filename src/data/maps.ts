@@ -10,6 +10,50 @@ import type { MapDef } from '../types';
  * - Rivers & bridges creating genuine tactical choke points
  */
 
+type CampDef = MapDef['creepCamps'][number];
+type MineDef = MapDef['goldMines'][number];
+
+/**
+ * Skirmish maps are exactly point-symmetric around the map centre, so neither start position
+ * has closer creeps, more trees or a shorter walk. Each map lists one half (the features nearer
+ * the enemy start, plus a few self-paired central ones); `mirrorHalf` builds the other half.
+ * Tile maths for a 72-wide grid: a 3x3 footprint at x mirrors to 69 - x, a single tile (camp,
+ * forest centre, river point) to 71 - x, and a rect (x, w) to 72 - x - w.
+ */
+interface HalfMap {
+  start: { tileX: number; tileY: number };
+  goldMines: MineDef[];
+  shops: { tileX: number; tileY: number }[];
+  /** `mirrorId` names the copy; `mirrorUnits` lets the copy field a different (equal-tier) roster. */
+  creepCamps: (CampDef & { mirrorId: string; mirrorUnits?: string[] })[];
+  rivers: MapDef['rivers'];
+  bridges: MapDef['bridges'];
+  forestClusters: MapDef['forestClusters'];
+}
+
+function mirrorHalf(size: number, half: HalfMap): Pick<MapDef, 'playerStart' | 'enemyStart' | 'goldMines' | 'shops' | 'creepCamps' | 'rivers' | 'bridges' | 'forestClusters'> {
+  const fp = (v: number) => size - 3 - v; // 3x3 footprint
+  const pt = (v: number) => size - 1 - v; // single tile
+  const campIdMap = new Map(half.creepCamps.map((c) => [c.id, c.mirrorId]));
+  const camps: CampDef[] = [];
+  for (const { mirrorId, mirrorUnits, ...c } of half.creepCamps) {
+    camps.push(c, { ...c, id: mirrorId, tileX: pt(c.tileX), tileY: pt(c.tileY), units: [...(mirrorUnits ?? c.units)] });
+  }
+  return {
+    playerStart: { tileX: fp(half.start.tileX), tileY: fp(half.start.tileY) },
+    enemyStart: { ...half.start },
+    goldMines: half.goldMines.flatMap((g) => [
+      { tileX: fp(g.tileX), tileY: fp(g.tileY), gold: g.gold, ...(g.campId ? { campId: campIdMap.get(g.campId) } : {}) },
+      g,
+    ]),
+    shops: half.shops.flatMap((s) => [{ tileX: fp(s.tileX), tileY: fp(s.tileY) }, s]),
+    creepCamps: camps,
+    rivers: half.rivers.flatMap((r) => [r, { x1: pt(r.x1), y1: pt(r.y1), x2: pt(r.x2), y2: pt(r.y2), width: r.width }]),
+    bridges: half.bridges.flatMap((b) => [b, { tileX: size - b.tileX - b.w, tileY: size - b.tileY - b.h, w: b.w, h: b.h }]),
+    forestClusters: half.forestClusters.flatMap((f) => [{ ...f, tileX: pt(f.tileX), tileY: pt(f.tileY) }, f]),
+  };
+}
+
 export const SKIRMISH_MAPS: MapDef[] = [
   {
     id: 'twin_rivers',
@@ -21,49 +65,39 @@ export const SKIRMISH_MAPS: MapDef[] = [
     mode: 'skirmish',
     enemyFaction: 'orc',
     defaultDifficulty: 'normal',
-    playerStart: { tileX: 11, tileY: 59 },
-    enemyStart: { tileX: 59, tileY: 11 },
-    goldMines: [
-      { tileX: 5, tileY: 64, gold: 12500 }, // Player main
-      { tileX: 65, tileY: 6, gold: 12500 }, // Enemy main
-      { tileX: 11, tileY: 28, gold: 10000, campId: 'exp_west' }, // West natural
-      { tileX: 59, tileY: 42, gold: 10000, campId: 'exp_east' }, // East natural
-      { tileX: 35, tileY: 58, gold: 9000, campId: 'exp_south' }, // South gold
-      { tileX: 35, tileY: 12, gold: 9000, campId: 'exp_north' }, // North gold
-    ],
     fountains: [{ tileX: 35, tileY: 35 }],
-    shops: [
-      { tileX: 22, tileY: 46 },
-      { tileX: 48, tileY: 24 },
-    ],
-    creepCamps: [
-      { id: 'green_sw', tier: 'easy', tileX: 23, tileY: 60, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
-      { id: 'green_ne', tier: 'easy', tileX: 47, tileY: 10, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
-      { id: 'exp_west', tier: 'medium', tileX: 14, tileY: 31, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
-      { id: 'exp_east', tier: 'medium', tileX: 56, tileY: 39, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
-      { id: 'exp_south', tier: 'medium', tileX: 36, tileY: 54, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
-      { id: 'exp_north', tier: 'medium', tileX: 36, tileY: 16, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
-      { id: 'red_center_nw', tier: 'hard', tileX: 24, tileY: 24, units: ['granite_golem', 'centaur_raider', 'gnoll_poacher'], dropRarity: 'legendary' },
-      { id: 'red_center_se', tier: 'hard', tileX: 48, tileY: 48, units: ['forest_drake', 'ogre_warrior', 'gnoll_poacher'], dropRarity: 'legendary' },
-    ],
-    rivers: [
-      { x1: 6, y1: 18, x2: 29, y2: 35, width: 2.3 },
-      { x1: 43, y1: 35, x2: 66, y2: 52, width: 2.3 },
-    ],
-    bridges: [
-      { tileX: 16, tileY: 24, w: 6, h: 6 },
-      { tileX: 50, tileY: 40, w: 6, h: 6 },
-    ],
-    forestClusters: [
-      { tileX: 17, tileY: 66, rx: 5, ry: 3, density: 0.72 },
-      { tileX: 4, tileY: 51, rx: 3, ry: 5, density: 0.72 },
-      { tileX: 54, tileY: 4, rx: 5, ry: 3, density: 0.72 },
-      { tileX: 67, tileY: 19, rx: 3, ry: 5, density: 0.72 },
-      { tileX: 29, tileY: 44, rx: 4, ry: 3, density: 0.65 },
-      { tileX: 42, tileY: 26, rx: 4, ry: 3, density: 0.65 },
-      { tileX: 8, tileY: 10, rx: 5, ry: 4, density: 0.7 },
-      { tileX: 63, tileY: 61, rx: 5, ry: 4, density: 0.7 },
-    ],
+    ...mirrorHalf(72, {
+      start: { tileX: 59, tileY: 11 },
+      goldMines: [
+        { tileX: 65, tileY: 6, gold: 12500 }, // main
+        { tileX: 59, tileY: 42, gold: 10000, campId: 'exp_east' }, // flank natural
+        { tileX: 35, tileY: 12, gold: 9000, campId: 'exp_north' }, // forward gold
+      ],
+      shops: [{ tileX: 48, tileY: 24 }],
+      creepCamps: [
+        { id: 'green_ne', mirrorId: 'green_sw', tier: 'easy', tileX: 47, tileY: 10, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
+        { id: 'exp_east', mirrorId: 'exp_west', tier: 'medium', tileX: 56, tileY: 39, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
+        { id: 'exp_north', mirrorId: 'exp_south', tier: 'medium', tileX: 36, tileY: 16, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
+        {
+          id: 'red_center_se',
+          mirrorId: 'red_center_nw',
+          tier: 'hard',
+          tileX: 48,
+          tileY: 48,
+          units: ['forest_drake', 'ogre_warrior', 'gnoll_poacher'],
+          mirrorUnits: ['granite_golem', 'centaur_raider', 'gnoll_poacher'],
+          dropRarity: 'legendary',
+        },
+      ],
+      rivers: [{ x1: 43, y1: 35, x2: 66, y2: 52, width: 2.3 }],
+      bridges: [{ tileX: 50, tileY: 40, w: 6, h: 6 }],
+      forestClusters: [
+        { tileX: 54, tileY: 4, rx: 5, ry: 3, density: 0.72 },
+        { tileX: 67, tileY: 19, rx: 3, ry: 5, density: 0.72 },
+        { tileX: 42, tileY: 26, rx: 4, ry: 3, density: 0.65 },
+        { tileX: 63, tileY: 61, rx: 5, ry: 4, density: 0.7 },
+      ],
+    }),
   },
   {
     id: 'lost_temple',
@@ -75,43 +109,35 @@ export const SKIRMISH_MAPS: MapDef[] = [
     mode: 'skirmish',
     enemyFaction: 'human',
     defaultDifficulty: 'normal',
-    playerStart: { tileX: 12, tileY: 12 },
-    enemyStart: { tileX: 58, tileY: 58 },
-    goldMines: [
-      { tileX: 6, tileY: 6, gold: 12500 },
-      { tileX: 64, tileY: 64, gold: 12500 },
-      { tileX: 56, tileY: 12, gold: 11000, campId: 'lt_ne' },
-      { tileX: 12, tileY: 56, gold: 11000, campId: 'lt_sw' },
-    ],
     fountains: [{ tileX: 35, tileY: 35 }],
-    shops: [
-      { tileX: 27, tileY: 27 },
-      { tileX: 43, tileY: 43 },
-    ],
-    creepCamps: [
-      { id: 'lt_green1', tier: 'easy', tileX: 24, tileY: 14, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
-      { id: 'lt_green2', tier: 'easy', tileX: 46, tileY: 56, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
-      { id: 'lt_ne', tier: 'medium', tileX: 52, tileY: 16, units: ['ogre_warrior', 'centaur_raider', 'gnoll_poacher'], dropRarity: 'rare' },
-      { id: 'lt_sw', tier: 'medium', tileX: 16, tileY: 52, units: ['ogre_warrior', 'centaur_raider', 'gnoll_poacher'], dropRarity: 'rare' },
-      { id: 'lt_red1', tier: 'hard', tileX: 35, tileY: 22, units: ['granite_golem', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'epic' },
-      { id: 'lt_red2', tier: 'hard', tileX: 35, tileY: 49, units: ['forest_drake', 'centaur_raider'], dropRarity: 'legendary' },
-    ],
-    rivers: [
-      { x1: 20, y1: 35, x2: 30, y2: 35, width: 2.2 },
-      { x1: 42, y1: 35, x2: 52, y2: 35, width: 2.2 },
-    ],
-    bridges: [
-      { tileX: 23, tileY: 32, w: 5, h: 6 },
-      { tileX: 45, tileY: 32, w: 5, h: 6 },
-    ],
-    forestClusters: [
-      { tileX: 4, tileY: 20, rx: 3, ry: 5, density: 0.72 },
-      { tileX: 19, tileY: 4, rx: 5, ry: 3, density: 0.72 },
-      { tileX: 67, tileY: 50, rx: 3, ry: 5, density: 0.72 },
-      { tileX: 51, tileY: 67, rx: 5, ry: 3, density: 0.72 },
-      { tileX: 35, tileY: 8, rx: 6, ry: 3, density: 0.65 },
-      { tileX: 35, tileY: 63, rx: 6, ry: 3, density: 0.65 },
-    ],
+    ...mirrorHalf(72, {
+      start: { tileX: 58, tileY: 58 },
+      goldMines: [
+        { tileX: 64, tileY: 64, gold: 12500 },
+        { tileX: 56, tileY: 12, gold: 11000, campId: 'lt_ne' },
+      ],
+      shops: [{ tileX: 43, tileY: 43 }],
+      creepCamps: [
+        { id: 'lt_green2', mirrorId: 'lt_green1', tier: 'easy', tileX: 46, tileY: 56, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
+        { id: 'lt_ne', mirrorId: 'lt_sw', tier: 'medium', tileX: 52, tileY: 16, units: ['ogre_warrior', 'centaur_raider', 'gnoll_poacher'], dropRarity: 'rare' },
+        {
+          id: 'lt_red2',
+          mirrorId: 'lt_red1',
+          tier: 'hard',
+          tileX: 35,
+          tileY: 49,
+          units: ['forest_drake', 'centaur_raider', 'gnoll_poacher'],
+          dropRarity: 'legendary',
+        },
+      ],
+      rivers: [{ x1: 42, y1: 35, x2: 52, y2: 35, width: 2.2 }],
+      bridges: [{ tileX: 45, tileY: 32, w: 5, h: 6 }],
+      forestClusters: [
+        { tileX: 67, tileY: 50, rx: 3, ry: 5, density: 0.72 },
+        { tileX: 51, tileY: 67, rx: 5, ry: 3, density: 0.72 },
+        { tileX: 35, tileY: 63, rx: 6, ry: 3, density: 0.65 },
+      ],
+    }),
   },
 ];
 
