@@ -26,6 +26,7 @@ import { portraitIcon } from '../render/iconSnapshots';
 import { HubBackdrop } from '../render/hubBackdrop';
 import { Citadel3DView } from '../render/citadel3d';
 import { drawMapPreview } from '../render/mapPreview';
+import { CAMP_H, CAMP_NODES, CAMP_W, campaignMapSvg } from './campaignMap';
 import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
@@ -114,6 +115,8 @@ export class CitadelHubController {
   private skirmishDiff: Difficulty = 'normal';
   /** Relaxed expeditions face an enemy AI one step weaker (and pay the matching lower rewards). */
   private expeditionRelaxed = true;
+  /** Chapter highlighted on the campaign map (defaults to the next one to play) */
+  private selectedExpId: string | null = null;
 
   private rafId = 0;
   private canvas: HTMLCanvasElement | null = null;
@@ -1125,6 +1128,81 @@ export class CitadelHubController {
   // TAB 5: EXPEDITION CAMPAIGN + CLASSIC SKIRMISH
   // ==========================================
 
+  /** Painted world map with chapter nodes, plus a detail card for the highlighted chapter */
+  private campaignMapHtml(nextExp: MapDef | undefined, power: number, pickedCls: ProtagonistClassId): string {
+    const reached = nextExp ? EXPEDITION_MAPS.indexOf(nextExp) : EXPEDITION_MAPS.length - 1;
+    const sel = EXPEDITION_MAPS.find((m) => m.id === this.selectedExpId) ?? nextExp ?? EXPEDITION_MAPS[EXPEDITION_MAPS.length - 1];
+    const nodes = EXPEDITION_MAPS.map((m, i) => {
+      const n = CAMP_NODES[i];
+      if (!n) return '';
+      const rec = this.save.completedExpeditions[m.id];
+      const state = rec ? 'done' : m === nextExp ? 'next' : i > reached ? 'far' : 'open';
+      return `
+        <button class="cm-node ${state} ${m === sel ? 'sel' : ''}" style="left:${(n.x / CAMP_W) * 100}%;top:${(n.y / CAMP_H) * 100}%"
+          data-sel-exp="${m.id}" title="${m.name}">
+          <span class="cm-medal">${n.glyph}</span>
+          ${rec ? `<span class="cm-stars">${'★'.repeat(rec.stars)}<i>${'★'.repeat(3 - rec.stars)}</i></span>` : ''}
+          ${m === nextExp ? '<svg class="cm-flag" viewBox="0 0 20 28"><path d="M3 2v25" stroke="#e2e8f0" stroke-width="2" stroke-linecap="round"/><path d="M4 3h13l-3.5 4.5L17 12H4z" fill="#3b82f6" stroke="#fde68a" stroke-width="1"/></svg>' : ''}
+          <span class="cm-label">${n.label}</span>
+        </button>`;
+    }).join('');
+
+    const m = sel;
+    const rec = this.save.completedExpeditions[m.id];
+    const rew = m.rewards!;
+    const recPow = m.recommendedPower ?? 100;
+    const ready = power >= recPow;
+    const colon = m.name.indexOf('：');
+    const kicker = colon >= 0 ? m.name.slice(0, colon) : '';
+    const title = (colon >= 0 ? m.name.slice(colon + 1) : m.name).split('·').pop()!.trim();
+    const boss = [...(m.storyZones ?? []), ...(m.creepCamps ?? [])].flatMap((c) => c.units).find((u) => u.includes('boss'));
+    const foeId = boss ?? FACTION_META[m.enemyFaction ?? 'orc'].heroIds[(m.expeditionIndex ?? 1) >= 4 ? 1 : 0];
+    const foe = UNITS[foeId];
+    const hint =
+      m.expeditionIndex === 2 && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
+        ? '💡 建议先完成序章'
+        : this.save.completedExpeditions[EXPEDITION_MAPS[0].id] && !rec && !ready && !m.isStoryTutorial
+          ? '💡 战力偏低 · 先强化领地与英雄'
+          : '';
+    return `
+      <div class="camp-wrap">
+        <div class="camp-map">
+          ${campaignMapSvg(reached)}
+          ${nodes}
+        </div>
+        <div class="camp-detail ${m === nextExp ? 'is-next' : ''}">
+          <div class="cd-head">
+            <span class="cd-kicker">${kicker}</span>
+            <span class="cd-stars">${rec ? `${'★'.repeat(rec.stars)}<i>${'★'.repeat(3 - rec.stars)}</i>` : m === nextExp ? '⭐ 下一章' : ''}</span>
+          </div>
+          <div class="cd-title">${title}</div>
+          <div class="cd-row">
+            <canvas class="map-thumb cd-thumb" data-map-preview="${m.id}" title="蓝：你 · 红：敌军 · 黄：金矿"></canvas>
+            <div class="cd-foe" title="${foe ? `敌将：${foe.name}` : ''}">
+              ${foe ? portraitIcon('unit', foeId, `<span class="cd-foe-glyph">☠️</span>`, 'cd-foe-pi') : ''}
+              <span>${foe?.name ?? ''}</span>
+            </div>
+          </div>
+          <div class="exp-tags">
+            <span class="exp-theme">${m.subtitle.split('·').pop()!.trim()}</span>
+            ${m.isStoryTutorial ? '<span class="stat-chip" style="color:#4ade80">🎓 教学</span>' : `<span class="stat-chip" style="color:${ready ? '#4ade80' : '#fbbf24'}" title="推荐战力 ${recPow}（当前 ${power}）">⚡ ${recPow}</span>
+            <span class="stat-chip" title="敌军 AI">🤖 <b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b></span>`}
+          </div>
+          ${hint ? `<div class="exp-hint">${hint}</div>` : ''}
+          <div class="cd-lore">${m.description}</div>
+          <div class="cd-loot">
+            <span class="stat-chip">👑 ${rew.crownGold}</span>
+            <span class="stat-chip">🪨 ${rew.stone}</span>
+            <span class="stat-chip">✨ ${rew.starEssence}</span>
+            <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}" title="首胜必得">🎁 ${RARITY_LABELS[rew.guaranteedRarity]}</span>
+          </div>
+          <button class="btn ${m === nextExp ? 'btn-primary pulse-cta' : ''} cd-go" data-launch-exp="${m.id}">
+            ${PROTAGONIST_CLASSES[pickedCls].badge} ${rec ? '再次出征' : '出征'}
+          </button>
+        </div>
+      </div>`;
+  }
+
   private renderCampaignTab(body: HTMLElement): void {
     const nextExp = EXPEDITION_MAPS.find((m) => !this.save.completedExpeditions[m.id]);
     const power = computeCitadelPower(this.save);
@@ -1155,48 +1233,7 @@ export class CitadelHubController {
               <span class="stat-chip" title="领地战力">⚡ ${power}</span>
             </span>
           </div>
-          <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
-            ${EXPEDITION_MAPS.map((m) => {
-              const rec = this.save.completedExpeditions[m.id];
-              const isNext = m === nextExp;
-              const rew = m.rewards!;
-              const readyColor = power >= (m.recommendedPower ?? 100) ? '#4ade80' : '#fbbf24';
-              return `
-                <div class="panel-card exp-card ${isNext || rec ? 'gold-border' : ''} ${isNext ? 'exp-next' : ''}" title="${m.description}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                    <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
-                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : isNext ? (m.isStoryTutorial ? '⭐ 推荐首战' : '⭐ 下一章') : ''}</span>
-                  </div>
-                  <div class="exp-body">
-                  <canvas class="map-thumb" data-map-preview="${m.id}" title="蓝：你 · 红：敌军 · 黄：金矿"></canvas>
-                  <div style="flex:1;min-width:0">
-                  <div class="exp-tags">
-                    <span class="exp-theme">${m.subtitle.split('·').pop()!.trim()}</span>
-                    ${m.isStoryTutorial ? '' : `<span class="stat-chip" style="color:${readyColor}" title="推荐战力 ${m.recommendedPower ?? 100}（当前 ${power}）">⚡ ${m.recommendedPower ?? 100}</span>
-                    <span class="stat-chip" title="敌军 AI">🤖 <b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b></span>`}
-                  </div>
-                  ${
-                    m.expeditionIndex === 2 && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
-                      ? '<div class="exp-hint">💡 建议先完成序章</div>'
-                      : this.save.completedExpeditions[EXPEDITION_MAPS[0].id] && !rec && power < (m.recommendedPower ?? 0)
-                        ? '<div class="exp-hint">💡 战力偏低 · 先强化领地与英雄</div>'
-                        : ''
-                  }
-                  <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
-                    <span class="stat-chip">👑 ${rew.crownGold}</span>
-                    <span class="stat-chip">🪨 ${rew.stone}</span>
-                    <span class="stat-chip">✨ ${rew.starEssence}</span>
-                    <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 ${RARITY_LABELS[rew.guaranteedRarity]}圣物</span>
-                  </div>
-                  </div>
-                  </div>
-                  <button class="btn ${isNext ? 'btn-primary pulse-cta' : ''}" style="width:100%" data-launch-exp="${m.id}">
-                    ${PROTAGONIST_CLASSES[pickedCls].badge} 出征
-                  </button>
-                </div>
-              `;
-            }).join('')}
-          </div>
+          {CAMP_MAP}
         </div>
 
         <div class="panel-card">
@@ -1239,7 +1276,7 @@ export class CitadelHubController {
           <button class="btn btn-ghost btn-sm" id="btn-reset-save">🗑️ 重置领地存档</button>
         </div>
       </div>
-    `.replace(
+    `.replace('{CAMP_MAP}', this.campaignMapHtml(nextExp, power, pickedCls)).replace(
       '{CLASS_CARDS}',
       (['paladin', 'blademaster', 'archmage'] as ProtagonistClassId[])
         .map((cid) => {
@@ -1275,6 +1312,14 @@ export class CitadelHubController {
       });
     });
 
+    body.querySelectorAll<HTMLElement>('[data-sel-exp]').forEach((el) =>
+      el.addEventListener('click', () => {
+        if (this.selectedExpId === el.dataset.selExp) return;
+        this.selectedExpId = el.dataset.selExp!;
+        this.sfx('select');
+        this.render();
+      })
+    );
     body.querySelectorAll<HTMLElement>('[data-sk-map]').forEach((el) =>
       el.addEventListener('click', () => {
         this.skirmishMapId = el.dataset.skMap!;
