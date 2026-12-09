@@ -1663,3 +1663,33 @@ kbd {
 .citadel-3d-labels {
   pointer-events: none;
 }
+
+/* Hero turntable on the 英雄 tab */
+.hero-showcase {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+.hero-stage {
+  flex: 0 0 190px;
+  height: 210px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: radial-gradient(ellipse at 50% 70%, #1e293b, #0b1222 70%);
+  position: relative;
+}
+.hero-stage-inner,
+.hero-stage-inner canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+.hero-head {
+  flex: 1;
+  min-width: 0;
+}

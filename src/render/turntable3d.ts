@@ -168,8 +168,13 @@ export class Showcase3DViewer {
       rig.selectionRing.visible = false;
       this.currentUnitRig = rig;
       this.stage.add(rig.root);
-      this.camera.position.set(0, 34, 86);
-      this.camera.lookAt(0, 20, 0);
+      // Frame the whole model: heroes and big monsters are much taller than a footman
+      const box = new THREE.Box3().setFromObject(rig.root);
+      const hgt = Math.max(20, box.max.y - Math.max(0, box.min.y));
+      const cy = Math.max(0, box.min.y) + hgt * 0.48;
+      const dist = Math.max(70, hgt * 2.75);
+      this.camera.position.set(0, cy + hgt * 0.42, dist);
+      this.camera.lookAt(0, cy, 0);
     } else {
       const rig = createBuildingRig3D(makeDummyBuilding(defId));
       rig.selectionRing.visible = false;
@@ -181,6 +186,9 @@ export class Showcase3DViewer {
   }
 
   private loop = (now: number): void => {
+    this.rafId = requestAnimationFrame(this.loop);
+    // A viewer kept alive across hub re-renders idles while it is detached
+    if (!this.canvas.isConnected) return;
     const t = now / 1000;
     const rect = this.canvas.parentElement?.getBoundingClientRect();
     if (rect && rect.width > 40 && rect.height > 40) {
@@ -221,7 +229,6 @@ export class Showcase3DViewer {
     }
 
     this.renderer.render(this.scene, this.camera);
-    this.rafId = requestAnimationFrame(this.loop);
   };
 
   dispose(): void {

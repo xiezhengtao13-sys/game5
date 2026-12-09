@@ -88,6 +88,9 @@ export class CitadelHubController {
   private citadel3dFailed = false;
   private lastTick = 0;
   private showcaseViewer: Showcase3DViewer | null = null;
+  /** Turntable of the selected hero on the 英雄 tab; kept across re-renders. */
+  private heroStage: { el: HTMLDivElement; viewer: Showcase3DViewer; heroId: string } | null = null;
+  private heroStageFailed = false;
   private showcaseModelKey = 'unit:paladin';
   private toastMessage = '';
   private toastTimer = 0;
@@ -159,6 +162,8 @@ export class CitadelHubController {
     this.showcaseViewer = null;
     this.citadel3d?.dispose();
     this.citadel3d = null;
+    this.heroStage?.viewer.dispose();
+    this.heroStage = null;
   }
 
   private sfx(event: Parameters<SfxCallback>[0], delayMs = 0): void {
@@ -630,13 +635,16 @@ export class CitadelHubController {
 
       <div class="grid-scroll" style="flex:1">
         <div class="panel-card gold-border">
+          <div class="hero-showcase">
+          <div class="hero-stage" id="hero-stage-slot"></div>
+          <div class="hero-head">
           <div class="panel-title">
             <span>👑 ${heroDef.name} · ${heroDef.title} (养成 Lv.${heroMeta.level})</span>
             <span style="color:#fbbf24">${'★'.repeat(heroMeta.rank)}${'☆'.repeat(5 - heroMeta.rank)}</span>
           </div>
           <p class="panel-desc">${heroDef.role}</p>
 
-          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+          <div style="display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-bottom:12px">
             <div style="display:flex;gap:6px;flex-wrap:wrap">
               <span class="stat-chip">❤️ 远征生命加成 +${(heroMeta.level - 1) * 22 + (heroMeta.rank - 1) * 55}</span>
               <span class="stat-chip">⚔️ 远征攻击加成 +${(heroMeta.level - 1) * 2 + (heroMeta.rank - 1) * 5}</span>
@@ -650,6 +658,8 @@ export class CitadelHubController {
                    </button>`
                 : `<span class="stat-chip" style="color:#fbbf24">🌟 已达五星满阶</span>`
             }
+          </div>
+          </div>
           </div>
 
           <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 技能</div>
@@ -712,6 +722,28 @@ export class CitadelHubController {
         </div>
       </div>
     `;
+
+    const stageSlot = body.querySelector('#hero-stage-slot');
+    if (stageSlot && !this.heroStageFailed) {
+      try {
+        if (!this.heroStage) {
+          const el = document.createElement('div');
+          el.className = 'hero-stage-inner';
+          const canvas = document.createElement('canvas');
+          el.appendChild(canvas);
+          const viewer = new Showcase3DViewer(canvas, heroMeta.heroId, 'unit');
+          this.heroStage = { el, viewer, heroId: heroMeta.heroId };
+          el.addEventListener('dblclick', () => viewer.triggerAttackDemo());
+        } else if (this.heroStage.heroId !== heroMeta.heroId) {
+          this.heroStage.viewer.setModel(heroMeta.heroId, 'unit');
+          this.heroStage.heroId = heroMeta.heroId;
+          this.heroStage.viewer.triggerAttackDemo();
+        }
+        stageSlot.appendChild(this.heroStage.el);
+      } catch {
+        this.heroStageFailed = true;
+      }
+    }
 
     body.querySelectorAll<HTMLElement>('[data-pick-hero]').forEach((el) => {
       el.addEventListener('click', () => {
