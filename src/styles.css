@@ -1827,3 +1827,77 @@ button.ao-chip:hover { border-color: #fbbf24; }
 .exp-card.exp-next {
   box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35), 0 8px 22px rgba(251, 191, 36, 0.12);
 }
+
+/* Research as three talent columns */
+.talent-tree {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+.talent-col { display: flex; flex-direction: column; gap: 10px; }
+.talent-branch {
+  font-weight: 800;
+  font-size: 14px;
+  color: #fde68a;
+  padding: 6px 10px;
+  border-bottom: 1px solid rgba(251, 191, 36, 0.35);
+}
+.talent {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.78);
+}
+.talent.learned { border-color: rgba(251, 191, 36, 0.55); }
+.talent.can { box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4), 0 0 16px rgba(251, 191, 36, 0.12); }
+.talent.locked { opacity: 0.7; }
+.talent-head { display: flex; align-items: center; gap: 8px; }
+.talent-icon { font-size: 22px; }
+.talent-name { font-weight: 800; font-size: 14px; color: #f1f5f9; }
+.talent-pips { display: flex; gap: 4px; }
+.talent-pips i {
+  width: 18px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(148, 163, 184, 0.25);
+}
+.talent-pips i.on { background: linear-gradient(90deg, #fbbf24, #f59e0b); }
+.talent-val { font-size: 12px; font-weight: 700; color: #4ade80; }
+.talent .btn { width: 100%; }
+.talent-max { font-size: 12px; color: #fbbf24; font-weight: 700; }
+
+/* Hero skills as compact tiles; the description is in the tooltip */
+.skill-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.skill-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 6px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(10, 14, 24, 0.75);
+  cursor: help;
+}
+.skill-tile.ult { border-color: rgba(249, 115, 22, 0.6); background: rgba(67, 20, 7, 0.45); }
+.skill-key {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  font: 700 10.5px/1 var(--font-ui);
+  color: #fde68a;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.45);
+}
+.skill-icon { font-size: 24px; }
+.skill-name { font-size: 12px; font-weight: 700; color: #f1f5f9; text-align: center; }

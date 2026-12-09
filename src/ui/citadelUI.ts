@@ -671,7 +671,7 @@ export class CitadelHubController {
             const hd = UNITS[id];
             const active = id === this.selectedHeroId;
             return `
-              <button class="panel-card ${active ? 'gold-border' : ''}" style="text-align:left;cursor:pointer" data-pick-hero="${id}">
+              <button class="panel-card ${active ? 'gold-border' : ''}" style="text-align:left;cursor:pointer" data-pick-hero="${id}" title="${hd.role}">
                 <div style="display:flex;justify-content:space-between;align-items:center">
                   <span style="font-weight:800;font-size:14px;color:${active ? '#fde047' : '#f1f5f9'}">${hd.name} · ${hd.title}</span>
                   <span class="stat-chip">${hd.faction === 'human' ? '人族' : '兽族'}</span>
@@ -679,7 +679,6 @@ export class CitadelHubController {
                 <div style="font-size:12px;color:#fbbf24;margin-top:4px">
                   ${'★'.repeat(hm.rank)}${'☆'.repeat(5 - hm.rank)} · 养成 Lv.${hm.level}
                 </div>
-                <div style="font-size:11px;color:#94a3b8;margin-top:3px">${hd.role}</div>
               </button>
             `;
           })
@@ -717,15 +716,15 @@ export class CitadelHubController {
           </div>
           </div>
 
-          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 技能</div>
-          <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px">
+          <div class="skill-row">
             ${(heroDef.abilities ?? [])
               .map((abId) => {
                 const ab = ABILITIES[abId];
                 return `
-                  <div class="panel-card" style="padding:9px;background:rgba(10,14,24,0.75)">
-                    <div style="font-weight:700;font-size:12.5px;color:#fde68a">${ab.icon} [${ab.hotkey}] ${ab.name} ${ab.isUltimate ? '<span style="color:#f97316">(终极技)</span>' : ''}</div>
-                    <div style="font-size:11.5px;color:#94a3b8;margin-top:3px">${ab.description}</div>
+                  <div class="skill-tile ${ab.isUltimate ? 'ult' : ''}" title="${ab.name}：${ab.description}">
+                    <span class="skill-key">${ab.hotkey}</span>
+                    <span class="skill-icon">${ab.icon}</span>
+                    <span class="skill-name">${ab.name}</span>
                   </div>
                 `;
               })
@@ -981,38 +980,42 @@ export class CitadelHubController {
           ${acadLv > 0 ? '' : `<button class="btn btn-primary pulse-cta" data-goto-plot="academy">🏗️ 去领地建造研究院</button>`}
         </div>
 
-        <div class="grid-3" style="display:grid;gap:12px">
-          ${CITADEL_TALENTS.map((t) => {
-            const cur = this.save.talents[t.id] ?? 0;
-            const isMax = cur >= t.maxLevel;
-            const unlocked = acadLv >= t.requireAcademyLevel;
-            const gCost = isMax ? 0 : t.costGold[cur];
-            const eCost = isMax ? 0 : t.costEssence[cur];
-            const canBuy = unlocked && !isMax && this.save.crownGold >= gCost && this.save.starEssence >= eCost;
-            const branchLabel = t.branch === 'economy' ? '经济系' : t.branch === 'military' ? '军团系' : '英雄系';
-
-            return `
-              <div class="panel-card ${cur > 0 ? 'gold-border' : ''}">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                  <span style="font-weight:800;font-size:14px;color:#fde68a">${t.icon} ${t.name}</span>
-                  <span class="stat-chip">${branchLabel} · ${cur}/${t.maxLevel}</span>
-                </div>
-                <p class="panel-desc" style="margin-bottom:8px">${t.description}</p>
-                <div style="font-size:12.5px;color:#4ade80;font-weight:700;margin-bottom:10px">
-                  当前加成：+${cur * t.valuePerLevel}${t.unitLabel}
-                </div>
-                ${
-                  isMax
-                    ? `<div class="stat-chip" style="color:#fbbf24">🌟 已研习满级</div>`
-                    : !unlocked
-                      ? `<button class="btn btn-ghost btn-sm" style="width:100%" data-goto-plot="academy" title="前往领地升级研究院">🔒 需研究院 Lv.${t.requireAcademyLevel} →</button>`
-                      : `<button class="btn btn-sm" style="width:100%" data-upgrade-talent="${t.id}" ${!canBuy ? 'disabled' : ''}>
-                           ⬆️ 研习 Lv.${cur + 1} (👑${gCost} / ✨${eCost})
-                         </button>`
-                }
-              </div>
-            `;
-          }).join('')}
+        <div class="talent-tree">
+          ${(['economy', 'military', 'hero'] as const)
+            .map((branch) => {
+              const head = branch === 'economy' ? '⛏️ 经济' : branch === 'military' ? '⚔️ 军团' : '👑 英雄';
+              const cards = CITADEL_TALENTS.filter((t) => t.branch === branch)
+                .map((t) => {
+                  const cur = this.save.talents[t.id] ?? 0;
+                  const isMax = cur >= t.maxLevel;
+                  const unlocked = acadLv >= t.requireAcademyLevel;
+                  const gCost = isMax ? 0 : t.costGold[cur];
+                  const eCost = isMax ? 0 : t.costEssence[cur];
+                  const canBuy = unlocked && !isMax && this.save.crownGold >= gCost && this.save.starEssence >= eCost;
+                  const pips = Array.from({ length: t.maxLevel }, (_, i) => `<i class="${i < cur ? 'on' : ''}"></i>`).join('');
+                  return `
+                    <div class="talent ${cur > 0 ? 'learned' : ''} ${canBuy ? 'can' : ''} ${unlocked ? '' : 'locked'}" title="${t.description}">
+                      <div class="talent-head">
+                        <span class="talent-icon">${t.icon}</span>
+                        <span class="talent-name">${t.name}</span>
+                      </div>
+                      <div class="talent-pips">${pips}</div>
+                      <div class="talent-val">${cur > 0 ? `+${cur * t.valuePerLevel}${t.unitLabel}` : `每级 +${t.valuePerLevel}${t.unitLabel}`}</div>
+                      ${
+                        isMax
+                          ? `<div class="talent-max">🌟 满级</div>`
+                          : !unlocked
+                            ? `<button class="btn btn-ghost btn-sm" data-goto-plot="academy" title="前往领地升级研究院">🔒 研究院 Lv.${t.requireAcademyLevel}</button>`
+                            : `<button class="btn btn-sm ${canBuy ? 'btn-primary' : ''}" data-upgrade-talent="${t.id}" ${!canBuy ? 'disabled' : ''}>
+                                 ⬆️ 👑${gCost} ✨${eCost}
+                               </button>`
+                      }
+                    </div>`;
+                })
+                .join('');
+              return `<div class="talent-col"><div class="talent-branch">${head}</div>${cards}</div>`;
+            })
+            .join('')}
         </div>
       </div>
     `;
