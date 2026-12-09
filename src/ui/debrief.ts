@@ -44,7 +44,7 @@ export function debriefTips(d: DebriefInput): string[] {
   const { you, foe } = d;
 
   if (d.isStory) {
-    if (d.victory) return ['序章完成！回到圣域用战利品强化英雄，然后挑战远征第一章或遭遇战。'];
+    if (d.victory) return ['序章完成！回领地用战利品强化英雄，再挑战第二章或遭遇战。'];
     if (d.defeatReason === 'hero_died') {
       return [
         '主角血量低于三成时立刻撤到后方，让步兵顶在前面——英雄活着才能翻盘。',
@@ -65,7 +65,7 @@ export function debriefTips(d: DebriefInput): string[] {
             : '你已战胜最高难度的对手。试试更快获胜，或换一个阵营挑战自己。'
       );
     } else {
-      tips.push('回到圣域用战利品升级建筑与英雄，下一章的敌人会更强。');
+      tips.push('回领地用战利品升级建筑与英雄，下一章的敌人更强。');
     }
     if (you.unitsLost > you.enemiesKilled) tips.push('这局损失比击杀多：交战前先集结部队，别让士兵一个个送上去。');
     return tips;

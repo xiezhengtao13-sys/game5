@@ -3066,7 +3066,7 @@ export class RTSGame {
               if (killerTeam === 0 && !this.capWarningShown) {
                 this.capWarningShown = true;
                 this.pushAlert(
-                  `英雄已达等级上限 ${cappedHero.heroLevelCap}（可在圣域突破）`,
+                  `英雄已达等级上限 ${cappedHero.heroLevelCap}（在领地突破）`,
                   '#38bdf8',
                   cappedHero.x,
                   cappedHero.y

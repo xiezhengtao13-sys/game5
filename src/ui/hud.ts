@@ -1956,7 +1956,7 @@ export class RTSBattleController {
             guideKey: 'upgrade',
             disabled: selBuilding.queue.length > 0 || !!capped,
             tooltipTitle: `升级至 ${nextB.name}`,
-            tooltipBody: capped ? '当前局外科技上限为二本，请先在圣域升级【领主堡】突破三本上限！' : nextB.description,
+            tooltipBody: capped ? '🔒 科技上限二本——在领地升级领主堡解锁三本' : nextB.description,
             onClick: () => this.game.issueUpgradeTownHall(selBuilding.id),
           });
         }
@@ -2135,7 +2135,7 @@ export class RTSBattleController {
         <button class="menu-btn" data-menu="main">← 取消</button>`;
     } else {
       body = `
-        <p class="menu-note">放弃后本局不计胜负、不获得奖励，直接返回圣域。确定吗？</p>
+        <p class="menu-note">放弃后本局不计胜负、没有奖励。确定吗？</p>
         <button class="menu-btn danger" data-menu="do-quit">🏳️ 确定放弃</button>
         <button class="menu-btn" data-menu="main">← 取消</button>`;
     }
@@ -2322,7 +2322,7 @@ export class RTSBattleController {
           ${
             r
               ? `<div class="panel-card gold-border" style="margin-bottom:14px">
-                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">🎁 圣域战利品（回到主城后可用于强化建筑与英雄）</div>
+                   <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:8px">🎁 战利品</div>
                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:${loot ? '10px' : '0'}">
                      <span class="res-pill gold">👑 +${r.crownGold} 金币</span>
                      <span class="res-pill stone">🪨 +${r.stone} 石材</span>
@@ -2344,7 +2344,7 @@ export class RTSBattleController {
 
           <div style="display:flex;justify-content:center;gap:12px">
             <button class="btn btn-primary" id="btn-retry-match">🔄 再战一次</button>
-            <button class="btn" id="btn-back-citadel">🏰 返回圣域</button>
+            <button class="btn" id="btn-back-citadel">🏰 返回领地</button>
           </div>
         </div>
       </div>
