@@ -1612,3 +1612,5 @@ kbd {
   text-overflow: ellipsis;
   max-width: 100%;
 }
+.exp-card { display: flex; flex-direction: column; }
+.exp-card > button[data-launch-exp] { margin-top: auto; }

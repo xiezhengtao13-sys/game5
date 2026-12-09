@@ -123,8 +123,8 @@ export class CitadelHubController {
       <div class="modal-backdrop menu-backdrop">
         <div class="game-menu">
           <div class="menu-title">⚙️ 设置</div>
-          <div class="menu-sub">设置会自动保存，也可在对局中按 Esc 打开菜单修改</div>
           ${settingsPanelHtml(this.settings)}
+          <button class="menu-btn" data-open-models>🗿 3D 模型工坊</button>
           <button class="menu-btn primary" data-close>完成</button>
         </div>
       </div>`;
@@ -132,6 +132,11 @@ export class CitadelHubController {
     bindSettingsPanel(layer, this.onSettingsChange, () => this.openSettings());
     const close = () => layer.remove();
     layer.querySelector('[data-close]')?.addEventListener('click', close);
+    layer.querySelector('[data-open-models]')?.addEventListener('click', () => {
+      close();
+      this.activeTab = 'models3d';
+      this.render();
+    });
     layer.querySelector('.menu-backdrop')?.addEventListener('click', (e) => {
       if (e.target === e.currentTarget) close();
     });
@@ -206,8 +211,8 @@ export class CitadelHubController {
           <div class="brand-group">
             <div class="brand-emblem">👑</div>
             <div>
-              <div class="brand-title">王权纪元：圣域争霸 <span style="font-size:12px;color:#94a3b8;font-weight:500">Crownfall RTS</span></div>
-              <div class="brand-sub">英雄微操 RTS × 持久圣域城建养成</div>
+              <div class="brand-title">王权纪元：圣域争霸</div>
+              <div class="brand-sub">Crownfall RTS</div>
             </div>
           </div>
 
@@ -217,28 +222,26 @@ export class CitadelHubController {
             <div class="res-pill stone" title="城建石材：用于建造和升级圣域主城建筑">🪨 ${this.save.stone}</div>
             <div class="res-pill essence" title="星辉精粹：用于锻造、强化神装、英雄升星与王国科技">✨ ${this.save.starEssence}</div>
             <button class="btn btn-emerald btn-sm" id="btn-claim-tax" ${pendingTax.gold <= 0 ? 'disabled' : ''}>
-              💰 征收领地税${pendingTax.gold > 0 ? ` (+${pendingTax.gold}金/${pendingTax.stone}石)` : ' (积蓄中)'}
+              💰 ${pendingTax.gold > 0 ? `收税 +${pendingTax.gold}` : '税收积蓄中'}
             </button>
             <button class="btn btn-ghost btn-sm" id="btn-hub-mute" title="静音 / 取消静音">${this.isMuted() ? '🔇' : '🔊'}</button>
-            <button class="btn btn-ghost btn-sm" id="btn-hub-settings" title="音量、镜头与新手提示">⚙️ 设置</button>
+            <button class="btn btn-ghost btn-sm" id="btn-hub-settings" title="设置">⚙️</button>
           </div>
         </div>
 
         <div class="citadel-nav">
           <div class="nav-tabs">
-            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel">🏰 圣域城建</button>
-            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英灵养成</button>
-            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 皇家锻造坊</button>
-            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 奥术研究院</button>
-            <button class="nav-tab ${this.activeTab === 'models3d' ? 'active' : ''}" data-tab="models3d">🗿 3D模型工坊</button>
-            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 远征与遭遇战</button>
+            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 出征</button>
+            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel">🏰 领地</button>
+            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英雄</button>
+            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 锻造</button>
+            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 研究</button>
           </div>
 
           <div class="faction-toggle">
-            <span style="font-size:12px;color:#94a3b8">主战阵营：</span>
             <button class="faction-btn human ${this.save.selectedFaction === 'human' ? 'active' : ''}" data-pick-faction="human">🛡️ 圣光人族</button>
             <button class="faction-btn orc ${this.save.selectedFaction === 'orc' ? 'active' : ''}" data-pick-faction="orc">🪓 血斧兽族</button>
-            <button class="btn btn-primary btn-sm" id="btn-quick-start">⚔️ 开始序章：晨曦城之战</button>
+            <button class="btn btn-primary btn-sm" id="btn-quick-start" title="开始序章：灰烬起兵">▶ 序章</button>
           </div>
         </div>
 
@@ -434,7 +437,7 @@ export class CitadelHubController {
     body.innerHTML = `
       <div class="citadel-canvas-wrap">
         <canvas id="citadel-map-canvas"></canvas>
-        <div class="citadel-canvas-hint">✨ 点击领地沙盘上的任意建筑或空地地块，建造并升级你的永久王权圣域</div>
+        <div class="citadel-canvas-hint">✨ 点击地块建造或升级</div>
       </div>
 
       <div class="citadel-side">
@@ -447,16 +450,15 @@ export class CitadelHubController {
           <p class="panel-desc">${def.description}</p>
 
           <div class="panel-card" style="background:rgba(10,14,24,0.75);margin-bottom:10px;padding:10px">
-            <div style="font-size:12px;color:#94a3b8;margin-bottom:4px">当前效果：</div>
             <div style="font-size:13px;font-weight:700;color:${st.built ? '#4ade80' : '#94a3b8'}">
-              ${st.built ? def.effectSummary(st.level) : '尚未建造（建造后立即激活领地加成）'}
+              ${st.built ? def.effectSummary(st.level) : '未建造'}
             </div>
             ${
               !isMax
                 ? `<div style="font-size:12px;color:#fde68a;margin-top:8px">
-                     下一级 (Lv.${nextLv})：<b>${def.effectSummary(nextLv)}</b>
+                     ⬆️ Lv.${nextLv}：<b>${def.effectSummary(nextLv)}</b>
                    </div>`
-                : `<div style="font-size:12px;color:#fbbf24;margin-top:8px">🌟 已升至最高殿堂等级！</div>`
+                : `<div style="font-size:12px;color:#fbbf24;margin-top:8px">🌟 已满级</div>`
             }
           </div>
 
@@ -475,7 +477,7 @@ export class CitadelHubController {
         </div>
 
         <div class="panel-card">
-          <div class="panel-title" style="font-size:14px">📜 圣域领地建筑总览</div>
+          <div class="panel-title" style="font-size:14px">📜 建筑</div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:6px">
             ${CITADEL_BUILDING_LIST.map((id) => {
               const bDef = CITADEL_BUILDINGS[id];
@@ -490,7 +492,7 @@ export class CitadelHubController {
         </div>
 
         <div class="panel-card">
-          <div class="panel-title" style="font-size:14px">🔓 局外成长已解锁的局内上限</div>
+          <div class="panel-title" style="font-size:14px">🔓 对局上限</div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             <span class="stat-chip" style="border-color:#facc15;color:#fef08a">👑 英雄等级上限 Lv.${bonuses.caps.heroLevelCap}/10</span>
             <span class="stat-chip" style="border-color:#38bdf8;color:#7dd3fc">✨ 技能阶数上限 Lv.${bonuses.caps.skillRankCap}/3</span>
@@ -603,7 +605,7 @@ export class CitadelHubController {
             }
           </div>
 
-          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 四大标志性技能：</div>
+          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 技能</div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px">
             ${(heroDef.abilities ?? [])
               .map((abId) => {
@@ -618,7 +620,7 @@ export class CitadelHubController {
               .join('')}
           </div>
 
-          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">🛡️ 传世圣物装备槽（远征自动携带入战！）：</div>
+          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">🛡️ 装备 <span style="font-weight:400;color:#94a3b8;font-size:11.5px">· 出征自动携带</span></div>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
             ${(['weapon', 'armor', 'accessory'] as const)
               .map((slot) => {
@@ -641,10 +643,10 @@ export class CitadelHubController {
         </div>
 
         <div class="panel-card">
-          <div class="panel-title" style="font-size:14px">🎒 闲置装备库（点击为 ${heroDef.name} 穿戴）</div>
+          <div class="panel-title" style="font-size:14px"><span>🎒 背包 <span style="font-weight:400;color:#94a3b8;font-size:11.5px">· 点击穿戴</span></span></div>
           ${
             unequipped.length === 0
-              ? `<div style="font-size:12.5px;color:#94a3b8">暂无闲置装备。请前往【皇家锻造坊】锻造或通过【远征战役】赢取传世神装！</div>`
+              ? `<div style="font-size:12.5px;color:#94a3b8">空空如也 · 锻造或出征获得</div>`
               : `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">
                    ${unequipped
                      .map((g) => {
@@ -722,12 +724,12 @@ export class CitadelHubController {
       <div class="grid-scroll" style="width:100%">
         <div class="panel-card gold-border" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
           <div>
-            <div class="panel-title">⚒️ 皇家锻造坊 ${forgeBuilt ? `Lv.${forgeLv}` : '(尚未建造)'}</div>
+            <div class="panel-title">⚒️ 锻造坊 ${forgeBuilt ? `Lv.${forgeLv}` : ''}</div>
             <div class="panel-desc" style="margin:0">
               ${
                 forgeBuilt
-                  ? `使用王冠金币与星辉精粹锻造传奇神装，支持强化至 +${forgeLv}（随锻造坊升级解锁更高强化上限与史诗/传说出率）！`
-                  : '请先在【圣域城建】沙盘上建造「皇家锻造坊」以开启装备锻造与强化功能！'
+                  ? `强化上限 +${forgeLv} · 升级锻造坊提高上限与稀有出率`
+                  : '🔒 先在「领地」建造锻造坊'
               }
             </div>
           </div>
@@ -827,12 +829,12 @@ export class CitadelHubController {
     body.innerHTML = `
       <div class="grid-scroll" style="width:100%">
         <div class="panel-card gold-border">
-          <div class="panel-title">📘 奥术研究院 · 永恒王国科技树 ${acadLv > 0 ? `(Lv.${acadLv})` : '(未建造)'}</div>
+          <div class="panel-title">📘 研究院 ${acadLv > 0 ? `Lv.${acadLv}` : ''}</div>
           <div class="panel-desc" style="margin:0">
             ${
               acadLv > 0
-                ? '研习永久生效的王国天赋，全面加强你在远征战役中的经济采集、军团素质与英雄成长！'
-                : '请先在【圣域城建】沙盘上建造「奥术研究院」以解锁永久科技研习！'
+                ? '永久强化经济、军团与英雄'
+                : '🔒 先在「领地」建造研究院'
             }
           </div>
         </div>
@@ -903,10 +905,9 @@ export class CitadelHubController {
       <div class="grid-scroll" style="width:100%">
         <div class="panel-card gold-border">
           <div class="panel-title">
-            <span>👑 选择你的乱世主角职业（局内主角死亡即失败 · 局外成长解锁上限！）</span>
-            <span class="stat-chip" style="color:#fde047">当前解锁上限：英雄 Lv.${caps.heroLevelCap} · 人口 ${caps.armySupplyCap} · ${caps.techTierCap}本</span>
+            <span>👑 主角</span>
+            <span class="stat-chip" style="color:#fde047" title="领地成长解锁的对局上限：英雄等级 · 人口 · 科技">🔓 Lv.${caps.heroLevelCap} · 🍗${caps.armySupplyCap} · ${caps.techTierCap}本</span>
           </div>
-          <p class="panel-desc" style="margin-bottom:10px">在帝国崩解的乱世，你将化身一位传奇英雄从流亡军帐起兵：招募不参与战斗的后勤工人与精锐战士，左键框选编队、右键框选集火，抢夺第一座金矿基地，最终攻陷晨曦旧城作为自己的大本营！</p>
           <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px">
             {CLASS_CARDS}
           </div>
@@ -914,13 +915,13 @@ export class CitadelHubController {
 
         <div class="panel-card">
           <div class="panel-title">
-            <span>🛡️ 乱世建国远征战役（首章为完整新手引导：有限分区守军 · 夺基地 · 攻陷晨曦城！）</span>
+            <span>🗺️ 远征战役</span>
             <span style="display:flex;gap:8px;align-items:center">
               <span class="seg-toggle" title="轻松：敌军 AI 降低一档，奖励相应减少约 25%">
                 <button class="${this.expeditionRelaxed ? 'active' : ''}" data-exp-mode="relaxed">🌱 轻松</button>
                 <button class="${this.expeditionRelaxed ? '' : 'active'}" data-exp-mode="standard">⚔️ 标准</button>
               </span>
-              <span class="stat-chip">领地战力：⚡ ${power}</span>
+              <span class="stat-chip" title="领地战力">⚡ ${power}</span>
             </span>
           </div>
           <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
@@ -929,7 +930,7 @@ export class CitadelHubController {
               const rew = m.rewards!;
               const readyColor = power >= (m.recommendedPower ?? 100) ? '#4ade80' : '#fbbf24';
               return `
-                <div class="panel-card ${m.isStoryTutorial || rec ? 'gold-border' : ''}">
+                <div class="panel-card exp-card ${m.isStoryTutorial || rec ? 'gold-border' : ''}" title="${m.description}">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
                     <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
                     <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : m.isStoryTutorial ? '⭐ 推荐首战' : '未通关'}</span>
@@ -938,13 +939,12 @@ export class CitadelHubController {
                     ${m.subtitle}${m.isStoryTutorial ? '' : ` · 敌军 AI：<b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b>`}
                   </div>
                   ${
-                    !m.isStoryTutorial && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
-                      ? '<div class="exp-hint">💡 建议先完成序章，熟悉操作后再来挑战</div>'
-                      : !rec && power < (m.recommendedPower ?? 0)
-                        ? '<div class="exp-hint">💡 战力低于推荐值：可先在「圣域城建」「英灵养成」中强化</div>'
+                    m.expeditionIndex === 2 && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
+                      ? '<div class="exp-hint">💡 建议先完成序章</div>'
+                      : this.save.completedExpeditions[EXPEDITION_MAPS[0].id] && !rec && power < (m.recommendedPower ?? 0)
+                        ? '<div class="exp-hint">💡 战力偏低：可先强化领地与英雄</div>'
                         : ''
                   }
-                  <p class="panel-desc">${m.description}</p>
                   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
                     <span class="stat-chip">👑 ${rew.crownGold}</span>
                     <span class="stat-chip">🪨 ${rew.stone}</span>
@@ -952,7 +952,7 @@ export class CitadelHubController {
                     <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 必掉${RARITY_LABELS[rew.guaranteedRarity]}圣物</span>
                   </div>
                   <button class="btn ${m.isStoryTutorial ? 'btn-primary' : ''}" style="width:100%" data-launch-exp="${m.id}">
-                    ⚔️ 扮演【${PROTAGONIST_CLASSES[pickedCls].name}】出征此章
+                    ${PROTAGONIST_CLASSES[pickedCls].badge} 出征
                   </button>
                 </div>
               `;
@@ -962,8 +962,8 @@ export class CitadelHubController {
 
         <div class="panel-card">
           <div class="panel-title">
-            <span>⚔️ 经典遭遇战（公平纯竞技 · 3D 全地图对决）</span>
-            <span class="stat-chip">胜场：${this.save.skirmishWins}</span>
+            <span>⚔️ 遭遇战</span>
+            <span class="stat-chip" title="遭遇战胜场">🏆 ${this.save.skirmishWins}</span>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
             <label style="font-size:12.5px">地图：
@@ -984,7 +984,7 @@ export class CitadelHubController {
                 <option value="hard" ${this.skirmishDiff === 'hard' ? 'selected' : ''}>困难</option>
               </select>
             </label>
-            <button class="btn" id="btn-start-skirmish">🎮 开始经典遭遇战 (${fName})</button>
+            <button class="btn" id="btn-start-skirmish" title="以${fName}出战">🎮 开始</button>
           </div>
           <div id="sk-diff-note" class="sk-diff-note">${SKIRMISH_DIFF_NOTES[this.skirmishDiff]}</div>
         </div>
@@ -1001,13 +1001,12 @@ export class CitadelHubController {
           const active = cid === pickedCls;
           const hm = this.save.heroes[cid];
           return `
-            <button class="panel-card ${active ? 'gold-border' : ''}" data-pick-class="${cid}" style="text-align:left;cursor:pointer;background:${active ? 'rgba(180,83,9,0.2)' : 'rgba(15,23,42,0.75)'}">
+            <button class="panel-card ${active ? 'gold-border' : ''}" data-pick-class="${cid}" title="${c.playstyle}" style="text-align:left;cursor:pointer;background:${active ? 'rgba(180,83,9,0.2)' : 'rgba(15,23,42,0.75)'}">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
                 <span style="font-size:15px;font-weight:900;color:${active ? '#fde047' : '#f1f5f9'}">${c.badge} ${c.name}</span>
-                <span class="stat-chip" style="color:${active ? '#4ade80' : '#94a3b8'}">${active ? '✓ 已选主角' : `Lv.${hm?.level ?? 1}`}</span>
+                <span class="stat-chip" style="color:${active ? '#4ade80' : '#94a3b8'}">${active ? '✓' : ''} Lv.${hm?.level ?? 1}</span>
               </div>
               <div style="font-size:11.5px;color:#7dd3fc;margin-bottom:5px">${c.title} · ${c.archetype}</div>
-              <div style="font-size:11.5px;color:#cbd5e1;line-height:1.45;margin-bottom:6px">${c.playstyle}</div>
               <div style="display:flex;gap:4px;flex-wrap:wrap">
                 ${c.skillsPreview.map((s) => `<span class="stat-chip" style="font-size:10.5px">${s}</span>`).join('')}
               </div>
