@@ -57,7 +57,8 @@ export class RTSBattleController {
   private tooltipEl!: HTMLElement;
   private modalEl!: HTMLElement;
 
-  private cam: Camera3DState = { targetX: 400, targetY: 400, zoom: 1.0, viewW: 1280, viewH: 720 };
+  private cam: Camera3DState = { targetX: 400, targetY: 400, zoom: 0.9, viewW: 1280, viewH: 720 };
+  private zoomTarget = 0.9;
   private keysDown = new Set<string>();
   private mouseScreen = { x: 0, y: 0 };
   private mouseWorld = { x: 0, y: 0 };
@@ -111,6 +112,8 @@ export class RTSBattleController {
       this.game.paused = true;
     }
     this.mountDOM();
+    // Debug handle for automated playtesting from the browser console
+    (window as unknown as { __crownfall?: unknown }).__crownfall = { game, ctrl: this };
     this.centerCameraOnHeroOrBase();
     this.bindEvents();
     this.lastFrameTime = performance.now();
@@ -528,8 +531,8 @@ export class RTSBattleController {
 
   private onCanvasWheel = (e: WheelEvent): void => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.1 : 0.91;
-    this.cam.zoom = Math.max(0.68, Math.min(1.5, this.cam.zoom * factor));
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    this.zoomTarget = Math.max(0.5, Math.min(1.6, this.zoomTarget * factor));
   };
 
   private onMinimapMouseDown = (e: MouseEvent): void => {
@@ -772,6 +775,7 @@ export class RTSBattleController {
     const rawDt = Math.min(0.05, (now - this.lastFrameTime) / 1000);
     this.lastFrameTime = now;
 
+    this.cam.zoom += (this.zoomTarget - this.cam.zoom) * Math.min(1, rawDt * 12);
     this.updateCameraPan(rawDt);
     this.game.step(rawDt);
 

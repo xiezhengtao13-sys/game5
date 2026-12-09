@@ -4,7 +4,9 @@ import { BUILDINGS } from '../data/factions';
 import { getUnitDef } from '../engine/combat';
 import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
+import { FowField, fowUniforms, patchObjectFow } from './fow3d';
 import { glbRegistry } from './gltfRegistry';
+import { Terrain3D } from './terrain3d';
 import {
   createBoulderMesh3D,
   createBridge3D,
@@ -37,11 +39,9 @@ export class RTSRenderer3D {
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
 
-  private terrainCanvas: HTMLCanvasElement;
-  private terrainTex: THREE.CanvasTexture | null = null;
-  private fogCanvas: HTMLCanvasElement;
-  private fogCtx: CanvasRenderingContext2D;
-  private fogTex: THREE.CanvasTexture | null = null;
+  private terrain: Terrain3D | null = null;
+  private fowField: FowField | null = null;
+  private lastFrameMs = 0;
 
   private unitRigs = new Map<string, UnitRig3D>();
   private buildingRigs = new Map<string, { defId: string; rig: BuildingRig3D }>();
@@ -49,7 +49,6 @@ export class RTSRenderer3D {
   private lootMeshes = new Map<string, THREE.Group>();
   private projectileMeshes = new Map<string, THREE.Mesh>();
   private areaMeshes = new Map<string, THREE.Group>();
-  private waterMeshes: THREE.Mesh[] = [];
   private envPropsGroup = new THREE.Group();
 
   private buildGhostMesh: THREE.Mesh;
@@ -68,20 +67,22 @@ export class RTSRenderer3D {
     this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.webgl.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.webgl.shadowMap.enabled = true;
-    this.webgl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.webgl.shadowMap.type = THREE.PCFShadowMap;
     this.webgl.toneMapping = THREE.ACESFilmicToneMapping;
-    this.webgl.toneMappingExposure = 1.12;
+    this.webgl.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0c1322);
+    // Soft atmospheric haze: distant border hills fade into a warm sky tone
+    this.scene.background = new THREE.Color(0x9fb4c4);
+    this.scene.fog = new THREE.Fog(0x9fb4c4, 1500, 3600);
 
-    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 25, 4500);
+    this.camera = new THREE.PerspectiveCamera(40, 16 / 9, 25, 5200);
 
-    // Rich Warcraft-III golden afternoon lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x3b4d36, 0.85);
+    // Warm late-afternoon key light + sky/ground bounce
+    const hemi = new THREE.HemisphereLight(0xd6e6f5, 0x4a4a2e, 0.95);
     this.scene.add(hemi);
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5db, 1.45);
+    this.sunLight = new THREE.DirectionalLight(0xffecc8, 1.85);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
     this.sunLight.shadow.mapSize.height = 2048;
@@ -92,18 +93,16 @@ export class RTSRenderer3D {
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.6;
+    this.sunLight.shadow.radius = 2.5;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
     // Subtle cool rim fill light for dramatic silhouettes
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.35);
+    const rim = new THREE.DirectionalLight(0x8fb8ff, 0.42);
     rim.position.set(-400, 320, -450);
     this.scene.add(rim);
-
-    this.terrainCanvas = document.createElement('canvas');
-    this.fogCanvas = document.createElement('canvas');
-    this.fogCtx = this.fogCanvas.getContext('2d')!;
 
     // Reusable build placement ghost
     this.buildGhostMesh = new THREE.Mesh(
@@ -171,13 +170,27 @@ export class RTSRenderer3D {
   }
 
   updateCamera(cam: Camera3DState): void {
-    const dist = 540 / cam.zoom;
-    this.camera.position.set(cam.targetX, dist * 0.88, cam.targetY + dist * 0.66);
-    this.camera.lookAt(cam.targetX, 0, cam.targetY);
+    const dist = 600 / cam.zoom;
+    // Zoomed out = steeper strategic view, zoomed in = lower cinematic angle
+    const zt = THREE.MathUtils.clamp((cam.zoom - 0.5) / 1.1, 0, 1);
+    const pitch = THREE.MathUtils.lerp(1.0, 0.8, zt);
+    const lookY = this.groundY(cam.targetX, cam.targetY) * 0.5;
+    this.camera.position.set(cam.targetX, lookY + dist * Math.sin(pitch), cam.targetY + dist * Math.cos(pitch));
+    this.camera.lookAt(cam.targetX, lookY, cam.targetY);
     this.camera.updateMatrixWorld();
 
-    // Keep shadow frustum centered around active viewport
-    this.sunLight.position.set(cam.targetX + 360, 620, cam.targetY + 260);
+    // Keep shadow frustum centered on (and sized to) the active viewport
+    const d = THREE.MathUtils.clamp(dist * 1.15, 620, 1500);
+    const sc = this.sunLight.shadow.camera;
+    if (Math.abs(sc.right - d) > d * 0.04) {
+      sc.left = -d;
+      sc.right = d;
+      sc.top = d;
+      sc.bottom = -d;
+      sc.far = 2600;
+      sc.updateProjectionMatrix();
+    }
+    this.sunLight.position.set(cam.targetX + 420, 720, cam.targetY + 300);
     this.sunLight.target.position.set(cam.targetX, 0, cam.targetY);
     this.sunLight.target.updateMatrixWorld();
   }
@@ -185,15 +198,23 @@ export class RTSRenderer3D {
   screenToWorld(sx: number, sy: number, fullW: number, fullH: number): { x: number; y: number } {
     this.tmpVec2.set((sx / fullW) * 2 - 1, -(sy / fullH) * 2 + 1);
     this.raycaster.setFromCamera(this.tmpVec2, this.camera);
-    const hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpVec3);
-    if (hit) {
-      return { x: hit.x, y: hit.z };
+    this.groundPlane.constant = 0;
+    let hit = this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpVec3);
+    if (!hit) return { x: 0, y: 0 };
+    // Refine the pick against the gently rolling terrain (two fixed-point iterations)
+    for (let i = 0; i < 2 && this.terrain; i++) {
+      const h = this.terrain.groundHeightAt(hit.x, hit.z);
+      this.groundPlane.constant = -h;
+      const next = this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpVec3);
+      if (!next) break;
+      hit = next;
     }
-    return { x: 0, y: 0 };
+    this.groundPlane.constant = 0;
+    return { x: hit.x, y: hit.z };
   }
 
   worldToScreen(wx: number, wy: number, height: number, fullW: number, fullH: number): { x: number; y: number; visible: boolean } {
-    this.tmpVec3.set(wx, height, wy);
+    this.tmpVec3.set(wx, height + this.groundY(wx, wy), wy);
     this.tmpVec3.project(this.camera);
     return {
       x: (this.tmpVec3.x * 0.5 + 0.5) * fullW,
@@ -203,162 +224,21 @@ export class RTSRenderer3D {
   }
 
   private ensureMapBuilt(game: RTSGame): void {
-    if (this.builtMapId === game.map.id) return;
+    if (this.builtMapId === game.map.id && this.terrain) return;
     this.builtMapId = game.map.id;
 
-    // Bake rich painterly Warcraft-III style blended terrain texture (no blocky square edges!)
-    const w = game.worldWidth;
-    const h = game.worldHeight;
-    const scale = 0.5;
-    this.terrainCanvas.width = Math.round(w * scale);
-    this.terrainCanvas.height = Math.round(h * scale);
-    const ctx = this.terrainCanvas.getContext('2d')!;
-    const ts = TILE_SIZE * scale;
+    if (this.terrain) this.scene.remove(this.terrain.group);
+    this.terrain = new Terrain3D(game);
+    this.scene.add(this.terrain.group);
+    this.fowField = new FowField(game.fog.width, game.fog.height, game.worldWidth, game.worldHeight);
 
-    // Offscreen coarse layer blurred softly for organic terrain transitions
-    const rawCanvas = document.createElement('canvas');
-    rawCanvas.width = this.terrainCanvas.width;
-    rawCanvas.height = this.terrainCanvas.height;
-    const rctx = rawCanvas.getContext('2d')!;
-
-    for (let ty = 0; ty < game.grid.height; ty++) {
-      for (let tx = 0; tx < game.grid.width; tx++) {
-        const tile = game.grid.getTerrain(tx, ty);
-        const px = tx * ts;
-        const py = ty * ts;
-        const hash = ((tx * 73856093) ^ (ty * 19349663)) & 255;
-
-        if (tile === 'grass' || tile === 'forest') {
-          rctx.fillStyle = `rgb(${54 + (hash % 12)}, ${108 + (hash % 14)}, ${46 + (hash % 9)})`;
-        } else if (tile === 'dirt') {
-          rctx.fillStyle = `rgb(${136 + (hash % 12)}, ${105 + (hash % 10)}, ${68 + (hash % 8)})`;
-        } else if (tile === 'stone') {
-          rctx.fillStyle = `rgb(${116 + (hash % 10)}, ${122 + (hash % 10)}, ${132 + (hash % 10)})`;
-        } else if (tile === 'water') {
-          rctx.fillStyle = `rgb(${22 + (hash % 8)}, ${94 + (hash % 12)}, ${148 + (hash % 14)})`;
-        } else if (tile === 'bridge') {
-          rctx.fillStyle = '#9c7851';
-        }
-        rctx.fillRect(px, py, ts + 1, ts + 1);
-      }
-    }
-
-    // Soft painterly blend across tile borders
-    ctx.save();
-    ctx.filter = 'blur(4px)';
-    ctx.drawImage(rawCanvas, 0, 0);
-    ctx.restore();
-
-    // Crisp hand-painted detail pass (grass blades, pebbles, cobblestones, wooden bridge planks, water ripples)
-    for (let ty = 0; ty < game.grid.height; ty++) {
-      for (let tx = 0; tx < game.grid.width; tx++) {
-        const tile = game.grid.getTerrain(tx, ty);
-        const px = tx * ts;
-        const py = ty * ts;
-        const hash = ((tx * 92821) ^ (ty * 68917)) & 255;
-
-        if (tile === 'grass') {
-          if (hash % 3 === 0) {
-            ctx.fillStyle = 'rgba(134, 239, 172, 0.22)';
-            ctx.beginPath();
-            ctx.arc(px + (hash % 12) + 2, py + ((hash * 5) % 12) + 2, 2.2, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          if (hash % 19 === 0) {
-            // Tiny wildflower dot
-            ctx.fillStyle = hash % 2 === 0 ? 'rgba(254, 240, 138, 0.55)' : 'rgba(248, 250, 252, 0.45)';
-            ctx.fillRect(px + 6, py + 6, 2, 2);
-          }
-        } else if (tile === 'dirt') {
-          if (hash % 4 === 0) {
-            ctx.fillStyle = 'rgba(92, 64, 38, 0.28)';
-            ctx.beginPath();
-            ctx.arc(px + (hash % 10) + 3, py + ((hash * 3) % 10) + 3, 1.8, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        } else if (tile === 'stone') {
-          ctx.strokeStyle = 'rgba(30, 41, 59, 0.26)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(px + 1, py + 1, ts - 2, ts - 2);
-        } else if (tile === 'bridge') {
-          ctx.fillStyle = '#926d47';
-          ctx.fillRect(px, py, ts, ts);
-          ctx.fillStyle = 'rgba(41, 28, 16, 0.45)';
-          ctx.fillRect(px, py + ts * 0.3, ts, 1.4);
-          ctx.fillRect(px, py + ts * 0.72, ts, 1.4);
-        } else if (tile === 'water') {
-          if (hash % 4 === 0) {
-            ctx.fillStyle = 'rgba(186, 230, 253, 0.25)';
-            ctx.fillRect(px + 2, py + (hash % 10) + 2, 8, 1.5);
-          }
-        }
-      }
-    }
-
-    this.terrainTex = new THREE.CanvasTexture(this.terrainCanvas);
-    this.terrainTex.colorSpace = THREE.SRGBColorSpace;
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshStandardMaterial({ map: this.terrainTex, roughness: 0.92, metalness: 0.04 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(w / 2, 0, h / 2);
-    ground.receiveShadow = true;
-    this.scene.add(ground);
-
-    // Fog of war overlay texture plane
-    this.fogCanvas.width = game.grid.width;
-    this.fogCanvas.height = game.grid.height;
-    this.fogTex = new THREE.CanvasTexture(this.fogCanvas);
-    this.fogTex.magFilter = THREE.LinearFilter;
-    this.fogTex.minFilter = THREE.LinearFilter;
-    const fogPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshBasicMaterial({
-        map: this.fogTex,
-        transparent: true,
-        depthWrite: false,
-      })
-    );
-    fogPlane.rotation.x = -Math.PI / 2;
-    fogPlane.position.set(w / 2, 1.6, h / 2);
-    this.scene.add(fogPlane);
-
-    // 3D Environmental Polish: Arched Wooden Bridges, Shimmering River Water, Mossy Boulders & Bushes!
+    // 3D bridges laid across the river, oriented along the walkable crossing strip
     this.envPropsGroup.clear();
-    this.waterMeshes = [];
-
-    // 3D Bridges with railings & bridgehead lanterns
-    for (const br of game.map.bridges) {
-      const bridgeMesh = createBridge3D(br.w * TILE_SIZE, br.h * TILE_SIZE);
-      bridgeMesh.position.set(
-        (br.tileX + br.w / 2) * TILE_SIZE,
-        0,
-        (br.tileY + br.h / 2) * TILE_SIZE
-      );
+    for (const br of game.bridgeSpans) {
+      const bridgeMesh = createBridge3D(br.width, br.length);
+      bridgeMesh.position.set(br.x, 0, br.y);
+      bridgeMesh.rotation.y = Math.atan2(br.dirX, br.dirY);
       this.envPropsGroup.add(bridgeMesh);
-    }
-
-    // Animated translucent shimmering water planes along rivers
-    const waterMat = new THREE.MeshStandardMaterial({
-      color: 0x0ea5e9,
-      emissive: 0x0369a1,
-      emissiveIntensity: 0.32,
-      roughness: 0.12,
-      metalness: 0.45,
-      transparent: true,
-      opacity: 0.58,
-    });
-    for (const r of game.map.rivers) {
-      const dx = (r.x2 - r.x1) * TILE_SIZE;
-      const dy = (r.y2 - r.y1) * TILE_SIZE;
-      const len = Math.hypot(dx, dy);
-      const wm = new THREE.Mesh(new THREE.PlaneGeometry(len + 48, r.width * TILE_SIZE * 2), waterMat);
-      wm.rotation.x = -Math.PI / 2;
-      wm.rotation.z = -Math.atan2(dy, dx);
-      wm.position.set(((r.x1 + r.x2) / 2) * TILE_SIZE, 0.9, ((r.y1 + r.y2) / 2) * TILE_SIZE);
-      this.waterMeshes.push(wm);
-      this.envPropsGroup.add(wm);
     }
 
     // Scatter scenic mossy boulders & flowering bushes along forest edges and roadsides
@@ -367,21 +247,55 @@ export class RTSRenderer3D {
       propSeed = (propSeed * 16807) % 2147483647;
       return (propSeed - 1) / 2147483646;
     };
-    for (let i = 0; i < 42; i++) {
-      const tx = 3 + Math.floor(pRand() * (game.grid.width - 6));
-      const ty = 3 + Math.floor(pRand() * (game.grid.height - 6));
+    for (let i = 0; i < 90; i++) {
+      const tx = 2 + Math.floor(pRand() * (game.grid.width - 4));
+      const ty = 2 + Math.floor(pRand() * (game.grid.height - 4));
       if (game.grid.getTerrain(tx, ty) !== 'grass') continue;
       if (!game.grid.isWalkable(tx, ty, false)) continue;
-      // Keep clear of starting bases & roads
-      const nearCenter =
-        Math.hypot(tx - game.map.playerStart.tileX, ty - game.map.playerStart.tileY) < 6 ||
-        Math.hypot(tx - game.map.enemyStart.tileX, ty - game.map.enemyStart.tileY) < 8;
-      if (nearCenter) continue;
-      const prop = pRand() < 0.48 ? createBoulderMesh3D(0.75 + pRand() * 0.65) : createBushMesh3D(0.8 + pRand() * 0.5);
-      prop.position.set((tx + 0.5) * TILE_SIZE, 0, (ty + 0.5) * TILE_SIZE);
+      const nearKeySpot =
+        Math.hypot(tx - game.map.playerStart.tileX, ty - game.map.playerStart.tileY) < 7 ||
+        Math.hypot(tx - game.map.enemyStart.tileX, ty - game.map.enemyStart.tileY) < 8 ||
+        game.map.goldMines.some((g) => Math.hypot(tx - g.tileX - 1, ty - g.tileY - 1) < 5);
+      if (nearKeySpot) continue;
+      // Bias props toward forest edges / water banks for a natural look
+      let nearFeature = false;
+      for (let dy = -2; dy <= 2 && !nearFeature; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const t = game.grid.getTerrain(tx + dx, ty + dy);
+          if (t === 'forest' || t === 'water') {
+            nearFeature = true;
+            break;
+          }
+        }
+      }
+      if (!nearFeature && pRand() < 0.7) continue;
+      const wx = (tx + 0.2 + pRand() * 0.6) * TILE_SIZE;
+      const wy = (ty + 0.2 + pRand() * 0.6) * TILE_SIZE;
+      const prop = pRand() < 0.45 ? createBoulderMesh3D(0.55 + pRand() * 0.6) : createBushMesh3D(0.7 + pRand() * 0.5);
+      prop.position.set(wx, this.terrain.heightAt(wx, wy) - 1, wy);
       prop.rotation.y = pRand() * Math.PI * 2;
       this.envPropsGroup.add(prop);
     }
+    patchObjectFow(this.envPropsGroup);
+  }
+
+  /** Buildings sit on the lowest corner of their footprint so plinths never float. */
+  private buildingBaseY(x: number, y: number, tileW: number, tileH: number): number {
+    if (!this.terrain) return 0;
+    const hw = (tileW * TILE_SIZE) / 2 - 4;
+    const hh = (tileH * TILE_SIZE) / 2 - 4;
+    return Math.min(
+      this.terrain.heightAt(x, y),
+      this.terrain.heightAt(x - hw, y - hh),
+      this.terrain.heightAt(x + hw, y - hh),
+      this.terrain.heightAt(x - hw, y + hh),
+      this.terrain.heightAt(x + hw, y + hh)
+    ) - 0.5;
+  }
+
+  /** Ground height for placing an object standing at (x, y) in simulation space. */
+  groundY(x: number, y: number): number {
+    return this.terrain ? this.terrain.groundHeightAt(x, y) : 0;
   }
 
   renderFrame(
@@ -392,9 +306,14 @@ export class RTSRenderer3D {
     fullH: number,
     overlays: RenderOverlays3D
   ): void {
+    const now = performance.now();
+    const dt = this.lastFrameMs ? Math.min(0.1, (now - this.lastFrameMs) / 1000) : 0.016;
+    this.lastFrameMs = now;
+
     this.ensureMapBuilt(game);
     this.updateCamera(cam);
-    this.syncFogTexture(game);
+    this.fowField?.update(game.fog.grid, dt);
+    this.terrain?.update(now / 1000);
     this.syncTrees(game);
     this.syncBuildings(game);
     this.syncUnits(game);
@@ -403,35 +322,13 @@ export class RTSRenderer3D {
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
 
-    // Subtle animated river shimmer
-    for (const wm of this.waterMeshes) {
-      wm.position.y = 0.85 + Math.sin(game.elapsedTime * 2.4) * 0.25;
-    }
-
-    // 1. Render crisp 3D WebGL scene
+    // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)
+    fowUniforms.uFowEnabled.value = 1;
     this.webgl.render(this.scene, this.camera);
+    fowUniforms.uFowEnabled.value = 0;
 
     // 2. Render crisp 2D screen-space HUD overlays (HP bars, hero badges, floating combat text, left/right drag boxes)
     this.render2DOverlay(overlayCtx, game, fullW, fullH, overlays);
-  }
-
-  private syncFogTexture(game: RTSGame): void {
-    if (!this.fogTex) return;
-    const fw = game.fog.width;
-    const fh = game.fog.height;
-    const img = this.fogCtx.createImageData(fw, fh);
-    const data = img.data;
-    const grid = game.fog.grid;
-    for (let i = 0; i < grid.length; i++) {
-      const s = grid[i];
-      const p = i * 4;
-      data[p] = 8;
-      data[p + 1] = 13;
-      data[p + 2] = 24;
-      data[p + 3] = s === 2 ? 0 : s === 1 ? 115 : 230;
-    }
-    this.fogCtx.putImageData(img, 0, 0);
-    this.fogTex.needsUpdate = true;
   }
 
   private syncTrees(game: RTSGame): void {
@@ -442,7 +339,8 @@ export class RTSRenderer3D {
       let mesh = this.treeMeshes.get(t.id);
       if (!mesh) {
         mesh = createTreeMesh3D(t.variant);
-        mesh.position.set(t.x, 0, t.y);
+        mesh.position.set(t.x, this.groundY(t.x, t.y) - 1, t.y);
+        patchObjectFow(mesh);
         mesh.rotation.y = (t.tileX * 1.7 + t.tileY * 0.9) % (Math.PI * 2);
         this.treeMeshes.set(t.id, mesh);
         this.scene.add(mesh);
@@ -473,7 +371,8 @@ export class RTSRenderer3D {
       if (!entry || entry.defId !== b.defId || entry.rig.glbVersion !== glbVer) {
         if (entry) this.scene.remove(entry.rig.root);
         const rig = createBuildingRig3D(b);
-        rig.root.position.set(b.x, 0, b.y);
+        rig.root.position.set(b.x, this.buildingBaseY(b.x, b.y, b.tileW, b.tileH), b.y);
+        patchObjectFow(rig.root);
         this.scene.add(rig.root);
         entry = { defId: b.defId, rig };
         this.buildingRigs.set(b.id, entry);
@@ -522,6 +421,7 @@ export class RTSRenderer3D {
       if (!rig || rig.glbVersion !== glbVer) {
         if (rig) this.scene.remove(rig.root);
         rig = createUnitRig3D(u);
+        patchObjectFow(rig.root);
         this.scene.add(rig.root);
         this.unitRigs.set(u.id, rig);
       }
@@ -531,7 +431,7 @@ export class RTSRenderer3D {
       rig.root.visible = !hiddenEnemy;
       if (hiddenEnemy) continue;
 
-      rig.root.position.set(u.x, 0, u.y);
+      rig.root.position.set(u.x, this.groundY(u.x, u.y), u.y);
       // In Three.js our character faces +Z, while simulation facing 0 is +X -> yaw = Math.PI/2 - facing
       rig.body.rotation.y = Math.PI / 2 - u.facing;
 
@@ -618,11 +518,12 @@ export class RTSRenderer3D {
         halo.rotation.x = -Math.PI / 2;
         halo.position.y = 1.2;
         g.add(chest, band, halo);
+        patchObjectFow(g);
         this.scene.add(g);
         this.lootMeshes.set(gi.id, g);
       }
       g.visible = game.fog.isWorldExplored(gi.x, gi.y);
-      g.position.set(gi.x, Math.sin(game.elapsedTime * 4 + gi.x) * 2.5, gi.y);
+      g.position.set(gi.x, this.groundY(gi.x, gi.y) + Math.sin(game.elapsedTime * 4 + gi.x) * 2.5, gi.y);
       g.rotation.y = game.elapsedTime * 1.4;
     }
     for (const [id, g] of this.lootMeshes.entries()) {
@@ -661,7 +562,7 @@ export class RTSRenderer3D {
         this.projectileMeshes.set(p.id, m);
       }
       const arc = Math.sin(Math.min(1, p.progress) * Math.PI) * (p.arcHeight + 16);
-      m.position.set(p.x, 14 + arc, p.y);
+      m.position.set(p.x, this.groundY(p.x, p.y) + 14 + arc, p.y);
     }
     for (const [id, m] of this.projectileMeshes.entries()) {
       if (!aliveIds.has(id)) {
@@ -699,10 +600,11 @@ export class RTSRenderer3D {
         rim.rotation.x = -Math.PI / 2;
         rim.position.y = 2.2;
         g.add(disc, rim);
+        patchObjectFow(g);
         this.scene.add(g);
         this.areaMeshes.set(ae.id, g);
       }
-      g.position.set(ae.x, 0, ae.y);
+      g.position.set(ae.x, this.groundY(ae.x, ae.y), ae.y);
       g.rotation.y = game.elapsedTime * 1.2;
     }
     for (const [id, g] of this.areaMeshes.entries()) {
@@ -722,11 +624,9 @@ export class RTSRenderer3D {
         const bd = def.tileH * TILE_SIZE;
         this.buildGhostMesh.visible = true;
         this.buildGhostMesh.scale.set(bw, 1, bd);
-        this.buildGhostMesh.position.set(
-          (overlays.buildGhost.tileX + def.tileW / 2) * TILE_SIZE,
-          10,
-          (overlays.buildGhost.tileY + def.tileH / 2) * TILE_SIZE
-        );
+        const gx = (overlays.buildGhost.tileX + def.tileW / 2) * TILE_SIZE;
+        const gz = (overlays.buildGhost.tileY + def.tileH / 2) * TILE_SIZE;
+        this.buildGhostMesh.position.set(gx, this.groundY(gx, gz) + 10, gz);
         (this.buildGhostMesh.material as THREE.MeshBasicMaterial).color.setHex(
           overlays.buildGhost.valid ? 0x4ade80 : 0xef4444
         );
@@ -739,7 +639,11 @@ export class RTSRenderer3D {
     if (overlays.spellTarget) {
       this.spellRingMesh.visible = true;
       this.spellRingMesh.scale.setScalar(Math.max(24, overlays.spellTarget.radius));
-      this.spellRingMesh.position.set(overlays.spellTarget.worldX, 2.5, overlays.spellTarget.worldY);
+      this.spellRingMesh.position.set(
+        overlays.spellTarget.worldX,
+        this.groundY(overlays.spellTarget.worldX, overlays.spellTarget.worldY) + 2.5,
+        overlays.spellTarget.worldY
+      );
     } else {
       this.spellRingMesh.visible = false;
     }
@@ -748,11 +652,9 @@ export class RTSRenderer3D {
     const activeQuest = game.getActiveQuestStep();
     if (activeQuest && activeQuest.targetTileX !== undefined && activeQuest.targetTileY !== undefined) {
       this.questBeacon.visible = true;
-      this.questBeacon.position.set(
-        (activeQuest.targetTileX + 0.5) * TILE_SIZE,
-        0,
-        (activeQuest.targetTileY + 0.5) * TILE_SIZE
-      );
+      const qx = (activeQuest.targetTileX + 0.5) * TILE_SIZE;
+      const qz = (activeQuest.targetTileY + 0.5) * TILE_SIZE;
+      this.questBeacon.position.set(qx, this.groundY(qx, qz), qz);
       this.questBeacon.rotation.y = game.elapsedTime * 1.4;
     } else {
       this.questBeacon.visible = false;
@@ -766,10 +668,10 @@ export class RTSRenderer3D {
       this.rallyLine.visible = true;
       this.rallyFlag.visible = true;
       const posArr = this.rallyLine.geometry.attributes.position as THREE.BufferAttribute;
-      posArr.setXYZ(0, sb.x, 8, sb.y);
-      posArr.setXYZ(1, sb.rallyX, 8, sb.rallyY);
+      posArr.setXYZ(0, sb.x, this.groundY(sb.x, sb.y) + 8, sb.y);
+      posArr.setXYZ(1, sb.rallyX, this.groundY(sb.rallyX, sb.rallyY) + 8, sb.rallyY);
       posArr.needsUpdate = true;
-      this.rallyFlag.position.set(sb.rallyX, 0, sb.rallyY);
+      this.rallyFlag.position.set(sb.rallyX, this.groundY(sb.rallyX, sb.rallyY), sb.rallyY);
     } else {
       this.rallyLine.visible = false;
       this.rallyFlag.visible = false;
@@ -983,8 +885,11 @@ export class RTSRenderer3D {
 
     ctx.fillStyle = '#090d16';
     ctx.fillRect(0, 0, size, size);
-    ctx.drawImage(this.terrainCanvas, 0, 0, size, size);
-    ctx.drawImage(this.fogCanvas, 0, 0, size, size);
+    if (this.terrain) {
+      ctx.imageSmoothingEnabled = true;
+      ctx.drawImage(this.terrain.minimapCanvas, 0, 0, size, size);
+    }
+    if (this.fowField) ctx.drawImage(this.fowField.minimapCanvas, 0, 0, size, size);
 
     // Active quest golden ping on minimap!
     const quest = game.getActiveQuestStep();
@@ -1034,12 +939,25 @@ export class RTSRenderer3D {
       ctx.fillRect(mx - dot / 2, my - dot / 2, dot, dot);
     }
 
-    // Camera viewport rectangle
-    const spanX = (540 / cam.zoom) * 1.15;
-    const spanY = (540 / cam.zoom) * 0.78;
-    ctx.strokeStyle = '#f8fafc';
+    // Camera viewport (true perspective trapezoid of what's on screen above the console)
+    const bottom = Math.max(60, cam.viewH - 212);
+    const corners = [
+      this.screenToWorld(0, 40, cam.viewW, cam.viewH),
+      this.screenToWorld(cam.viewW, 40, cam.viewW, cam.viewH),
+      this.screenToWorld(cam.viewW, bottom, cam.viewW, cam.viewH),
+      this.screenToWorld(0, bottom, cam.viewW, cam.viewH),
+    ];
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.95)';
     ctx.lineWidth = 1.5;
-    ctx.strokeRect((cam.targetX - spanX / 2) * scaleX, (cam.targetY - spanY / 2) * scaleY, spanX * scaleX, spanY * scaleY);
+    ctx.beginPath();
+    corners.forEach((c, i) => {
+      const mx = Math.max(-2, Math.min(size + 2, c.x * scaleX));
+      const my = Math.max(-2, Math.min(size + 2, c.y * scaleY));
+      if (i === 0) ctx.moveTo(mx, my);
+      else ctx.lineTo(mx, my);
+    });
+    ctx.closePath();
+    ctx.stroke();
   }
 }
 

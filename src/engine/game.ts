@@ -87,6 +87,8 @@ export class RTSGame {
   buildings: BuildingEntity[] = [];
   trees: TreeNode[] = [];
   groundItems: GroundItem[] = [];
+  /** Rendered bridge decks (world units); dir = crossing direction (unit vector). */
+  bridgeSpans: { x: number; y: number; dirX: number; dirY: number; length: number; width: number }[] = [];
   projectiles: Projectile[] = [];
   areaEffects: AreaEffect[] = [];
   vfx: VfxParticle[] = [];
@@ -233,13 +235,56 @@ export class RTSGame {
       }
     }
 
-    // 3. Paint bridges over rivers
+    // 3. Paint bridges over rivers: a ~3-tile wide deck strip running perpendicular to the
+    //    nearest river, so the walkable crossing matches the rendered bridge exactly.
+    this.bridgeSpans = [];
     for (const br of m.bridges) {
-      for (let dy = 0; dy < br.h; dy++) {
-        for (let dx = 0; dx < br.w; dx++) {
-          this.grid.setTerrain(br.tileX + dx, br.tileY + dy, 'bridge');
+      const cx = br.tileX + br.w / 2;
+      const cy = br.tileY + br.h / 2;
+      let best = m.rivers[0];
+      let bestD = Infinity;
+      for (const r of m.rivers) {
+        const vx = r.x2 - r.x1;
+        const vy = r.y2 - r.y1;
+        const len2 = vx * vx + vy * vy || 1;
+        const t = Math.max(0, Math.min(1, ((cx - r.x1) * vx + (cy - r.y1) * vy) / len2));
+        const d = Math.hypot(cx - (r.x1 + vx * t), cy - (r.y1 + vy * t));
+        if (d < bestD) {
+          bestD = d;
+          best = r;
         }
       }
+      if (!best) continue;
+      const rl = Math.hypot(best.x2 - best.x1, best.y2 - best.y1) || 1;
+      const dX = (best.x2 - best.x1) / rl;
+      const dY = (best.y2 - best.y1) / rl;
+      const nX = -dY;
+      const nY = dX;
+      const halfW = 1.6;
+      let maxAcross = 0;
+      const reach = Math.ceil(best.width + 4);
+      for (let ty = Math.floor(cy - reach); ty <= Math.ceil(cy + reach); ty++) {
+        for (let tx = Math.floor(cx - reach); tx <= Math.ceil(cx + reach); tx++) {
+          if (!this.grid.inBounds(tx, ty)) continue;
+          const rx = tx + 0.5 - cx;
+          const ry = ty + 0.5 - cy;
+          const along = rx * dX + ry * dY;
+          const across = rx * nX + ry * nY;
+          if (Math.abs(along) > halfW || Math.abs(across) > best.width + 3.5) continue;
+          if (this.grid.getTerrain(tx, ty) === 'water') {
+            this.grid.setTerrain(tx, ty, 'bridge');
+            maxAcross = Math.max(maxAcross, Math.abs(across));
+          }
+        }
+      }
+      this.bridgeSpans.push({
+        x: cx * TILE_SIZE,
+        y: cy * TILE_SIZE,
+        dirX: nX,
+        dirY: nY,
+        length: (maxAcross * 2 + 2.6) * TILE_SIZE,
+        width: (halfW * 2 + 0.5) * TILE_SIZE,
+      });
     }
 
     // 4. Clear safe zones around starts, gold mines, fountains, shops, creep camps

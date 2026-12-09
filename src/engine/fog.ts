@@ -12,6 +12,8 @@ export class FogOfWar {
   readonly width: number;
   readonly height: number;
   readonly grid: Uint8Array;
+  /** Debug / observer mode: everything is permanently visible. */
+  revealAll = false;
 
   constructor(width: number, height: number) {
     this.width = width;
@@ -58,6 +60,10 @@ export class FogOfWar {
     getUnitSight: (u: UnitEntity) => number,
     getBuildingSight: (b: BuildingEntity) => number
   ): void {
+    if (this.revealAll) {
+      this.grid.fill(2);
+      return;
+    }
     this.resetToExplored();
 
     for (const u of units) {

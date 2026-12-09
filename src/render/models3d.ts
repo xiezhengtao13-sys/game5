@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BuildingEntity, TeamId, UnitEntity } from '../types';
+import { buildBuildingModel } from './buildings3d';
 import { glbRegistry } from './gltfRegistry';
 import {
   createClothBannerTexture,
@@ -1060,288 +1061,69 @@ export function createBuildingRig3D(b: BuildingEntity): BuildingRig3D {
     };
   }
 
-  let banner: THREE.Object3D | undefined;
-  let glowOrb: THREE.Object3D | undefined;
+  // Modular architecture kit (merged per material, cached per type & team)
+  const model = buildBuildingModel(b.defId, b.team, b.tileW, b.tileH);
+  structure.add(model.group);
+  const banner = model.banner;
+  const glowOrb = model.glowOrb;
 
-  if (b.defId === 'gold_mine') {
-    // Sculpted layered granite mountainside with mine portal & glowing gold veins
-    const mainRock = new THREE.Mesh(new THREE.DodecahedronGeometry(w * 0.46, 1), pal.darkStone);
-    mainRock.scale.set(1.15, 0.78, 1.0);
-    mainRock.position.y = 24;
-    const rockL = new THREE.Mesh(new THREE.DodecahedronGeometry(w * 0.3, 1), pal.mossyRock);
-    rockL.position.set(-24, 16, 10);
-    const rockR = new THREE.Mesh(new THREE.DodecahedronGeometry(w * 0.28, 1), pal.mossyRock);
-    rockR.position.set(24, 15, 10);
-    structure.add(mainRock, rockL, rockR);
-
-    // Timber portal + minecart rails
-    const frameL = new THREE.Mesh(new THREE.BoxGeometry(5.5, 24, 7), pal.darkWood);
-    frameL.position.set(-14, 12, w * 0.36);
-    const frameR = frameL.clone();
-    frameR.position.x = 14;
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(38, 6, 9), pal.wood);
-    lintel.position.set(0, 25, w * 0.36);
-    const cave = new THREE.Mesh(new THREE.BoxGeometry(24, 21, 10), new THREE.MeshBasicMaterial({ color: 0x090b10 }));
-    cave.position.set(0, 10.5, w * 0.31);
-    for (const rx of [-6, 6]) {
-      const rail = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 26), pal.steel);
-      rail.position.set(rx, 0.8, w * 0.48);
-      structure.add(rail);
-    }
-    structure.add(frameL, frameR, lintel, cave);
-
-    // Prismatic gold crystal clusters
-    for (const [ox, oy, oz] of [[-26, 20, 14], [26, 20, 12], [-18, 36, -6], [16, 38, -8], [0, 48, 2]]) {
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(7.2), pal.gold);
-      crystal.position.set(ox, oy, oz);
-      crystal.rotation.set(ox * 0.1, oz * 0.1, 0.35);
-      structure.add(crystal);
-    }
-  } else if (b.defId === 'healing_fountain') {
-    const basinPts = [
-      new THREE.Vector2(w * 0.48, 0),
-      new THREE.Vector2(w * 0.44, 10),
-      new THREE.Vector2(w * 0.38, 10),
-      new THREE.Vector2(w * 0.35, 3),
-    ];
-    const basin = new THREE.Mesh(new THREE.LatheGeometry(basinPts, 20), pal.stone);
-    const pool = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.38, w * 0.38, 7, 20), pal.waterMat);
-    pool.position.y = 4.5;
-    const spire = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 9.5, 30, 12), pal.stone);
-    spire.position.y = 18;
-    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(9.5), pal.iceCrystal);
-    crystal.position.y = 42;
-    glowOrb = crystal;
-    structure.add(basin, pool, spire, crystal);
-  } else if (b.defId === 'goblin_shop') {
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 5, d * 0.9), pal.wood);
-    deck.position.y = 2.5;
-    const tentPts = [
-      new THREE.Vector2(w * 0.44, 5),
-      new THREE.Vector2(w * 0.42, 16),
-      new THREE.Vector2(w * 0.25, 32),
-      new THREE.Vector2(0.5, 45),
-    ];
-    const tent = new THREE.Mesh(new THREE.LatheGeometry(tentPts, 10), pal.getTeamCloth(3, '#6d28d9'));
-    const trim = new THREE.Mesh(new THREE.TorusGeometry(w * 0.42, 2.2, 8, 20), pal.gold);
-    trim.rotation.x = Math.PI / 2;
-    trim.position.y = 16;
-    const lantern = new THREE.Mesh(new THREE.SphereGeometry(5.2, 10, 10), pal.windowGlow);
-    lantern.position.set(0, 48, 0);
-    glowOrb = lantern;
-    structure.add(deck, tent, trim, lantern);
-  } else if (b.defId === 'exile_camp') {
-    // Draped Scalloped Medieval Royal Pavilion Tent + Barrels + Weapon Rack + Crackling Stone Firepit!
-    const bellPts = [
-      new THREE.Vector2(30, 0),
-      new THREE.Vector2(28, 20),
-      new THREE.Vector2(33, 22), // Overhanging scalloped valance
-      new THREE.Vector2(18, 36),
-      new THREE.Vector2(1.0, 47),
-    ];
-    const pavilion = new THREE.Mesh(new THREE.LatheGeometry(bellPts, 12), roofMat);
-    pavilion.position.set(-10, 0, -6);
-    const goldBand = new THREE.Mesh(new THREE.TorusGeometry(30.5, 1.5, 8, 24), pal.gold);
-    goldBand.rotation.x = Math.PI / 2;
-    goldBand.position.set(-10, 21.5, -6);
-    const finial = new THREE.Mesh(new THREE.OctahedronGeometry(4.5), pal.gold);
-    finial.position.set(-10, 50, -6);
-    structure.add(pavilion, goldBand, finial);
-
-    // Sculpted Supply Barrels & Crate
-    const barrelPts = [
-      new THREE.Vector2(4.2, 0),
-      new THREE.Vector2(5.4, 5),
-      new THREE.Vector2(4.2, 10),
-    ];
-    const barrelGeo = new THREE.LatheGeometry(barrelPts, 10);
-    const b1 = new THREE.Mesh(barrelGeo, pal.wood);
-    b1.position.set(24, 0, -14);
-    const b2 = new THREE.Mesh(barrelGeo, pal.darkWood);
-    b2.position.set(31, 0, -6);
-    structure.add(b1, b2);
-
-    // Cobblestone Firepit + Logs + Multi-tongue Flame!
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const st = new THREE.Mesh(new THREE.DodecahedronGeometry(3.0), pal.darkStone);
-      st.position.set(22 + Math.cos(a) * 9.5, 2.2, 18 + Math.sin(a) * 9.5);
-      structure.add(st);
-    }
-    const log1 = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.5, 12, 6), pal.darkWood);
-    log1.rotation.z = Math.PI / 2;
-    log1.position.set(22, 2.5, 18);
-    const flame = new THREE.Mesh(new THREE.ConeGeometry(6.5, 17, 7), pal.fireGlow);
-    flame.position.set(22, 11, 18);
-    glowOrb = flame;
-    structure.add(log1, flame);
-
-    banner = buildFlagPole(24, 0, -26, clothMat, pal.gold);
-    structure.add(banner);
-  } else if (b.defId === 'bandit_outpost') {
-    const fort = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 24, d * 0.78), pal.darkWood);
-    fort.position.y = 12;
-    const roof = makeGabledRoof(w * 0.9, 22, d * 0.86, pal.getRoofMat(1, true));
-    roof.position.y = 24;
-    structure.add(fort, roof);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        const log = new THREE.Mesh(new THREE.ConeGeometry(4.2, 32, 7), pal.wood);
-        log.position.set(sx * (w * 0.44), 16, sz * (d * 0.44));
-        structure.add(log);
-      }
-    }
-    banner = buildFlagPole(0, 44, 0, pal.getTeamCloth(1), pal.darkIron);
-    structure.add(banner);
-  } else if (b.defId === 'stone_wall') {
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w * 1.0, 8, d * 1.0), pal.darkStone);
-    plinth.position.y = 4;
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(w * 0.92, 26, d * 0.92), pal.stone);
-    wall.position.y = 20;
-    structure.add(plinth, wall);
-    for (const cx of [-1, 1]) {
-      for (const cz of [-1, 1]) {
-        const merlon = new THREE.Mesh(new THREE.BoxGeometry(12, 9, 12), pal.stone);
-        merlon.position.set(cx * (w * 0.34), 37, cz * (d * 0.34));
-        structure.add(merlon);
-      }
-    }
-  } else if (b.defId === 'guard_tower' || b.defId === 'watch_tower') {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(17, 21, 12, 10), pal.darkStone);
-    base.position.y = 6;
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(13.5, 16.5, 36, 10), isOrc ? pal.darkWood : pal.stone);
-    shaft.position.y = 30;
-    const hoarding = new THREE.Mesh(new THREE.BoxGeometry(36, 10, 36), isOrc ? pal.wood : pal.stone);
-    hoarding.position.y = 51;
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(25, 24, 8), roofMat);
-    roof.position.y = 68;
-    const torch = new THREE.Mesh(new THREE.SphereGeometry(4, 8, 8), pal.windowGlow);
-    torch.position.set(0, 52, 19);
-    structure.add(base, shaft, hoarding, roof, torch);
-  } else if (b.defId === 'altar_kings' || b.defId === 'altar_storms') {
-    const step1 = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.48, w * 0.52, 6, 8), pal.darkStone);
-    step1.position.y = 3;
-    const step2 = new THREE.Mesh(new THREE.CylinderGeometry(w * 0.38, w * 0.42, 6, 8), pal.stone);
-    step2.position.y = 9;
-    structure.add(step1, step2);
-    for (let i = 0; i < 4; i++) {
-      const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
-      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.8, 36, 10), pal.stone);
-      pillar.position.set(Math.cos(ang) * 28, 27, Math.sin(ang) * 28);
-      structure.add(pillar);
-    }
-    const flame = new THREE.Mesh(new THREE.OctahedronGeometry(11.5), isOrc ? pal.fireGlow : pal.gold);
-    flame.position.y = 35;
-    glowOrb = flame;
-    structure.add(flame);
-  } else if (b.defId === 'farm' || b.defId === 'burrow') {
-    const stoneBase = new THREE.Mesh(new THREE.BoxGeometry(w * 0.78, 8, d * 0.78), pal.darkStone);
-    stoneBase.position.y = 4;
-    const body = new THREE.Mesh(new THREE.BoxGeometry(w * 0.74, 14, d * 0.74), isOrc ? pal.darkWood : pal.stone);
-    body.position.y = 15;
-    const roof = isOrc
-      ? new THREE.Mesh(new THREE.SphereGeometry(w * 0.42, 12, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), pal.wood)
-      : makeGabledRoof(w * 0.9, 18, d * 0.86, new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.82 }));
-    roof.position.y = isOrc ? 18 : 22;
-    const win = new THREE.Mesh(new THREE.BoxGeometry(8, 8, 2), pal.windowGlow);
-    win.position.set(0, 14, d * 0.38);
-    structure.add(stoneBase, body, roof, win);
-  } else if (b.defId === 'arcane_sanctum' || b.defId === 'spirit_lodge') {
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(28, 35, 28, 10), pal.stone);
-    base.position.y = 14;
-    const spire = new THREE.Mesh(new THREE.ConeGeometry(25, 36, 10), pal.getTeamCloth(b.team, '#4c1d95'));
-    spire.position.y = 46;
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(14, 1.5, 8, 20), pal.gold);
-    ring.rotation.x = Math.PI / 2;
-    ring.position.y = 66;
-    const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(9.5), pal.iceCrystal);
-    crystal.position.y = 70;
-    glowOrb = crystal;
-    structure.add(base, spire, ring, crystal);
-  } else {
-    // Grand Castle / Town Hall / Warlord Citadel / Barracks / Blacksmith with real Gabled Roofs & Corner Towers!
-    const isMajor = ['town_hall', 'keep', 'castle', 'great_hall', 'stronghold', 'fortress', 'warlord_citadel'].includes(b.defId);
-    const isTier2Plus = ['keep', 'castle', 'stronghold', 'fortress', 'warlord_citadel'].includes(b.defId);
-    const wallH = b.defId === 'warlord_citadel' ? 42 : isMajor ? 32 : 24;
-
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w * 0.9, 7, d * 0.9), pal.darkStone);
-    plinth.position.y = 3.5;
-    const base = new THREE.Mesh(new THREE.BoxGeometry(w * 0.82, wallH, d * 0.82), isOrc ? pal.darkWood : pal.stone);
-    base.position.y = 7 + wallH / 2;
-    structure.add(plinth, base);
-
-    // Sculpted Arched Oak Gate + Flanking Torches
-    const gate = new THREE.Mesh(new THREE.BoxGeometry(19, 22, 6), pal.darkWood);
-    gate.position.set(0, 14, d * 0.41);
-    const arch = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 9.5, 6.5, 12, 1, false, 0, Math.PI), pal.gold);
-    arch.rotation.x = Math.PI / 2;
-    arch.rotation.z = Math.PI / 2;
-    arch.position.set(0, 24, d * 0.41);
-    structure.add(gate, arch);
-
-    for (const sx of [-14, 14]) {
-      const tFire = new THREE.Mesh(new THREE.SphereGeometry(2.6, 8, 8), pal.fireGlow);
-      tFire.position.set(sx, 20, d * 0.44);
-      structure.add(tFire);
-    }
-
-    // Overhanging Pitched Gabled Roof!
-    const roof = makeGabledRoof(w * 0.94, isMajor ? 28 : 20, d * 0.9, roofMat);
-    roof.position.y = 7 + wallH;
-    structure.add(roof);
-
-    // Glowing arched castle windows
-    for (const sx of [-w * 0.25, w * 0.25]) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(7.5, 10, 2), pal.windowGlow);
-      win.position.set(sx, 7 + wallH * 0.62, d * 0.42);
-      structure.add(win);
-    }
-
-    // Corner Circular Stone Turrets with Conical Slate Roofs!
-    if (isMajor) {
-      const turretOffsets = isTier2Plus ? [[-1, -1], [1, -1], [-1, 1], [1, 1]] : [[-1, -1], [1, -1]];
-      for (const [sx, sz] of turretOffsets) {
-        const tx = sx * (w * 0.42);
-        const tz = sz * (d * 0.42);
-        const tower = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 11, wallH + 18, 12), isOrc ? pal.darkStone : pal.stone);
-        tower.position.set(tx, (wallH + 18) / 2, tz);
-        const cap = new THREE.Mesh(new THREE.ConeGeometry(13.5, 18, 10), roofMat);
-        cap.position.set(tx, wallH + 27, tz);
-        structure.add(tower, cap);
-      }
-    }
-
-    if (b.defId === 'blacksmith' || b.defId === 'war_mill') {
-      const chimney = new THREE.Mesh(new THREE.BoxGeometry(11, 42, 11), pal.darkStone);
-      chimney.position.set(w * 0.26, 21, -d * 0.22);
-      const hearth = new THREE.Mesh(new THREE.SphereGeometry(6.5, 10, 10), pal.fireGlow);
-      hearth.position.set(w * 0.24, 11, d * 0.36);
-      glowOrb = hearth;
-      structure.add(chimney, hearth);
-    }
-
-    banner = buildFlagPole(0, 7 + wallH + (isMajor ? 26 : 18), 0, clothMat, pal.gold);
-    structure.add(banner);
-  }
-
+  // Timber construction scaffolding (posts, ledger boards, braces, planks)
   const scaffold = new THREE.Group();
-  const postGeo = new THREE.BoxGeometry(3, 32, 3);
-  for (const sx of [-1, 1]) {
+  const sh = Math.max(36, model.height * 0.7);
+  const hw = w * 0.47;
+  const hd = d * 0.47;
+  const postGeo = new THREE.BoxGeometry(2.4, sh, 2.4);
+  for (const sx of [-1, 0, 1]) {
     for (const sz of [-1, 1]) {
       const p = new THREE.Mesh(postGeo, pal.wood);
-      p.position.set(sx * (w * 0.44), 16, sz * (d * 0.44));
+      p.position.set(sx * hw, sh / 2, sz * hd);
       scaffold.add(p);
     }
   }
+  for (const level of [0.33, 0.66, 0.98]) {
+    for (const sz of [-1, 1]) {
+      const ledger = new THREE.Mesh(new THREE.BoxGeometry(w * 0.96, 1.6, 2.2), pal.darkWood);
+      ledger.position.set(0, sh * level, sz * hd);
+      scaffold.add(ledger);
+      const plank = new THREE.Mesh(new THREE.BoxGeometry(w * 0.94, 1, 6), pal.wood);
+      plank.position.set(0, sh * level + 1.2, sz * (hd - 3));
+      scaffold.add(plank);
+    }
+    for (const sx of [-1, 1]) {
+      const ledger = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.6, d * 0.96), pal.darkWood);
+      ledger.position.set(sx * hw, sh * level, 0);
+      scaffold.add(ledger);
+    }
+  }
+  for (const sz of [-1, 1]) {
+    const brace = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(hw, sh * 0.66), 1.4, 1.4), pal.darkWood);
+    brace.position.set(-hw / 2, sh * 0.33, sz * (hd + 1.2));
+    brace.rotation.z = Math.atan2(sh * 0.66, hw);
+    scaffold.add(brace);
+  }
   scaffold.visible = !b.completed;
+  enableShadows(scaffold);
   root.add(scaffold);
 
-  const fireGlow = new THREE.Mesh(new THREE.ConeGeometry(10, 24, 7), pal.fireGlow);
-  fireGlow.position.set(-10, 28, 8);
+  // Damage fire: a small cluster of flames + smoke puffs on the roof line
+  const fireGlow = new THREE.Mesh();
+  const flameGeo = new THREE.ConeGeometry(5, 14, 7);
+  const smokeMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, transparent: true, opacity: 0.55, roughness: 1 });
+  for (const [fx, fz, fs] of [
+    [-w * 0.18, d * 0.1, 1.1],
+    [w * 0.16, -d * 0.12, 0.85],
+    [0, d * 0.22, 0.7],
+  ]) {
+    const f = new THREE.Mesh(flameGeo, pal.fireGlow);
+    f.position.set(fx, model.height * 0.55, fz);
+    f.scale.setScalar(fs);
+    fireGlow.add(f);
+    const smoke = new THREE.Mesh(new THREE.IcosahedronGeometry(6 * fs, 0), smokeMat);
+    smoke.position.set(fx + 3, model.height * 0.55 + 16 * fs, fz);
+    fireGlow.add(smoke);
+  }
   fireGlow.visible = false;
   root.add(fireGlow);
-
-  enableShadows(structure);
 
   return {
     root,
@@ -1354,7 +1136,6 @@ export function createBuildingRig3D(b: BuildingEntity): BuildingRig3D {
     glbVersion: glbRegistry.getVersion(),
   };
 }
-
 function buildFlagPole(
   x: number,
   y: number,
