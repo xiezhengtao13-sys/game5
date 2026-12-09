@@ -24,6 +24,9 @@ export class SoundEngine {
   /** Rolling measure of how much fighting the player can hear; drives battle music intensity. */
   private combatHeat = 0;
   private heatTime = 0;
+  /** Battlefield ambience: wind bed + occasional birdsong (battle mood only). */
+  private ambience: { src: AudioBufferSourceNode; gain: GainNode; lfos: OscillatorNode[] } | null = null;
+  private birdTimer = 0;
 
   get muted(): boolean {
     return this._muted;
@@ -52,6 +55,70 @@ export class SoundEngine {
     this.mood = mood;
     this.combatHeat = 0;
     this.music?.setMood(mood);
+    if (mood === 'battle') this.startAmbience();
+    else this.stopAmbience();
+  }
+
+  private startAmbience(): void {
+    if (this.ambience || !this.ctx || !this.sfxBus || !this.noiseBuf) return;
+    const ctx = this.ctx;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    // Wind: band-limited noise whose colour and loudness swell slowly
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.value = 420;
+    bp.Q.value = 0.55;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.gain.setTargetAtTime(0.03, ctx.currentTime, 2.5);
+    const lfoA = ctx.createOscillator();
+    lfoA.frequency.value = 0.071;
+    const lfoAGain = ctx.createGain();
+    lfoAGain.gain.value = 0.014;
+    lfoA.connect(lfoAGain).connect(gain.gain);
+    const lfoB = ctx.createOscillator();
+    lfoB.frequency.value = 0.043;
+    const lfoBGain = ctx.createGain();
+    lfoBGain.gain.value = 180;
+    lfoB.connect(lfoBGain).connect(bp.frequency);
+    src.connect(bp).connect(gain).connect(this.sfxBus);
+    src.start();
+    lfoA.start();
+    lfoB.start();
+    this.ambience = { src, gain, lfos: [lfoA, lfoB] };
+    this.scheduleBird();
+  }
+
+  private stopAmbience(): void {
+    window.clearTimeout(this.birdTimer);
+    if (!this.ambience || !this.ctx) return;
+    const { src, gain, lfos } = this.ambience;
+    const t = this.ctx.currentTime;
+    gain.gain.cancelScheduledValues(t);
+    gain.gain.setTargetAtTime(0, t, 0.4);
+    src.stop(t + 2);
+    lfos.forEach((l) => l.stop(t + 2));
+    this.ambience = null;
+  }
+
+  /** A short two-to-four note chirp somewhere in the trees every few seconds. */
+  private scheduleBird(): void {
+    window.clearTimeout(this.birdTimer);
+    this.birdTimer = window.setTimeout(() => {
+      if (!this.ambience || !this.ctx || !this.sfxBus) return;
+      // Birds fall quiet while the fighting is loud
+      if (!this._muted && this.currentHeat() < 0.35) {
+        const base = 2300 + Math.random() * 1400;
+        const notes = 2 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < notes; i++) {
+          const f = base * (1 + (Math.random() - 0.3) * 0.25);
+          this.osc('sine', f, f * (1.12 + Math.random() * 0.2), i * (0.09 + Math.random() * 0.05), 0.07, 0.01, this.sfxBus, 0.25);
+        }
+      }
+      this.scheduleBird();
+    }, 3500 + Math.random() * 7000);
   }
 
   private applyVolumes(): void {
@@ -70,6 +137,7 @@ export class SoundEngine {
     }
     this.music.setMood(this.mood);
     this.music.start();
+    if (this.mood === 'battle') this.startAmbience();
   }
 
   private currentHeat(): number {
