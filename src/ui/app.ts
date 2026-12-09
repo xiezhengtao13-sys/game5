@@ -6,6 +6,7 @@ import { loadSettings, saveSettings, type GameSettings } from '../save/settings'
 import type { CitadelSaveState } from '../types';
 import { CitadelHubController, type LaunchBattleConfig } from './citadelUI';
 import { RTSBattleController } from './hud';
+import { drawMapPreview } from '../render/mapPreview';
 
 export class CrownfallApp {
   private root: HTMLElement;
@@ -14,6 +15,7 @@ export class CrownfallApp {
   private citadelHub: CitadelHubController | null = null;
   private battleCtrl: RTSBattleController | null = null;
   private settings: GameSettings = loadSettings();
+  private launching = false;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -61,7 +63,61 @@ export class CrownfallApp {
     });
   }
 
+  /**
+   * Building a battle (terrain, models, shaders) takes a moment; cover it with a veil that shows
+   * the map and a tip instead of a frozen screen, then fade into the battle.
+   */
   private startBattle(cfg: LaunchBattleConfig): void {
+    if (this.launching) return;
+    this.launching = true;
+    const veil = this.showVeil(cfg);
+    // Two frames so the veil is painted before the heavy work blocks the thread
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        try {
+          this.buildBattle(cfg);
+        } finally {
+          this.launching = false;
+          // Let the battle draw a couple of frames (shader compilation) before lifting the veil
+          let frames = 0;
+          const lift = () => {
+            if (++frames < 3) return void requestAnimationFrame(lift);
+            veil.classList.add('out');
+            window.setTimeout(() => veil.remove(), 850);
+          };
+          requestAnimationFrame(lift);
+        }
+      })
+    );
+  }
+
+  private showVeil(cfg: LaunchBattleConfig): HTMLElement {
+    const name = cfg.map.name;
+    const i = name.indexOf('：');
+    const kicker = i >= 0 ? name.slice(0, i) : cfg.mode === 'skirmish' ? '遭遇战' : '';
+    const title = (i >= 0 ? name.slice(i + 1) : name).split('·')[0].trim();
+    const tip = LOADING_TIPS[Math.floor(Math.random() * LOADING_TIPS.length)];
+    const veil = document.createElement('div');
+    veil.className = 'launch-veil';
+    veil.innerHTML = `
+      <div class="lv-body">
+        ${kicker ? `<div class="lv-kicker">${kicker}</div>` : ''}
+        <div class="lv-title">${title}</div>
+        <canvas class="lv-map"></canvas>
+        <div class="lv-spin"><i></i><span>⚔️ 集结军队</span></div>
+        <div class="lv-tip">💡 ${tip}</div>
+      </div>`;
+    document.body.appendChild(veil);
+    const c = veil.querySelector('canvas') as HTMLCanvasElement;
+    try {
+      drawMapPreview(c, cfg.map);
+    } catch {
+      c.remove();
+    }
+    return veil;
+  }
+
+  private buildBattle(cfg: LaunchBattleConfig): void {
     this.citadelHub?.destroy();
     this.citadelHub = null;
     this.battleCtrl?.destroy();
@@ -91,3 +147,17 @@ export class CrownfallApp {
     });
   }
 }
+
+/** One line of advice while a battle loads. */
+const LOADING_TIPS = [
+  '框选部队后右键地面：会边走边打（攻击移动）。',
+  '按住 Ctrl 右键：强制撤退，不理会沿路敌人。',
+  '工人空闲时左下角会提醒，点一下就能选中。',
+  '人口快满时记得先造农场，否则无法继续招募。',
+  '英雄升级后按 U 或点「技能 +1」学习技能。',
+  '按 Space 跳到最新警报；没有警报时回到英雄身边。',
+  'Ctrl + 数字键编队，数字键快速选中。',
+  '远程单位放在近战身后，交战更划算。',
+  '清理野怪能让英雄升级，还会掉落宝物。',
+  '矿上 5~6 名工人采金最有效率。',
+];
