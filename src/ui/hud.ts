@@ -1023,6 +1023,53 @@ export class RTSBattleController {
     return count;
   }
 
+  /** Nothing selected: what you own at a glance — army by type (click to select), workers, production. */
+  private armyOverviewHtml(): string {
+    const counts = new Map<string, number>();
+    let workers = 0;
+    let idleWorkers = 0;
+    for (const u of this.game.units) {
+      if (!u.alive || u.team !== 0) continue;
+      const def = getUnitDef(u.defId);
+      if (def.isWorker) {
+        workers++;
+        if (u.order.type === 'idle') idleWorkers++;
+      } else counts.set(u.defId, (counts.get(u.defId) ?? 0) + 1);
+    }
+    const chips = [...counts.entries()]
+      .sort((a, b) => Number(getUnitDef(b[0]).isHero ?? 0) - Number(getUnitDef(a[0]).isHero ?? 0) || b[1] - a[1])
+      .slice(0, 9)
+      .map(([id, n]) => {
+        const def = getUnitDef(id);
+        return `<button class="ao-chip" data-select-type="${id}" title="选中全部${def.name}">${unitGlyph(def)}<b>${n}</b></button>`;
+      })
+      .join('');
+    const producing = this.game.buildings
+      .filter((b) => b.alive && b.team === 0 && b.queue.length > 0)
+      .slice(0, 5)
+      .map((b) => {
+        const q = b.queue[0];
+        const name =
+          q.kind === 'unit' || q.kind === 'reviveHero'
+            ? UNITS[q.defId]?.name
+            : q.kind === 'tierUpgrade'
+              ? BUILDINGS[q.defId]?.name
+              : UPGRADES[q.defId]?.name;
+        return `<button class="ao-prod" data-select-building="${b.id}" title="${name ?? ''}${b.queue.length > 1 ? ` (+${b.queue.length - 1})` : ''}">
+          <span>${name ?? ''}</span><i data-qpct="${b.id}"></i></button>`;
+      })
+      .join('');
+    if (!chips && !workers && !producing) return '';
+    return `
+      <div class="army-overview">
+        <div class="ao-row">
+          ${chips}
+          ${workers ? `<span class="ao-chip ao-workers" title="工人${idleWorkers ? `（${idleWorkers} 个空闲）` : ''}">⛏️<b>${workers}</b>${idleWorkers ? `<em>${idleWorkers}</em>` : ''}</span>` : ''}
+        </div>
+        ${producing ? `<div class="ao-row">${producing}</div>` : ''}
+      </div>`;
+  }
+
   // ==========================================
   // MAIN GAME LOOP
   // ==========================================
@@ -1647,14 +1694,13 @@ export class RTSBattleController {
                      <div style="display:flex;gap:6px;flex-wrap:wrap">
                        ${selBuilding.queue
                          .map((q, idx) => {
-                           const pct = Math.round((1 - q.remaining / Math.max(0.1, q.total)) * 100);
                            const label =
                              q.kind === 'unit' || q.kind === 'reviveHero'
                                ? UNITS[q.defId]?.name
                                : q.kind === 'tierUpgrade'
                                  ? BUILDINGS[q.defId]?.name
                                  : UPGRADES[q.defId]?.name;
-                           return `<button class="btn btn-ghost btn-sm" data-cancel-q="${idx}" title="点击取消（全额退款）">${label} ${idx === 0 ? `${pct}%` : '…'} ✕</button>`;
+                           return `<button class="btn btn-ghost btn-sm" data-cancel-q="${idx}" title="点击取消（全额退款）">${label} ${idx === 0 ? `<span data-qtext="${selBuilding.id}"></span>` : '…'} ✕</button>`;
                          })
                          .join('')}
                      </div>
@@ -1670,6 +1716,8 @@ export class RTSBattleController {
       }
     } else {
       html = `
+        <div style="display:flex;flex-direction:column;justify-content:center;width:100%">
+        ${this.armyOverviewHtml()}
         <div class="quick-legend" title="完整操作见 ❔ 或 Esc 菜单">
           <span>${MOUSE_SVG('left')}<i class="ql-drag"></i> 框选</span>
           <span>${MOUSE_SVG('right')} 指挥</span>
@@ -1677,13 +1725,27 @@ export class RTSBattleController {
           <span><kbd>Space</kbd> 英雄</span>
           <span><kbd>Ctrl</kbd>${MOUSE_SVG('right')} 撤退</span>
         </div>
+        </div>
       `;
     }
 
     if (html !== this.lastHtml.center) {
       this.lastHtml.center = html;
       this.centerEl.innerHTML = html;
+      this.bindCenterPanel(selUnits, selBuilding?.id ?? null);
+    }
+    // Progress changes every refresh; update it in place so the buttons under the cursor stay put
+    this.centerEl.querySelectorAll<HTMLElement>('[data-qpct],[data-qtext]').forEach((el) => {
+      const b = this.game.buildings.find((x) => x.id === (el.dataset.qpct ?? el.dataset.qtext));
+      const q = b?.queue[0];
+      const pct = q ? Math.round((1 - q.remaining / Math.max(0.1, q.total)) * 100) : 0;
+      if (el.dataset.qpct) el.style.width = `${pct}%`;
+      else el.textContent = `${pct}%`;
+    });
+  }
 
+  private bindCenterPanel(selUnits: UnitEntity[], selBuildingId: string | null): void {
+    {
       if (selUnits.length === 1 && selUnits[0].isHero && selUnits[0].team === 0) {
         const hero = selUnits[0];
         this.centerEl.querySelectorAll<HTMLElement>('[data-inv-slot]').forEach((btn) => {
@@ -1693,6 +1755,29 @@ export class RTSBattleController {
           });
         });
       }
+      this.centerEl.querySelectorAll<HTMLElement>('[data-select-type]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const ids = this.game.units
+            .filter((u) => u.alive && u.team === 0 && u.defId === btn.dataset.selectType)
+            .map((u) => u.id);
+          if (ids.length === 0) return;
+          this.game.selectedUnitIds = new Set(ids);
+          this.game.selectedBuildingId = null;
+          this.game.activeSubgroupDefId = null;
+          this.game.playSfx('select');
+          this.refreshHUD();
+        });
+      });
+      this.centerEl.querySelectorAll<HTMLElement>('[data-select-building]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const b = this.game.buildings.find((x) => x.id === btn.dataset.selectBuilding);
+          if (!b) return;
+          this.game.selectedUnitIds = new Set();
+          this.game.selectedBuildingId = b.id;
+          this.game.playSfx('select');
+          this.refreshHUD();
+        });
+      });
       this.centerEl.querySelectorAll<HTMLElement>('[data-focus-unit]').forEach((btn) => {
         btn.addEventListener('click', () => {
           this.game.selectedUnitIds = new Set([btn.dataset.focusUnit!]);
@@ -1700,10 +1785,10 @@ export class RTSBattleController {
           this.refreshHUD();
         });
       });
-      if (selBuilding) {
+      if (selBuildingId) {
         this.centerEl.querySelectorAll<HTMLElement>('[data-cancel-q]').forEach((btn) => {
           btn.addEventListener('click', () => {
-            this.game.cancelQueueItem(selBuilding.id, Number(btn.dataset.cancelQ));
+            this.game.cancelQueueItem(selBuildingId, Number(btn.dataset.cancelQ));
             this.refreshHUD();
           });
         });
