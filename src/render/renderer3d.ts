@@ -1091,6 +1091,82 @@ export class RTSRenderer3D {
   }
 
   /**
+   * Fights the player can't see: a red arrow on the screen edge pointing at each recent
+   * "under attack" alert that is off-screen (newest two, at least ~6 tiles apart).
+   */
+  private drawThreatArrows(ctx: CanvasRenderingContext2D, game: RTSGame, fullW: number, fullH: number): void {
+    const top = TOPBAR_H + 112;
+    const bottom = fullH - CONSOLE_H - 72; // clear of the control-group tray
+    const left = 30;
+    const right = fullW - 30;
+    const shown: Array<{ x: number; y: number }> = [];
+    const t = performance.now() / 1000;
+    for (let i = game.alerts.length - 1; i >= 0 && shown.length < 2; i--) {
+      const a = game.alerts[i];
+      if (a.x === undefined || a.y === undefined) continue;
+      if (a.color !== '#ef4444' && a.color !== '#f87171') continue;
+      const age = game.elapsedTime - a.time;
+      if (age < 0 || age > 6) continue;
+      if (shown.some((p) => Math.hypot(p.x - a.x!, p.y - a.y!) < 200)) continue;
+      const ground = this.worldToScreen(a.x, a.y, 0, fullW, fullH);
+      if (ground.visible && ground.x > left && ground.x < right && ground.y > TOPBAR_H && ground.y < fullH - CONSOLE_H) continue;
+      shown.push({ x: a.x, y: a.y });
+      const cx = fullW / 2;
+      const cy = (top + bottom) / 2;
+      let dx = ground.x - cx;
+      let dy = ground.y - cy;
+      if (!ground.visible) {
+        dx = -dx;
+        dy = -dy;
+      }
+      const len = Math.hypot(dx, dy) || 1;
+      dx /= len;
+      dy /= len;
+      const sx = dx !== 0 ? (dx > 0 ? right - cx : left - cx) / dx : Infinity;
+      const sy = dy !== 0 ? (dy > 0 ? bottom - cy : top - cy) / dy : Infinity;
+      const k = Math.min(Math.abs(sx), Math.abs(sy));
+      const ax = cx + dx * k;
+      const ay = cy + dy * k;
+      const fade = age > 5 ? 6 - age : 1;
+      const nudge = Math.sin(t * 7) * 3;
+      ctx.save();
+      ctx.globalAlpha = fade;
+      // Pulsing danger halo
+      const ph = (t * 1.6) % 1;
+      ctx.strokeStyle = `rgba(239, 68, 68, ${0.8 * (1 - ph)})`;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(ax - dx * 4, ay - dy * 4, 14 + ph * 16, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.translate(ax + dx * nudge, ay + dy * nudge);
+      ctx.rotate(Math.atan2(dy, dx));
+      ctx.fillStyle = '#ef4444';
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(15, 0);
+      ctx.lineTo(-10, -13);
+      ctx.lineTo(-5, 0);
+      ctx.lineTo(-10, 13);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fill();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      // Crossed-swords badge just inside the arrow
+      ctx.font = '15px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(69, 10, 10, 0.85)';
+      ctx.beginPath();
+      ctx.arc(ax - dx * 30, ay - dy * 30, 12, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#fecaca';
+      ctx.fillText('⚔', ax - dx * 30, ay - dy * 30 + 1);
+      ctx.restore();
+    }
+  }
+
+  /**
    * Guidance marker: a pulsing ring on the target with a "mouse button + verb" prompt above it,
    * or, when the target is off-screen, an arrow on the screen edge pointing at it.
    */
@@ -1236,6 +1312,7 @@ export class RTSRenderer3D {
     if (overlays.guide && (overlays.guide.target || overlays.guide.input)) {
       this.drawGuide(ctx, overlays.guide, fullW, fullH);
     }
+    this.drawThreatArrows(ctx, game, fullW, fullH);
 
     // Why the placement preview is red
     const bg = overlays.buildGhost;
