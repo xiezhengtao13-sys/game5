@@ -1179,7 +1179,7 @@ export class RTSGame {
     if (!def.upgradesTo) return false;
     const nextDef = BUILDINGS[def.upgradesTo];
     if (b.team === 0 && nextDef?.townHallTier && nextDef.townHallTier > this.metaBonuses.caps.techTierCap) {
-      this.pushAlert(`科技上限 ${this.metaBonuses.caps.techTierCap} 本（在圣域升级领主堡解锁）`, '#fbbf24');
+      this.pushAlert(`🔒 科技上限 ${this.metaBonuses.caps.techTierCap} 本——在领地升级领主堡`, '#fbbf24');
       return false;
     }
     const team = this.teams[b.team];
@@ -3092,7 +3092,7 @@ export class RTSGame {
             spawnTime: this.elapsedTime,
           });
           const iName = ITEMS[z.dropItemId]?.name ?? '战利品';
-          this.pushAlert(`${z.name} 已肃清！掉落 ${iName}`, '#c084fc', victim.x, victim.y);
+          this.pushAlert(`🎁 ${z.name.replace(/（.*?）/g, '')} 已肃清 · ${iName}`, '#c084fc', victim.x, victim.y);
         }
       }
     }
@@ -3112,9 +3112,9 @@ export class RTSGame {
             spawnTime: this.elapsedTime,
           });
           const iName = ITEMS[itemDefId]?.name ?? '宝物';
-          this.spawnVfx({ kind: 'levelup', x: victim.x, y: victim.y, color: '#c084fc', size: 36, text: `掉落: ${iName}`, maxAge: 1.5 });
+          this.spawnVfx({ kind: 'levelup', x: victim.x, y: victim.y, color: '#c084fc', size: 36, text: `🎁 ${iName}`, maxAge: 1.5 });
           if (killerTeam === 0) {
-            this.pushAlert(`营地已清空！掉落 ${iName}`, '#c084fc', victim.x, victim.y);
+            this.pushAlert(`🎁 营地已清空 · ${iName}`, '#c084fc', victim.x, victim.y);
           }
         }
       }
@@ -3157,7 +3157,7 @@ export class RTSGame {
       if (tree) this.issueGatherLumber([w2.id], tree.id);
 
       this.spawnVfx({ kind: 'levelup', x: hall.x, y: hall.y, color: '#fde047', size: 75, text: '夺下第一座基地!', maxAge: 1.5 });
-      this.pushAlert('🎉 矿谷收复！第一座主城建立（+180金 +100木）', '#4ade80', hall.x, hall.y);
+      this.pushAlert('🏰 第一座主城！+180金 +100木', '#4ade80', hall.x, hall.y);
       this.onSfx?.('levelup');
       this.recomputeSupply(0);
       return;

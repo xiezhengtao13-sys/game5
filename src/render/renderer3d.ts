@@ -508,6 +508,10 @@ export class RTSRenderer3D {
       rig.root.position.set(u.x, this.groundY(u.x, u.y), u.y);
       // In Three.js our character faces +Z, while simulation facing 0 is +X -> yaw = Math.PI/2 - facing
       rig.body.rotation.y = Math.PI / 2 - u.facing;
+      // Flinch back for a moment when struck
+      const sinceHit = t - u.lastHitTime;
+      rig.body.rotation.order = 'YXZ';
+      rig.body.rotation.x = sinceHit >= 0 && sinceHit < 0.2 ? -0.22 * (1 - sinceHit / 0.2) : 0;
 
       const moving = Math.hypot(u.vx, u.vy) > 6;
       const walkCycle = Math.sin(u.animTimer * 1.6);
@@ -894,7 +898,8 @@ export class RTSRenderer3D {
       ctx.fill();
       drawGuidePill(ctx, g, cx, cy - 26, 1);
     } else {
-      // Edge arrow toward the off-screen target
+      // Edge arrow toward the off-screen target; kept below the alert feed and quest panel
+      const top = TOPBAR_H + 112;
       const cx = fullW / 2;
       const cy = (top + bottom) / 2;
       let dx = ground.x - cx;
@@ -1125,7 +1130,7 @@ export class RTSRenderer3D {
       }
 
       if (v.text) {
-        ctx.font = `bold ${Math.max(12, v.size)}px sans-serif`;
+        ctx.font = `bold ${Math.min(30, Math.max(12, v.size))}px sans-serif`;
         ctx.textAlign = 'center';
         ctx.strokeStyle = 'rgba(0,0,0,0.88)';
         ctx.lineWidth = 3.2;
