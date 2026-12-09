@@ -13,6 +13,7 @@ import type { GameSettings } from '../save/settings';
 import { Advisor } from './advisor';
 import { debriefRows, debriefTips } from './debrief';
 import { computeGuide, type Guide } from './guide';
+import { SpeechDirector } from './speech';
 import { bindSettingsPanel, settingsPanelHtml } from './settingsPanel';
 
 export interface BattleViewCallbacks {
@@ -52,6 +53,7 @@ export class RTSBattleController {
   private renderer!: RTSRenderer3D;
   private portrait3d!: Portrait3DViewer;
   private voiceSel = new Set<string>();
+  private speech!: SpeechDirector;
 
   private canvas3d!: HTMLCanvasElement;
   private portraitCanvas!: HTMLCanvasElement;
@@ -238,6 +240,9 @@ export class RTSBattleController {
       for (let up = BUILDINGS[bId]?.upgradesTo; up; up = BUILDINGS[up]?.upgradesTo) warm.push(['building', up]);
     }
     prewarmPortraits(warm);
+    this.speech = new SpeechDirector(this.container.querySelector('.rts-root') ?? this.container, this.game, (d) =>
+      this.game.playSfx('voice', d)
+    );
     this.handleResize();
     this.renderStoryBanner();
     this.refreshHUD();
@@ -472,6 +477,7 @@ export class RTSBattleController {
   destroy(): void {
     cancelAnimationFrame(this.rafId);
     window.clearTimeout(this.endBannerTimer);
+    this.speech?.destroy();
     if (this.titleCardTimer) window.clearTimeout(this.titleCardTimer);
     this.renderer.dispose();
     this.portrait3d.dispose();
@@ -1350,6 +1356,7 @@ export class RTSBattleController {
 
   private refreshHUD(): void {
     this.watchSelectionVoice();
+    this.speech?.update(this.storyIntroOpen, this.resultShown || this.game.matchEnded);
     const pTeam = this.game.teams[0];
     const mins = Math.floor(this.game.elapsedTime / 60);
     const secs = Math.floor(this.game.elapsedTime % 60);

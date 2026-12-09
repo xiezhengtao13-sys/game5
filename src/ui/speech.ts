@@ -1,0 +1,151 @@
+import { UNITS } from '../data/factions';
+import { getUnitDef } from '../engine/combat';
+import type { RTSGame } from '../engine/game';
+import { portraitIcon } from '../render/iconSnapshots';
+
+/**
+ * One-line story dialogue with the speaker's portrait: chapter openers, prologue milestones and
+ * taunts when an enemy hero or boss first comes into view. Lines queue, show for a few seconds
+ * above the command console and never block input.
+ */
+
+interface SpeechLine {
+  key: string;
+  who: string;
+  name: string;
+  text: string;
+  foe: boolean;
+  faction: string;
+}
+
+const OPENERS: Record<string, string> = {
+  exp_1_glade: '义军们，随我夺回晨曦城！',
+  exp_2_mine: '峡谷金脉在前——先占分矿，再升二本！',
+  exp_3_bloodridge: '血棘部落盘踞要塞，当心他们的英雄。',
+  exp_4_sanctum: '圣殿之巅……唯有三本大军才能决胜。',
+  exp_5_throne: '最后一战。王冠，就在这片荒原上。',
+};
+
+const QUEST_LINES: Record<string, string> = {
+  q1_scouts: '斥候已除。回军帐招兵买马！',
+  q2_recruit: '兵马已足——拿下黑狼矿谷！',
+  q3_outpost: '矿谷归我！这里就是我们的新主城。',
+  q4_grow: '兵营落成。晨曦城，就在北方。',
+};
+
+const TAUNTS: Record<string, string> = {
+  warlord_boss: '流亡的小鬼，也敢来晨曦城撒野？',
+  bandit_chief: '这片矿谷是黑狼的地盘！',
+  paladin: '圣光不容亵渎！',
+  archmage: '愚蠢的入侵者，冰霜会教你敬畏。',
+  blademaster: '剑下又多一个无名之鬼。',
+  farseer: '先祖之灵在注视着你。',
+};
+
+const BOSSES = new Set(['warlord_boss', 'bandit_chief']);
+
+export class SpeechDirector {
+  private el: HTMLElement;
+  private queue: SpeechLine[] = [];
+  private spoken = new Set<string>();
+  private questsSeen = new Set<string>();
+  private questsPrimed = false;
+  private current: { line: SpeechLine; until: number } | null = null;
+  private hideTimer = 0;
+
+  constructor(
+    parent: HTMLElement,
+    private game: RTSGame,
+    private onVoice: (detail: string) => void
+  ) {
+    this.el = document.createElement('div');
+    this.el.className = 'speech-layer';
+    parent.appendChild(this.el);
+  }
+
+  /** Called from the HUD refresh; `introOpen` holds lines back while the title card is up. */
+  update(introOpen: boolean, ended: boolean): void {
+    const now = performance.now();
+    if (ended) {
+      this.queue.length = 0;
+      if (this.current) this.hide();
+      return;
+    }
+    if (introOpen) return;
+    const g = this.game;
+    const leadId = this.leadHeroId();
+
+    // Chapter opener, a beat after the title card clears
+    const opener = OPENERS[g.map.id];
+    if (opener && leadId && g.elapsedTime > (g.map.isStoryTutorial ? 1.2 : 4.5)) {
+      this.say({ key: 'open', who: leadId, name: UNITS[leadId]?.name ?? '主角', text: opener, foe: false, faction: g.teams[0].faction });
+    }
+
+    // Prologue milestones
+    const quests = g.getCampaignQuests();
+    for (const q of quests) {
+      if (!q.completed || this.questsSeen.has(q.id)) continue;
+      this.questsSeen.add(q.id);
+      const text = QUEST_LINES[q.id];
+      if (this.questsPrimed && text && leadId) {
+        this.say({ key: `q:${q.id}`, who: leadId, name: UNITS[leadId]?.name ?? '主角', text, foe: false, faction: g.teams[0].faction });
+      }
+    }
+    this.questsPrimed = true;
+
+    // First sight of an enemy hero or boss
+    for (const u of g.units) {
+      if (!u.alive || u.team === 0 || !(u.isHero || BOSSES.has(u.defId))) continue;
+      const key = `foe:${u.defId}`;
+      if (this.spoken.has(key) || !TAUNTS[u.defId]) continue;
+      if (!g.fog.isWorldVisible(u.x, u.y)) continue;
+      const def = getUnitDef(u.defId);
+      this.say({ key, who: u.defId, name: def.title ? `${def.name}·${def.title}` : def.name, text: TAUNTS[u.defId], foe: true, faction: u.faction });
+    }
+
+    if (this.current && now > this.current.until) this.hide();
+    if (!this.current && this.queue.length) this.show(this.queue.shift()!, now);
+  }
+
+  private leadHeroId(): string | null {
+    const g = this.game;
+    const lead = g.units.find((u) => u.alive && u.team === 0 && u.isProtagonist) ?? g.units.find((u) => u.alive && u.team === 0 && u.isHero);
+    return lead?.defId ?? null;
+  }
+
+  private say(line: SpeechLine): void {
+    if (this.spoken.has(line.key)) return;
+    this.spoken.add(line.key);
+    this.queue.push(line);
+  }
+
+  private show(line: SpeechLine, now: number): void {
+    window.clearTimeout(this.hideTimer);
+    const dur = 2600 + line.text.length * 110;
+    this.current = { line, until: now + dur };
+    this.el.innerHTML = `
+      <div class="speech ${line.foe ? 'foe' : ''}">
+        <div class="sp-face">${portraitIcon('unit', line.who, line.foe ? '😈' : '👑', 'sp-pi')}</div>
+        <div class="sp-body">
+          <div class="sp-name">${line.name}</div>
+          <div class="sp-text">${line.text}</div>
+        </div>
+      </div>`;
+    this.onVoice(`hero:${line.faction === 'orc' || line.foe ? 'orc' : 'human'}:${line.foe ? 'select' : 'order'}`);
+  }
+
+  private hide(): void {
+    this.current = null;
+    const card = this.el.firstElementChild;
+    if (!card) return;
+    card.classList.add('out');
+    this.hideTimer = window.setTimeout(() => {
+      if (!this.current) this.el.innerHTML = '';
+    }, 400);
+  }
+
+  destroy(): void {
+    window.clearTimeout(this.hideTimer);
+    this.el.remove();
+  }
+}
