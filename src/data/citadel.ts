@@ -429,14 +429,20 @@ export function getForgeCraftCost(forgeLevel: number): { gold: number; essence: 
   };
 }
 
+/** Chance of each rarity when crafting at a forge level (sums to 1). */
+export function craftRarityOdds(forgeLevel: number): Record<'uncommon' | 'rare' | 'epic' | 'legendary', number> {
+  const legendary = forgeLevel >= 4 ? 0.08 + (forgeLevel - 4) * 0.1 : 0.02;
+  const epic = forgeLevel >= 3 ? 0.18 + (forgeLevel - 3) * 0.08 : 0.05;
+  const rare = 0.28 + forgeLevel * 0.05;
+  return { legendary, epic, rare, uncommon: Math.max(0, 1 - legendary - epic - rare) };
+}
+
 export function rollCraftRarity(forgeLevel: number, rng: () => number = Math.random): ItemRarity {
   const r = rng();
-  const legChance = forgeLevel >= 4 ? 0.08 + (forgeLevel - 4) * 0.1 : 0.02;
-  const epicChance = forgeLevel >= 3 ? 0.18 + (forgeLevel - 3) * 0.08 : 0.05;
-  const rareChance = 0.28 + forgeLevel * 0.05;
-  if (r < legChance) return 'legendary';
-  if (r < legChance + epicChance) return 'epic';
-  if (r < legChance + epicChance + rareChance) return 'rare';
+  const o = craftRarityOdds(forgeLevel);
+  if (r < o.legendary) return 'legendary';
+  if (r < o.legendary + o.epic) return 'epic';
+  if (r < o.legendary + o.epic + o.rare) return 'rare';
   return 'uncommon';
 }
 

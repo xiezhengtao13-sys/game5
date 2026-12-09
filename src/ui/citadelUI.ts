@@ -11,6 +11,7 @@ import {
   computeExpeditionBonuses,
   computeMetaCaps,
   computePendingTax,
+  craftRarityOdds,
   getEffectiveGearBonuses,
   getEnhanceCost,
   getForgeCraftCost,
@@ -36,6 +37,7 @@ import type {
   ForgeGearInstance,
   GameMode,
   ItemBonus,
+  ItemRarity,
   MapDef,
   ProtagonistClassId,
 } from '../types';
@@ -121,6 +123,8 @@ export class CitadelHubController {
   private showcaseViewer: Showcase3DViewer | null = null;
   /** Turntable of the selected hero on the 英雄 tab; kept across re-renders. */
   private heroStage: { el: HTMLDivElement; viewer: Showcase3DViewer; heroId: string } | null = null;
+  /** The item just forged, highlighted once on the next render. */
+  private freshGearUid = '';
   private heroStageFailed = false;
   private showcaseModelKey = 'unit:paladin';
   private toastMessage = '';
@@ -872,61 +876,88 @@ export class CitadelHubController {
     const craftCost = getForgeCraftCost(Math.max(1, forgeLv));
     const canCraft = forgeBuilt && this.save.crownGold >= craftCost.gold && this.save.starEssence >= craftCost.essence;
 
+    // Craft odds at this forge level, drawn as a stacked bar instead of a sentence
+    const o = craftRarityOdds(Math.max(1, forgeLv));
+    const odds: Array<[ItemRarity, number]> = [
+      ['uncommon', o.uncommon],
+      ['rare', o.rare],
+      ['epic', o.epic],
+      ['legendary', o.legendary],
+    ];
+    const slotLabel = (slot: string) => (slot === 'weapon' ? '武器' : slot === 'armor' ? '护甲' : '饰品');
+    const bag = [...this.save.gearBag].sort((a, b) => Number(!!b.equippedByHeroId) - Number(!!a.equippedByHeroId));
+
     body.innerHTML = `
       <div class="grid-scroll" style="width:100%">
-        <div class="panel-card gold-border" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
-          <div>
-            <div class="panel-title">⚒️ 锻造坊 ${forgeBuilt ? `Lv.${forgeLv}` : ''}</div>
-            <div class="panel-desc" style="margin:0">
-              ${
-                forgeBuilt
-                  ? `强化上限 +${forgeLv} · 升级锻造坊提高上限与稀有出率`
-                  : '🔒 先在「领地」建造锻造坊'
-              }
+        <div class="panel-card gold-border forge-head">
+          <div class="forge-anvil ${forgeBuilt ? '' : 'cold'}">⚒️</div>
+          <div class="forge-info">
+            <div class="panel-title" style="margin:0;justify-content:flex-start;gap:12px">
+              <span>锻造坊</span>
+              ${forgeBuilt ? `<span class="lv-pips" title="强化上限 +${forgeLv}">${Array.from({ length: 5 }, (_, i) => `<i class="${i < forgeLv ? 'on' : ''}"></i>`).join('')}</span>` : ''}
             </div>
+            ${
+              forgeBuilt
+                ? `<div class="odds-bar" title="锻造出率（升级锻造坊提高稀有出率）">
+                     ${odds
+                       .filter(([, p]) => p > 0.001)
+                       .map(([r, p]) => `<i style="flex:${p};background:${RARITY_COLORS[r]}" title="${RARITY_LABELS[r]} ${Math.round(p * 100)}%"><span>${Math.round(p * 100)}%</span></i>`)
+                       .join('')}
+                   </div>`
+                : '<div class="panel-desc" style="margin:0">🔒 先在「领地」建造锻造坊</div>'
+            }
           </div>
           ${
             forgeBuilt
-              ? `<button class="btn" id="btn-forge-craft" ${!canCraft ? 'disabled' : ''}>
-                   🔥 锻造随机神装 (👑${craftCost.gold} / ✨${craftCost.essence})
+              ? `<button class="btn ${canCraft ? 'btn-primary' : ''} build-cta forge-cta" id="btn-forge-craft" ${!canCraft ? 'disabled' : ''}>
+                   <span>🔥 锻造</span>
+                   <span class="cta-cost">
+                     <b class="${this.save.crownGold >= craftCost.gold ? '' : 'short'}">👑 ${craftCost.gold}</b>
+                     <b class="${this.save.starEssence >= craftCost.essence ? '' : 'short'}">✨ ${craftCost.essence}</b>
+                   </span>
                  </button>`
               : `<button class="btn btn-primary pulse-cta" data-goto-plot="forge">🏗️ 去领地建造锻造坊</button>`
           }
         </div>
 
-        <div class="grid-3" style="display:grid;gap:12px">
-          ${this.save.gearBag
+        <div class="gear-grid">
+          ${bag
             .map((g: ForgeGearInstance) => {
               const eff = getEffectiveGearBonuses(g);
               const enhCost = getEnhanceCost(g);
+              const capped = g.enhanceLevel >= forgeLv || g.enhanceLevel >= 5;
               const canEnh =
                 forgeBuilt &&
-                g.enhanceLevel < forgeLv &&
-                g.enhanceLevel < 5 &&
+                !capped &&
                 this.save.crownGold >= enhCost.gold &&
                 this.save.starEssence >= enhCost.essence;
               const salvageVal = getGearSalvageEssence(g);
-              const owner = g.equippedByHeroId ? UNITS[g.equippedByHeroId]?.name : null;
+              const owner = g.equippedByHeroId ? UNITS[g.equippedByHeroId] : null;
+              const fresh = g.uid === this.freshGearUid;
 
               return `
-                <div class="panel-card" style="border-color:${RARITY_COLORS[g.rarity]}">
-                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-                    <span style="font-weight:800;color:${RARITY_COLORS[g.rarity]}">${g.icon} ${g.name} ${g.enhanceLevel > 0 ? `+${g.enhanceLevel}` : ''}</span>
-                    <span class="stat-chip">${RARITY_LABELS[g.rarity]}</span>
-                  </div>
-                  <div style="font-size:11.5px;color:#94a3b8;margin-bottom:6px">
-                    ${g.slot === 'weapon' ? '武器' : g.slot === 'armor' ? '护甲' : '饰品'} ${owner ? `· 已装备于 ${owner}` : '· 闲置'}
-                  </div>
-                  <div style="font-size:12px;color:#e2e8f0;margin-bottom:10px">${this.formatBonusText(eff)}</div>
-                  <div style="display:flex;gap:6px;flex-wrap:wrap">
-                    <button class="btn btn-sm" data-enhance="${g.uid}" ${!canEnh ? 'disabled' : ''}>
-                      ⬆️ 强化+${g.enhanceLevel + 1} (${enhCost.gold}金/${enhCost.essence}精)
-                    </button>
-                    ${
-                      !owner
-                        ? `<button class="btn btn-ghost btn-sm" data-salvage="${g.uid}">♻️ 分解 (+${salvageVal}精)</button>`
-                        : ''
-                    }
+                <div class="gear-card ${fresh ? 'fresh' : ''}" style="--rc:${RARITY_COLORS[g.rarity]}" title="${RARITY_LABELS[g.rarity]} · ${slotLabel(g.slot)}">
+                  <div class="gear-icon">${g.icon}${g.enhanceLevel > 0 ? `<em>+${g.enhanceLevel}</em>` : ''}</div>
+                  <div class="gear-body">
+                    <div class="gear-name">${g.name}</div>
+                    <div class="gear-stats">${this.formatBonusText(eff)
+                      .split(' · ')
+                      .map((t) => `<span>${t}</span>`)
+                      .join('')}</div>
+                    <div class="gear-actions">
+                      ${
+                        owner
+                          ? `<span class="gear-owner" title="已装备于 ${owner.name}">${portraitIcon('unit', g.equippedByHeroId!, '👤', 'go-pi')}${owner.name}</span>`
+                          : `<button class="btn btn-ghost btn-sm" data-salvage="${g.uid}" title="分解为星辉精粹">♻️ +${salvageVal}✨</button>`
+                      }
+                      ${
+                        forgeBuilt
+                          ? capped
+                            ? `<span class="gear-cap" title="${g.enhanceLevel >= 5 ? '已满强化' : '升级锻造坊提高强化上限'}">${g.enhanceLevel >= 5 ? '🌟 满强化' : '🔒 上限'}</span>`
+                            : `<button class="btn btn-sm ${canEnh ? 'btn-primary' : ''}" data-enhance="${g.uid}" ${!canEnh ? 'disabled' : ''} title="强化至 +${g.enhanceLevel + 1}">⬆️ 👑${enhCost.gold} ✨${enhCost.essence}</button>`
+                          : ''
+                      }
+                    </div>
                   </div>
                 </div>
               `;
@@ -935,6 +966,7 @@ export class CitadelHubController {
         </div>
       </div>
     `;
+    this.freshGearUid = '';
 
     body.querySelector('#btn-forge-craft')?.addEventListener('click', () => {
       if (!canCraft) return;
@@ -943,6 +975,7 @@ export class CitadelHubController {
       const rarity = rollCraftRarity(forgeLv);
       const gear = rollForgeGear(rarity);
       this.save.gearBag.unshift(gear);
+      this.freshGearUid = gear.uid;
       saveCitadelState(this.save);
       this.sfx('build');
       this.sfx('complete', 300);
