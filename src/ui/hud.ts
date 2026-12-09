@@ -2100,7 +2100,7 @@ export class RTSBattleController {
         <button class="menu-btn" data-menu="settings">⚙️ 设置</button>
         <button class="menu-btn" data-menu="help">🎮 操作指南</button>
         <button class="menu-btn" data-menu="restart">🔄 重新开始本局</button>
-        <button class="menu-btn danger" data-menu="quit">🏳️ 放弃本局，返回圣域</button>`;
+        <button class="menu-btn danger" data-menu="quit">🏳️ 放弃本局</button>`;
     } else if (page === 'settings') {
       body = `${settingsPanelHtml(st)}
         <button class="menu-btn" data-menu="main">← 返回</button>`;
@@ -2156,34 +2156,13 @@ export class RTSBattleController {
         <div class="modal-box wide">
           <div class="panel-title">🎮 操作指南 <button class="btn btn-ghost btn-sm" id="close-help">关闭</button></div>
           <div class="help-grid">
-            <div class="help-sec">
-              <h4>选择</h4>
-              <p><kbd>左键</kbd> 点选 · <kbd>左键拖拽</kbd> 框选（有战士时自动排除工人）</p>
-              <p><kbd>Ctrl</kbd>+<kbd>左键</kbd> / <kbd>双击</kbd> 选中屏幕内同类单位</p>
-              <p><kbd>Shift</kbd>+<kbd>左键</kbd> 加选 / 减选 · <kbd>\`</kbd> 选中全部军队 · <kbd>Tab</kbd> 切换子编组</p>
-              <p><kbd>Ctrl</kbd>+<kbd>1~5</kbd> 编队 · <kbd>Shift</kbd>+<kbd>1~5</kbd> 加入编队 · <kbd>1~5</kbd> 选择（连按两次跳转镜头）</p>
-              <p><kbd>F1~F4</kbd> 选中英雄 · <kbd>Space</kbd> 镜头回到主角</p>
-            </div>
-            <div class="help-sec">
-              <h4>指挥</h4>
-              <p><kbd>右键</kbd> 智能指令：地面＝攻击移动，敌人＝攻击，金矿/树木＝采集，己方未完工建筑＝建造/修理</p>
-              <p><kbd>Shift</kbd>+<kbd>右键</kbd> 追加路点（按住 Shift 显示路线）</p>
-              <p><kbd>Ctrl</kbd>+<kbd>右键</kbd> 或 <kbd>M</kbd> 强制移动（撤退，不迎战）· <kbd>P</kbd> 巡逻</p>
-              <p><kbd>Z</kbd> 停止 · <kbd>H</kbd> 坚守 · <kbd>右键拖拽</kbd> 红框＝集火框内敌人，黄框＝集结到中心</p>
-              <p>多单位移动会自动排成阵型：近战在前，远程在后</p>
-            </div>
-            <div class="help-sec">
-              <h4>镜头与界面</h4>
-              <p><kbd>W A S D</kbd> / 方向键 / 屏幕边缘 / 中键拖拽 平移 · <kbd>滚轮</kbd> 缩放</p>
-              <p>小地图：左键跳转，右键攻击移动（Shift 追加路点）</p>
-              <p>指令面板按钮右上角为快捷键；<kbd>Esc</kbd> 取消当前指令</p>
-            </div>
-            <div class="help-sec">
-              <h4>经济</h4>
-              <p>工人是非战斗单位：采金、伐木、建造。人口不足时先造农场/地洞。</p>
-              <p><kbd>.</kbd> 选中空闲工人（编队栏也会提示空闲数量）· 采集中的工人可互相穿行</p>
-              <p><kbd>Q E R F</kbd> 释放英雄技能，<kbd>U</kbd> 打开技能加点。</p>
-            </div>
+            ${HELP_SECTIONS.map(
+              (sec) => `
+              <div class="help-sec">
+                <h4>${sec.title}</h4>
+                ${sec.rows.map(([keys, act]) => `<div class="hk"><span class="hk-keys">${keys}</span><span class="hk-act">${act}</span></div>`).join('')}
+              </div>`
+            ).join('')}
           </div>
         </div>
       </div>
@@ -2421,6 +2400,54 @@ function matchupLine(def: ReturnType<typeof getUnitDef>, compact = false): strin
   if (m.resists.length && !compact) parts.push(`<span class="mu-res">🛡️ 抗 ${m.resists.join('、')}</span>`);
   return parts.length ? `<div class="matchup">${parts.join('')}</div>` : '';
 }
+
+const L = (): string => MOUSE_SVG('left');
+const R = (): string => MOUSE_SVG('right');
+const K = (...keys: string[]): string => keys.map((k) => `<kbd>${k}</kbd>`).join('');
+
+/** Quick-reference card: input on the left, two-to-four word action on the right. */
+const HELP_SECTIONS: { title: string; rows: [string, string][] }[] = [
+  {
+    title: '选择',
+    rows: [
+      [L(), '点选'],
+      [`${L()}<i class="ql-drag"></i>`, '框选'],
+      [`${K('Ctrl')}${L()} 或双击`, '同类单位'],
+      [`${K('Shift')}${L()}`, '加选 / 减选'],
+      [`${K('`')} ${K('Tab')}`, '全军 · 切换兵种'],
+      [`${K('Ctrl')}${K('1~5')}`, '编队（再按数字选中）'],
+      [`${K('F1~F4')} ${K('Space')}`, '英雄 · 回到主角'],
+    ],
+  },
+  {
+    title: '指挥',
+    rows: [
+      [R(), '移动 · 进攻 · 采集 · 修理'],
+      [`${K('Shift')}${R()}`, '追加路点'],
+      [`${K('Ctrl')}${R()} ${K('M')}`, '撤退（不迎战）'],
+      [`${R()}<i class="ql-drag"></i>`, '集火 / 集结'],
+      [`${K('Z')} ${K('H')} ${K('P')}`, '停止 · 坚守 · 巡逻'],
+      [`${K('Q')}${K('E')}${K('R')}${K('F')} ${K('U')}`, '技能 · 加点'],
+    ],
+  },
+  {
+    title: '镜头',
+    rows: [
+      [`${K('W')}${K('A')}${K('S')}${K('D')}`, '平移（或屏幕边缘）'],
+      ['滚轮', '缩放'],
+      [`小地图 ${L()} ${R()}`, '跳转 · 进攻'],
+      [K('Esc'), '取消 / 菜单'],
+    ],
+  },
+  {
+    title: '经济',
+    rows: [
+      [K('.'), '空闲工人'],
+      ['🍗 满了', '造农场 / 地洞'],
+      ['⛏️ 6 人', '一座金矿饱和'],
+    ],
+  },
+];
 
 /** Inline mouse glyph with the left or right button lit, for key legends. */
 function MOUSE_SVG(button: 'left' | 'right'): string {
