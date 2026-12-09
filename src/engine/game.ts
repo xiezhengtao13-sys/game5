@@ -121,6 +121,9 @@ export class RTSGame {
   private fogTimer = 0;
   private alertSeq = 1;
   private lastAttackAlertTime = -10;
+  private stipendTimer = 0;
+  /** Prologue safety net: the first blow that would kill the protagonist leaves them at 1 HP instead. */
+  private protagonistSaves = 0;
   private onSfx?: SfxCallback;
 
   // Deterministic-friendly RNG wrapper
@@ -175,6 +178,7 @@ export class RTSGame {
       3: makeTeam(3, 'human', 0, 0),
     };
 
+    this.protagonistSaves = opts.map.isStoryTutorial ? 1 : 0;
     this.initializeMap();
     this.recomputeSupply(0);
     this.recomputeSupply(1);
@@ -435,7 +439,7 @@ export class RTSGame {
     }
 
     this.storyBannerText = m.storyIntro ?? null;
-    this.pushAlert('序章开启：左键框选战士编队，右键框选消灭林道斥候！切记：主角阵亡则战役失败！', '#fde047', hero.x, hero.y);
+    this.pushAlert('序章开启：右键点击敌人即可进攻。切记：主角阵亡则战役失败！', '#fde047', hero.x, hero.y);
   }
 
   private paintRoad(x0: number, y0: number, x1: number, y1: number, width: number): void {
@@ -1796,6 +1800,20 @@ export class RTSGame {
     return true;
   }
 
+  /**
+   * Prologue: before the first gold mine is taken, loyal villagers donate a trickle of gold to the
+   * exile camp, so losing a few early soldiers can never leave the player unable to recruit.
+   */
+  private tickExileStipend(dt: number): void {
+    this.stipendTimer += dt;
+    if (this.stipendTimer < 4) return;
+    this.stipendTimer -= 4;
+    const camp = this.buildings.find((b) => b.alive && b.team === 0 && b.defId === 'exile_camp');
+    if (!camp) return;
+    this.teams[0].gold += 6;
+    this.spawnVfx({ kind: 'gold', x: camp.x, y: camp.y - 34, color: '#fbbf24', size: 11, text: '+6', maxAge: 0.8 });
+  }
+
   private addOrRefreshBuff(u: UnitEntity, buff: UnitEntity['buffs'][number]): void {
     const idx = u.buffs.findIndex((b) => b.id === buff.id);
     if (idx >= 0) {
@@ -1816,6 +1834,7 @@ export class RTSGame {
 
     // 1. Update Buildings (queues, tower attacks, fountains)
     this.updateBuildings(dt);
+    if (this.map.isStoryTutorial && !this.outpostCaptured) this.tickExileStipend(dt);
 
     // 2. Update Units (stats, buffs, orders, movement, combat, harvesting)
     this.updateUnits(dt);
@@ -2058,6 +2077,7 @@ export class RTSGame {
       for (let i = u.buffs.length - 1; i >= 0; i--) {
         const bf = u.buffs[i];
         bf.duration -= dt;
+        if (bf.healPerSec) u.hp = Math.min(u.maxHp, u.hp + bf.healPerSec * dt);
         if (bf.bladestorm && bf.damagePerSec) {
           u.facing += dt * 16;
           // Tick damage smoothly
@@ -2908,6 +2928,23 @@ export class RTSGame {
       this.onSfx?.('alert');
     }
 
+    if (target.hp <= 0 && target.isProtagonist && this.protagonistSaves > 0) {
+      this.protagonistSaves--;
+      target.hp = 1;
+      this.addOrRefreshBuff(target, {
+        id: 'last_stand',
+        name: '圣光庇护',
+        duration: 5,
+        maxDuration: 5,
+        invulnerable: true,
+        healPerSec: target.maxHp * 0.1,
+      });
+      this.spawnVfx({ kind: 'levelup', x: target.x, y: target.y, color: '#fde047', size: 60, text: '圣光庇护!', maxAge: 1.3 });
+      this.pushAlert('🛡️ 圣光庇护！主角险些阵亡，获得 5 秒无敌与治疗。这样的庇护只有一次——快把英雄撤回后方！', '#fde047', target.x, target.y);
+      this.onSfx?.('spell');
+      return;
+    }
+
     if (target.hp <= 0) {
       this.handleUnitDeath(target, attacker?.team);
     }
@@ -3295,8 +3332,8 @@ export class RTSGame {
       {
         id: 'q1_scouts',
         title: '1. 乱世试锋 · 清剿林道斥候',
-        detail: '左键框选英雄与战士，右键框选敌人自动集火消灭！',
-        hint: '提示：右键框选无敌人时会集结至框选中心点',
+        detail: '你的英雄和两名步兵已经选中。点击“定位”找到斥候，然后右键点击敌人发起攻击！',
+        hint: '提示：右键拖出红框可以一次锁定框内所有敌人；左键拖框可重新选择部队',
         targetTileX: 20,
         targetTileY: 48,
         completed: scoutsDone,
@@ -3305,7 +3342,7 @@ export class RTSGame {
       {
         id: 'q2_recruit',
         title: '2. 招兵买马 · 扩充起义队伍',
-        detail: '点击流亡军帐，招募工人（不参与战斗）与更多战士。',
+        detail: '左键点击流亡军帐，在右下角招募工人（不参与战斗）与更多战士。军帐会持续获得义军捐献的金币。',
         hint: '目标：至少拥有 1 名工人与 4 名战斗单位',
         targetTileX: this.map.playerStart.tileX + 1,
         targetTileY: this.map.playerStart.tileY + 1,
@@ -3315,8 +3352,8 @@ export class RTSGame {
       {
         id: 'q3_outpost',
         title: '3. 夺取首城 · 占领黑狼矿谷',
-        detail: '击败黑狼匪首并摧毁矿谷营寨，建立你的第一座主城与金矿！',
-        hint: '敌军仅限矿谷区域内防守，绝不会偷袭大后方',
+        detail: '击败黑狼匪首，并右键攻击摧毁矿谷营寨，它会变成你的第一座主城与金矿！',
+        hint: '敌军只在矿谷内防守，不会偷袭后方；英雄受伤可以先撤回营地回血',
         targetTileX: 26,
         targetTileY: 50,
         completed: outpostDone,
@@ -3325,8 +3362,8 @@ export class RTSGame {
       {
         id: 'q4_grow',
         title: '4. 屯田壮大 · 建造兵营扩军',
-        detail: '选中工人按 B 建造兵营与农舍，继续采金伐木壮大军团！',
-        hint: '可顺路在生命之泉回血、在乱世商队给英雄买药水',
+        detail: '选中一名工人，按 B 打开建造菜单，建造兵营（训练士兵）和农舍（提升人口）。',
+        hint: '也可以招募到 8 名战士；地图中央的生命之泉能回血，商队可以给英雄买药水',
         targetTileX: 37,
         targetTileY: 30,
         completed: growDone,
@@ -3335,7 +3372,7 @@ export class RTSGame {
       {
         id: 'q5_city',
         title: '5. 终局攻城 · 攻陷晨曦旧城',
-        detail: '率军突破铁桥，击败铁腕督军并摧毁【军阀总督府】定鼎建国！',
+        detail: '集结大军（按 ` 选中全部军队），沿大路突破铁桥与城门，摧毁【军阀总督府】！',
         hint: '⚠️ 主角英雄阵亡将直接失败，善用 Q/E/R/F 技能与血瓶！',
         targetTileX: 53,
         targetTileY: 11,

@@ -1217,3 +1217,15 @@ kbd {
 .rts-alert-line.jump { pointer-events: auto; cursor: pointer; }
 .rts-alert-line.jump:hover { filter: brightness(1.25); }
 .alert-jump { font-size: 11px; opacity: 0.8; }
+
+.story-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px 14px;
+  font-size: 12px;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.75);
+  padding: 8px 10px;
+  border-radius: 6px;
+  line-height: 1.5;
+}

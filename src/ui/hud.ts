@@ -224,10 +224,13 @@ export class RTSBattleController {
           <button class="btn btn-sm" id="btn-close-story">⚔️ 开始征战</button>
         </div>
         <div style="font-size:12.5px;color:#e2e8f0;line-height:1.6;margin-bottom:8px">${this.game.storyBannerText}</div>
-        <div style="font-size:11.5px;color:#93c5fd;background:rgba(15,23,42,0.75);padding:7px 10px;border-radius:6px;line-height:1.55">
-          <b>精简操作速记：</b>
-          <code>WASD</code> 移动视角 · <code>左键框选</code> 战士并编队 · <code>右键点选/右键框选</code> 锁定框内敌军集火（框内无敌人时自动行军至框选中心点）· <code>Q E R F</code> 主角技能 · 工人绝不参与战斗！
+        <div class="story-controls">
+          <div><kbd>左键</kbd> 选择单位 / <kbd>左键拖拽</kbd> 框选部队</div>
+          <div><kbd>右键</kbd> 移动、进攻（点敌人）、采集（点金矿或树林）</div>
+          <div><kbd>W A S D</kbd> 或鼠标移到屏幕边缘：移动镜头 · <kbd>滚轮</kbd> 缩放</div>
+          <div><kbd>Q E R F</kbd> 英雄技能 · <kbd>Space</kbd> 回到英雄 · <kbd>Esc</kbd> 暂停菜单</div>
         </div>
+        <div style="font-size:11.5px;color:#94a3b8;margin-top:6px">右上角的 <b style="color:#fde68a">战役目标</b> 会一步步告诉你下一步做什么；地图上的金色光柱标出目标位置。</div>
       </div>
     `;
     this.storyEl.querySelector('#btn-close-story')?.addEventListener('click', () => {

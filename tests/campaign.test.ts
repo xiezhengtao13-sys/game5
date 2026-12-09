@@ -87,7 +87,18 @@ describe('Streamlined RTS Controls, Meta Caps & Chapter 1 Story Campaign', () =>
     protag.x = enemy.x - 18;
     protag.y = enemy.y;
     enemy.order = { type: 'attackUnit', targetEntityId: protag.id };
-    for (let i = 0; i < 40 && !game.matchEnded; i++) {
+    for (let i = 0; i < 40 && !protag.buffs.some((b) => b.id === 'last_stand'); i++) {
+      game.step(0.05);
+    }
+    // The prologue forgives the first lethal blow exactly once...
+    expect(game.matchEnded).toBe(false);
+    expect(protag.alive).toBe(true);
+    expect(protag.buffs.some((b) => b.id === 'last_stand' && b.invulnerable)).toBe(true);
+
+    // ...after that, protagonist death is an immediate defeat
+    protag.buffs = [];
+    protag.hp = 1;
+    for (let i = 0; i < 60 && !game.matchEnded; i++) {
       game.step(0.05);
     }
     expect(game.matchEnded).toBe(true);
