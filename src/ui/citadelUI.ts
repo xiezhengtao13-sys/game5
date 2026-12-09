@@ -65,6 +65,8 @@ export class CitadelHubController {
   private onSettingsChange: (patch: Partial<GameSettings>) => void;
 
   private activeTab: CitadelTab = 'campaign';
+  /** The first render fades in from black (coming back from a battle); later re-renders don't. */
+  private entered = false;
   private selectedPlot: CitadelBuildingId = 'keep';
   private hoveredPlot: CitadelBuildingId | null = null;
   private selectedHeroId = 'paladin';
@@ -206,7 +208,7 @@ export class CitadelHubController {
     const pendingTax = computePendingTax(this.save);
 
     this.container.innerHTML = `
-      <div class="citadel-shell">
+      <div class="citadel-shell${this.entered ? '' : ' entering'}">
         <div class="citadel-topbar">
           <div class="brand-group">
             <div class="brand-emblem">👑</div>
@@ -252,6 +254,8 @@ export class CitadelHubController {
         <div class="citadel-main" id="citadel-body"></div>
       </div>
     `;
+
+    this.entered = true;
 
     // Bind top/nav buttons
     this.container.querySelectorAll<HTMLElement>('[data-tab]').forEach((el) => {
