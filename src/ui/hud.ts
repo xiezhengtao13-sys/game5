@@ -234,6 +234,7 @@ export class RTSBattleController {
     for (const bId of fMeta.buildMenu) {
       warm.push(['building', bId]);
       for (const uId of BUILDINGS[bId]?.trains ?? []) warm.push(['unit', uId]);
+      for (let up = BUILDINGS[bId]?.upgradesTo; up; up = BUILDINGS[up]?.upgradesTo) warm.push(['building', up]);
     }
     prewarmPortraits(warm);
     this.handleResize();
@@ -2095,8 +2096,9 @@ export class RTSBattleController {
         if (bDef.upgradesTo) {
           const nextB = BUILDINGS[bDef.upgradesTo];
           const capped = nextB?.townHallTier && nextB.townHallTier > this.game.metaBonuses.caps.techTierCap;
+          const upPi = capped ? '' : portraitIcon('building', bDef.upgradesTo, '');
           cmds.push({
-            icon: '⬆️',
+            icon: upPi ? `${upPi}<b class="cmd-up">⬆</b>` : '⬆️',
             label: capped ? '🔒 3本' : nextB.name,
             hotkey: 'U',
             costText: `${bDef.upgradeGold}g/${bDef.upgradeLumber}w`,
