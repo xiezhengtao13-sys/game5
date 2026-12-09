@@ -345,6 +345,16 @@ export class CitadelHubController {
     else if (this.activeTab === 'academy') this.renderAcademyTab(body);
     else if (this.activeTab === 'models3d') this.renderModels3DTab(body);
     else this.renderCampaignTab(body);
+
+    // "Go build it" shortcuts from locked features jump to that plot on the 领地 tab
+    body.querySelectorAll<HTMLElement>('[data-goto-plot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.sfx('select');
+        this.activeTab = 'citadel';
+        this.selectedPlot = el.dataset.gotoPlot as CitadelBuildingId;
+        this.render();
+      });
+    });
   }
 
   // ==========================================
@@ -654,9 +664,11 @@ export class CitadelHubController {
             </div>
             ${
               heroMeta.rank < 5
-                ? `<button class="btn btn-sm" id="btn-rank-up" ${!canRankUp ? 'disabled' : ''}>
-                     ⭐ 突破 ${heroMeta.rank + 1}★ (${rankGold}金 / ${rankEssence}精粹${heroMeta.rank >= heroHallLv ? ` · 需英灵圣殿 Lv.${heroMeta.rank + 1}` : ''})
-                   </button>`
+                ? heroMeta.rank >= heroHallLv
+                  ? `<button class="btn btn-ghost btn-sm" data-goto-plot="hero_hall" title="前往领地升级英灵圣殿">🔒 突破 ${heroMeta.rank + 1}★ 需英灵圣殿 Lv.${heroMeta.rank + 1} →</button>`
+                  : `<button class="btn btn-sm" id="btn-rank-up" ${!canRankUp ? 'disabled' : ''}>
+                       ⭐ 突破 ${heroMeta.rank + 1}★ (${rankGold}金 / ${rankEssence}精粹)
+                     </button>`
                 : `<span class="stat-chip" style="color:#fbbf24">🌟 已达五星满阶</span>`
             }
           </div>
@@ -814,9 +826,13 @@ export class CitadelHubController {
               }
             </div>
           </div>
-          <button class="btn" id="btn-forge-craft" ${!canCraft ? 'disabled' : ''}>
-            🔥 锻造随机神装 (👑${craftCost.gold} / ✨${craftCost.essence})
-          </button>
+          ${
+            forgeBuilt
+              ? `<button class="btn" id="btn-forge-craft" ${!canCraft ? 'disabled' : ''}>
+                   🔥 锻造随机神装 (👑${craftCost.gold} / ✨${craftCost.essence})
+                 </button>`
+              : `<button class="btn btn-primary pulse-cta" data-goto-plot="forge">🏗️ 去领地建造锻造坊</button>`
+          }
         </div>
 
         <div class="grid-3" style="display:grid;gap:12px">
@@ -913,15 +929,14 @@ export class CitadelHubController {
 
     body.innerHTML = `
       <div class="grid-scroll" style="width:100%">
-        <div class="panel-card gold-border">
-          <div class="panel-title">📘 研究院 ${acadLv > 0 ? `Lv.${acadLv}` : ''}</div>
-          <div class="panel-desc" style="margin:0">
-            ${
-              acadLv > 0
-                ? '永久强化经济、军团与英雄'
-                : '🔒 先在「领地」建造研究院'
-            }
+        <div class="panel-card gold-border" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div>
+            <div class="panel-title">📘 研究院 ${acadLv > 0 ? `Lv.${acadLv}` : ''}</div>
+            <div class="panel-desc" style="margin:0">
+              ${acadLv > 0 ? '永久强化经济、军团与英雄' : '🔒 先在「领地」建造研究院'}
+            </div>
           </div>
+          ${acadLv > 0 ? '' : `<button class="btn btn-primary pulse-cta" data-goto-plot="academy">🏗️ 去领地建造研究院</button>`}
         </div>
 
         <div class="grid-3" style="display:grid;gap:12px">
@@ -947,9 +962,11 @@ export class CitadelHubController {
                 ${
                   isMax
                     ? `<div class="stat-chip" style="color:#fbbf24">🌟 已研习满级</div>`
-                    : `<button class="btn btn-sm" style="width:100%" data-upgrade-talent="${t.id}" ${!canBuy ? 'disabled' : ''}>
-                         ${!unlocked ? `🔒 需奥术研究院 Lv.${t.requireAcademyLevel}` : `⬆️ 研习 Lv.${cur + 1} (👑${gCost} / ✨${eCost})`}
-                       </button>`
+                    : !unlocked
+                      ? `<button class="btn btn-ghost btn-sm" style="width:100%" data-goto-plot="academy" title="前往领地升级研究院">🔒 需研究院 Lv.${t.requireAcademyLevel} →</button>`
+                      : `<button class="btn btn-sm" style="width:100%" data-upgrade-talent="${t.id}" ${!canBuy ? 'disabled' : ''}>
+                           ⬆️ 研习 Lv.${cur + 1} (👑${gCost} / ✨${eCost})
+                         </button>`
                 }
               </div>
             `;

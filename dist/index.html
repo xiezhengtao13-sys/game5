@@ -4350,7 +4350,7 @@ ${lb}`)}const Ru=new WeakSet;function aa(r){if(Ru.has(r)||(Ru.add(r),r.isShaderM
 
         <div class="citadel-main" id="citadel-body"></div>
       </div>
-    `,this.entered=!0,this.container.querySelectorAll("[data-tab]").forEach(n=>{n.addEventListener("click",()=>{this.activeTab!==n.dataset.tab&&this.sfx("select"),this.activeTab=n.dataset.tab,this.render()})}),this.container.querySelectorAll("[data-pick-faction]").forEach(n=>{n.addEventListener("click",()=>{const s=n.dataset.pickFaction;this.save.selectedFaction=s,this.skirmishEnemyFaction=s==="human"?"orc":"human",this.selectedHeroId=Rn[s].heroIds[0],hi(this.save),this.render()})}),this.container.querySelector("#btn-claim-tax")?.addEventListener("click",()=>{const n=Ud(this.save);n.gold<=0||(this.save.crownGold+=n.gold,this.save.stone+=n.stone,this.save.starEssence+=n.essence,this.save.lastClaimTime=Date.now(),hi(this.save),this.sfx("gold"),this.showToast(`征收成功！+${n.gold} 王冠金币，+${n.stone} 城建石材${n.essence>0?`，+${n.essence} 星辉精粹`:""}`))}),this.container.querySelector("#btn-hub-mute")?.addEventListener("click",()=>{this.onToggleMute(),this.render()}),this.container.querySelector("#btn-hub-settings")?.addEventListener("click",()=>this.openSettings()),this.container.querySelector("#btn-quick-start")?.addEventListener("click",()=>{const n=_n[0];this.onLaunchBattle({mode:"expedition",map:n,playerFaction:this.save.selectedFaction,enemyFaction:n.enemyFaction,protagonistClass:this.save.protagonistClass??"paladin",difficulty:n.defaultDifficulty})}),this.showcaseViewer?.dispose(),this.showcaseViewer=null;const i=this.container.querySelector("#citadel-body");this.activeTab==="citadel"?this.renderCitadelTab(i):this.activeTab==="heroes"?this.renderHeroesTab(i):this.activeTab==="forge"?this.renderForgeTab(i):this.activeTab==="academy"?this.renderAcademyTab(i):this.activeTab==="models3d"?this.renderModels3DTab(i):this.renderCampaignTab(i)}renderModels3DTab(e){const t=[{key:"unit:paladin",kind:"unit",defId:"paladin",label:"🛡️ 圣殿领主",tag:"主角英雄"},{key:"unit:blademaster",kind:"unit",defId:"blademaster",label:"⚔️ 烈风剑圣",tag:"主角英雄"},{key:"unit:archmage",kind:"unit",defId:"archmage",label:"🔮 星穹大法师",tag:"主角英雄"},{key:"unit:warlord_boss",kind:"unit",defId:"warlord_boss",label:"👹 铁腕督军",tag:"首章Boss"},{key:"unit:footman",kind:"unit",defId:"footman",label:"🛡️ 圣殿步兵",tag:"精锐战士"},{key:"unit:knight",kind:"unit",defId:"knight",label:"🐎 圣光骑士",tag:"骑兵坐骑"},{key:"unit:gryphon",kind:"unit",defId:"gryphon",label:"🦅 狮鹫骑士",tag:"展翼空军"},{key:"unit:rifleman",kind:"unit",defId:"rifleman",label:"🔫 矮人火枪手",tag:"远程火枪"},{key:"unit:grunt",kind:"unit",defId:"grunt",label:"🪓 血斧步兵",tag:"重斧近战"},{key:"unit:peasant",kind:"unit",defId:"peasant",label:"⛏️ 后勤工人",tag:"非战斗"},{key:"building:exile_camp",kind:"building",defId:"exile_camp",label:"⛺ 流亡起义军帐",tag:"初始营地"},{key:"building:castle",kind:"building",defId:"castle",label:"🏰 圣光城堡",tag:"三本主城"},{key:"building:warlord_citadel",kind:"building",defId:"warlord_citadel",label:"🏯 晨曦总督府",tag:"攻城目标"},{key:"building:gold_mine",kind:"building",defId:"gold_mine",label:"🪙 富饶金矿",tag:"资源矿洞"}],i=t.find(a=>a.key===this.showcaseModelKey)??t[0],n=pi.getFileName(i.defId);e.innerHTML=`
+    `,this.entered=!0,this.container.querySelectorAll("[data-tab]").forEach(n=>{n.addEventListener("click",()=>{this.activeTab!==n.dataset.tab&&this.sfx("select"),this.activeTab=n.dataset.tab,this.render()})}),this.container.querySelectorAll("[data-pick-faction]").forEach(n=>{n.addEventListener("click",()=>{const s=n.dataset.pickFaction;this.save.selectedFaction=s,this.skirmishEnemyFaction=s==="human"?"orc":"human",this.selectedHeroId=Rn[s].heroIds[0],hi(this.save),this.render()})}),this.container.querySelector("#btn-claim-tax")?.addEventListener("click",()=>{const n=Ud(this.save);n.gold<=0||(this.save.crownGold+=n.gold,this.save.stone+=n.stone,this.save.starEssence+=n.essence,this.save.lastClaimTime=Date.now(),hi(this.save),this.sfx("gold"),this.showToast(`征收成功！+${n.gold} 王冠金币，+${n.stone} 城建石材${n.essence>0?`，+${n.essence} 星辉精粹`:""}`))}),this.container.querySelector("#btn-hub-mute")?.addEventListener("click",()=>{this.onToggleMute(),this.render()}),this.container.querySelector("#btn-hub-settings")?.addEventListener("click",()=>this.openSettings()),this.container.querySelector("#btn-quick-start")?.addEventListener("click",()=>{const n=_n[0];this.onLaunchBattle({mode:"expedition",map:n,playerFaction:this.save.selectedFaction,enemyFaction:n.enemyFaction,protagonistClass:this.save.protagonistClass??"paladin",difficulty:n.defaultDifficulty})}),this.showcaseViewer?.dispose(),this.showcaseViewer=null;const i=this.container.querySelector("#citadel-body");this.activeTab==="citadel"?this.renderCitadelTab(i):this.activeTab==="heroes"?this.renderHeroesTab(i):this.activeTab==="forge"?this.renderForgeTab(i):this.activeTab==="academy"?this.renderAcademyTab(i):this.activeTab==="models3d"?this.renderModels3DTab(i):this.renderCampaignTab(i),i.querySelectorAll("[data-goto-plot]").forEach(n=>{n.addEventListener("click",()=>{this.sfx("select"),this.activeTab="citadel",this.selectedPlot=n.dataset.gotoPlot,this.render()})})}renderModels3DTab(e){const t=[{key:"unit:paladin",kind:"unit",defId:"paladin",label:"🛡️ 圣殿领主",tag:"主角英雄"},{key:"unit:blademaster",kind:"unit",defId:"blademaster",label:"⚔️ 烈风剑圣",tag:"主角英雄"},{key:"unit:archmage",kind:"unit",defId:"archmage",label:"🔮 星穹大法师",tag:"主角英雄"},{key:"unit:warlord_boss",kind:"unit",defId:"warlord_boss",label:"👹 铁腕督军",tag:"首章Boss"},{key:"unit:footman",kind:"unit",defId:"footman",label:"🛡️ 圣殿步兵",tag:"精锐战士"},{key:"unit:knight",kind:"unit",defId:"knight",label:"🐎 圣光骑士",tag:"骑兵坐骑"},{key:"unit:gryphon",kind:"unit",defId:"gryphon",label:"🦅 狮鹫骑士",tag:"展翼空军"},{key:"unit:rifleman",kind:"unit",defId:"rifleman",label:"🔫 矮人火枪手",tag:"远程火枪"},{key:"unit:grunt",kind:"unit",defId:"grunt",label:"🪓 血斧步兵",tag:"重斧近战"},{key:"unit:peasant",kind:"unit",defId:"peasant",label:"⛏️ 后勤工人",tag:"非战斗"},{key:"building:exile_camp",kind:"building",defId:"exile_camp",label:"⛺ 流亡起义军帐",tag:"初始营地"},{key:"building:castle",kind:"building",defId:"castle",label:"🏰 圣光城堡",tag:"三本主城"},{key:"building:warlord_citadel",kind:"building",defId:"warlord_citadel",label:"🏯 晨曦总督府",tag:"攻城目标"},{key:"building:gold_mine",kind:"building",defId:"gold_mine",label:"🪙 富饶金矿",tag:"资源矿洞"}],i=t.find(a=>a.key===this.showcaseModelKey)??t[0],n=pi.getFileName(i.defId);e.innerHTML=`
       <div class="citadel-canvas-wrap" style="flex:1.45;display:flex;flex-direction:column">
         <canvas id="showcase-3d-canvas" style="width:100%;height:100%"></canvas>
         <div class="citadel-canvas-hint">🔄 按住鼠标左键拖动 360° 检视曲面精雕 3D 建模 · ${i.label} ${n?`(自定义 GLB: ${n})`:"(零成本程序精雕 PBR 高模)"}</div>
@@ -4479,9 +4479,9 @@ ${lb}`)}const Ru=new WeakSet;function aa(r){if(Ru.has(r)||(Ru.add(r),r.isShaderM
               <span class="stat-chip">🛡️ 星阶护甲 +${i.rank-1}</span>
               <span class="stat-chip">🏆 参战 ${i.battlesPlayed} 场 · 击杀 ${i.totalKills}</span>
             </div>
-            ${i.rank<5?`<button class="btn btn-sm" id="btn-rank-up" ${c?"":"disabled"}>
-                     ⭐ 突破 ${i.rank+1}★ (${a}金 / ${o}精粹${i.rank>=s?` · 需英灵圣殿 Lv.${i.rank+1}`:""})
-                   </button>`:'<span class="stat-chip" style="color:#fbbf24">🌟 已达五星满阶</span>'}
+            ${i.rank<5?i.rank>=s?`<button class="btn btn-ghost btn-sm" data-goto-plot="hero_hall" title="前往领地升级英灵圣殿">🔒 突破 ${i.rank+1}★ 需英灵圣殿 Lv.${i.rank+1} →</button>`:`<button class="btn btn-sm" id="btn-rank-up" ${c?"":"disabled"}>
+                       ⭐ 突破 ${i.rank+1}★ (${a}金 / ${o}精粹)
+                     </button>`:'<span class="stat-chip" style="color:#fbbf24">🌟 已达五星满阶</span>'}
           </div>
           </div>
           </div>
@@ -4530,9 +4530,9 @@ ${lb}`)}const Ru=new WeakSet;function aa(r){if(Ru.has(r)||(Ru.add(r),r.isShaderM
               ${i?`强化上限 +${n} · 升级锻造坊提高上限与稀有出率`:"🔒 先在「领地」建造锻造坊"}
             </div>
           </div>
-          <button class="btn" id="btn-forge-craft" ${a?"":"disabled"}>
-            🔥 锻造随机神装 (👑${s.gold} / ✨${s.essence})
-          </button>
+          ${i?`<button class="btn" id="btn-forge-craft" ${a?"":"disabled"}>
+                   🔥 锻造随机神装 (👑${s.gold} / ✨${s.essence})
+                 </button>`:'<button class="btn btn-primary pulse-cta" data-goto-plot="forge">🏗️ 去领地建造锻造坊</button>'}
         </div>
 
         <div class="grid-3" style="display:grid;gap:12px">
@@ -4558,11 +4558,14 @@ ${lb}`)}const Ru=new WeakSet;function aa(r){if(Ru.has(r)||(Ru.add(r),r.isShaderM
       </div>
     `,e.querySelector("#btn-forge-craft")?.addEventListener("click",()=>{if(!a)return;this.save.crownGold-=s.gold,this.save.starEssence-=s.essence;const o=Ap(n),c=Fu(o);this.save.gearBag.unshift(c),hi(this.save),this.sfx("build"),this.sfx("complete",300),this.showToast(`🔥 锻造成功！获得 [${Er[c.rarity]}] ${c.name}！`)}),e.querySelectorAll("[data-enhance]").forEach(o=>{o.addEventListener("click",()=>{const c=this.save.gearBag.find(d=>d.uid===o.dataset.enhance);if(!c||c.enhanceLevel>=n||c.enhanceLevel>=5)return;const l=Dd(c);this.save.crownGold<l.gold||this.save.starEssence<l.essence||(this.save.crownGold-=l.gold,this.save.starEssence-=l.essence,c.enhanceLevel+=1,hi(this.save),this.sfx("spell"),this.showToast(`✨ ${c.name} 强化成功至 +${c.enhanceLevel}！`))})}),e.querySelectorAll("[data-salvage]").forEach(o=>{o.addEventListener("click",()=>{const c=this.save.gearBag.findIndex(h=>h.uid===o.dataset.salvage&&!h.equippedByHeroId);if(c===-1)return;const[l]=this.save.gearBag.splice(c,1),d=kd(l);this.save.starEssence+=d,hi(this.save),this.sfx("gold"),this.showToast(`♻️ 分解 ${l.name}，获得 +${d} 星辉精粹`)})})}renderAcademyTab(e){const t=this.save.buildings.academy,i=t?.built?t.level:0;e.innerHTML=`
       <div class="grid-scroll" style="width:100%">
-        <div class="panel-card gold-border">
-          <div class="panel-title">📘 研究院 ${i>0?`Lv.${i}`:""}</div>
-          <div class="panel-desc" style="margin:0">
-            ${i>0?"永久强化经济、军团与英雄":"🔒 先在「领地」建造研究院"}
+        <div class="panel-card gold-border" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px">
+          <div>
+            <div class="panel-title">📘 研究院 ${i>0?`Lv.${i}`:""}</div>
+            <div class="panel-desc" style="margin:0">
+              ${i>0?"永久强化经济、军团与英雄":"🔒 先在「领地」建造研究院"}
+            </div>
           </div>
+          ${i>0?"":'<button class="btn btn-primary pulse-cta" data-goto-plot="academy">🏗️ 去领地建造研究院</button>'}
         </div>
 
         <div class="grid-3" style="display:grid;gap:12px">
@@ -4576,9 +4579,9 @@ ${lb}`)}const Ru=new WeakSet;function aa(r){if(Ru.has(r)||(Ru.add(r),r.isShaderM
                 <div style="font-size:12.5px;color:#4ade80;font-weight:700;margin-bottom:10px">
                   当前加成：+${s*n.valuePerLevel}${n.unitLabel}
                 </div>
-                ${a?'<div class="stat-chip" style="color:#fbbf24">🌟 已研习满级</div>':`<button class="btn btn-sm" style="width:100%" data-upgrade-talent="${n.id}" ${d?"":"disabled"}>
-                         ${o?`⬆️ 研习 Lv.${s+1} (👑${c} / ✨${l})`:`🔒 需奥术研究院 Lv.${n.requireAcademyLevel}`}
-                       </button>`}
+                ${a?'<div class="stat-chip" style="color:#fbbf24">🌟 已研习满级</div>':o?`<button class="btn btn-sm" style="width:100%" data-upgrade-talent="${n.id}" ${d?"":"disabled"}>
+                           ⬆️ 研习 Lv.${s+1} (👑${c} / ✨${l})
+                         </button>`:`<button class="btn btn-ghost btn-sm" style="width:100%" data-goto-plot="academy" title="前往领地升级研究院">🔒 需研究院 Lv.${n.requireAcademyLevel} →</button>`}
               </div>
             `}).join("")}
         </div>
