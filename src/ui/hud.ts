@@ -2402,13 +2402,13 @@ function unitStatsTooltip(def: ReturnType<typeof getUnitDef>): string {
   const ranged = def.attackRange > 80;
   const dps = ((def.attackMin + def.attackMax) / 2 / Math.max(0.1, def.attackCooldown)).toFixed(1);
   const combat = def.isNonCombatant
-    ? '<div class="tt-row">⛏️ 非战斗单位：采金、伐木、建造与修理</div>'
+    ? ''
     : `<div class="tt-row">⚔️ ${def.attackMin}-${def.attackMax} ${ATTACK_TYPE_LABELS[def.attackType]}（每秒约 ${dps}）· ${ranged ? `远程 ${def.attackRange}` : '近战'}${def.isFlying ? ' · ✈️ 飞行' : ''}</div>`;
   return `
     <div class="tt-stats">
       <div class="tt-row">❤️ ${def.maxHp} 生命 · 🛡️ ${def.armor} ${ARMOR_TYPE_LABELS[def.armorType]} · 👟 ${def.moveSpeed}</div>
       ${combat}
-      ${matchupLine(def)}
+      ${def.isNonCombatant ? '' : matchupLine(def)}
     </div>`;
 }
 

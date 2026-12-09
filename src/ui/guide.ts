@@ -226,6 +226,15 @@ function tipGuide(g: RTSGame, k: Kit, tipId: string): Guide {
       if (!k.selUnits.some((u) => u.id === h.id)) return { target: { x: h.x, y: h.y }, input: 'lmb', verb: '选中英雄' };
       return { target: { x: hall.x, y: hall.y }, input: 'rmb', mod: 'Ctrl', verb: '撤退' };
     }
+    case 'attack_move': {
+      const foeHall = g.buildings.find((b) => b.alive && b.team === 1 && g.getBuildingDef(b.defId).isTownHall);
+      return foeHall ? k.armyTo(foeHall.x, foeHall.y, '进攻') : NONE;
+    }
+    case 'groups':
+      if (k.selFighters.length === 0) return { input: 'key', key: '`', verb: '选中全军' };
+      return { input: 'key', mod: 'Ctrl', key: '2', verb: '编为 2 队' };
+    case 'float_gold':
+      return k.build(f.barracksId);
     default:
       return NONE;
   }

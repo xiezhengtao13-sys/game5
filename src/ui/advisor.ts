@@ -255,14 +255,14 @@ const RULES: TipRule[] = [
     id: 'attack_move',
     icon: '🚩',
     title: '是时候进攻了',
-    modes: ['skirmish'],
+    modes: MATCH,
     check: (g, f) => {
       if (f.t < 330 || f.army.length < 10) return null;
       const enemyHall = g.buildings.find((b) => b.alive && b.team === 1 && BUILDINGS[b.defId]?.isTownHall);
       if (!enemyHall) return null;
       if (f.army.some((u) => Math.hypot(u.x - enemyHall.x, u.y - enemyHall.y) < 900)) return null;
       return {
-        text: '选中全军，在小地图上右键敌方基地。',
+        text: '选中全军，右键敌方主城。',
       };
     },
   },
