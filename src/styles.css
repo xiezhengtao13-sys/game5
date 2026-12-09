@@ -1792,8 +1792,8 @@ button.ao-chip:hover { border-color: #fbbf24; }
 }
 .ao-prod {
   position: relative;
-  min-width: 92px;
-  padding: 3px 8px;
+  min-width: 44px;
+  padding: 2px 6px 4px;
   border-radius: 6px;
   border: 1px solid rgba(56, 189, 248, 0.35);
   background: rgba(8, 47, 73, 0.55);
@@ -1803,8 +1803,9 @@ button.ao-chip:hover { border-color: #fbbf24; }
   cursor: pointer;
   text-align: left;
 }
-.ao-prod span { position: relative; z-index: 1; }
-.ao-prod i {
+.ao-prod span { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 2px; }
+.ao-prod span b { font-size: 10.5px; color: #e0f2fe; }
+.ao-prod i[data-qpct] {
   position: absolute;
   left: 0;
   bottom: 0;
@@ -1901,3 +1902,100 @@ button.ao-chip:hover { border-color: #fbbf24; }
 }
 .skill-icon { font-size: 24px; }
 .skill-name { font-size: 12px; font-weight: 700; color: #f1f5f9; text-align: center; }
+
+/* 3D model snapshots used as icons (see render/iconSnapshots.ts) */
+.pi {
+  display: inline-block;
+  width: 1.6em;
+  height: 1.6em;
+  vertical-align: middle;
+  background: center / contain no-repeat;
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.7));
+  font-style: normal;
+}
+.pi-chip { width: 24px; height: 24px; margin: -3px 0; }
+.cmd-icon .pi { width: 34px; height: 34px; margin: -6px 0 -3px; }
+.cmd-btn.cmd-pi {
+  justify-content: flex-start;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(148, 163, 184, 0.22), transparent 62%),
+    linear-gradient(180deg, #263553, #131c30);
+}
+.cmd-btn.cmd-pi .cmd-icon .pi { width: 46px; height: 46px; margin: -2px 0 0; }
+.cmd-btn.cmd-pi .cmd-cost { text-shadow: 0 1px 2px #000, 0 0 3px #000; }
+.mc-icon .pi { width: 40px; height: 40px; margin-top: -2px; }
+.gc-icon .pi { width: 20px; height: 20px; margin: -4px 0; }
+
+/* Production queue tiles on the selected building */
+.q-row { display: flex; gap: 5px; flex-wrap: wrap; }
+.q-tile {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: radial-gradient(circle at 50% 35%, rgba(51, 65, 85, 0.85), rgba(15, 23, 42, 0.95));
+  display: grid;
+  place-items: center;
+  font-size: 18px;
+  overflow: hidden;
+  cursor: pointer;
+  padding: 0;
+}
+.q-tile.q-now { width: 48px; height: 48px; border-color: rgba(56, 189, 248, 0.6); }
+.q-tile .pi { width: 34px; height: 34px; }
+.q-tile.q-now .pi { width: 42px; height: 42px; }
+.q-tile i[data-qpct] { position: absolute; left: 0; bottom: 0; height: 4px; background: #38bdf8; }
+.q-tile em {
+  position: absolute;
+  left: 2px;
+  top: 1px;
+  font: 700 9.5px/1 var(--font-ui);
+  font-style: normal;
+  color: #e0f2fe;
+  text-shadow: 0 1px 2px #000;
+}
+.q-tile b {
+  position: absolute;
+  right: 2px;
+  top: 1px;
+  font-size: 9px;
+  color: #fca5a5;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.q-tile:hover { border-color: #f87171; }
+.q-tile:hover b { opacity: 1; }
+
+/* Selection panel bars: numbers live inside the bar */
+.sbar {
+  position: relative;
+  height: 15px;
+  margin-bottom: 4px;
+  border-radius: 4px;
+  background: rgba(2, 6, 23, 0.75);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  overflow: hidden;
+}
+.sbar i {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.25), transparent 55%), var(--sbar, #22c55e);
+  transition: width 0.25s ease;
+}
+.sbar span {
+  position: relative;
+  display: block;
+  text-align: center;
+  font: 700 10.5px/14px var(--font-ui);
+  color: #f8fafc;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  letter-spacing: 0.3px;
+}
+.sbar-hp { --sbar: #16a34a; }
+.sbar-hp-mid { --sbar: #ca8a04; }
+.sbar-hp-low { --sbar: #dc2626; }
+.sbar-mp { --sbar: #0284c7; height: 12px; }
+.sbar-mp span { font-size: 9.5px; line-height: 11px; }
+.sbar-xp { --sbar: #9333ea; height: 9px; }
+.sbar-xp span { font-size: 8.5px; line-height: 8px; }

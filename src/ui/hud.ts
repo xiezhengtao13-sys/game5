@@ -7,6 +7,7 @@ import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
 import { RTSRenderer3D, type Camera3DState } from '../render/renderer3d';
 import { Portrait3DViewer } from '../render/turntable3d';
+import { portraitIcon, prewarmPortraits } from '../render/iconSnapshots';
 import type { MatchResult, UnitEntity } from '../types';
 import type { GameSettings } from '../save/settings';
 import { Advisor } from './advisor';
@@ -227,6 +228,14 @@ export class RTSBattleController {
     // Thunder rolls in a moment after the flash
     this.renderer.onLightning = () => window.setTimeout(() => this.game.playSfx('thunder'), 450 + Math.random() * 900);
     this.portrait3d = new Portrait3DViewer(this.portraitCanvas);
+    // Snapshot the icons this faction will need while the player reads the opening banner
+    const fMeta = FACTION_META[this.game.teams[0].faction];
+    const warm: Array<['unit' | 'building', string]> = [];
+    for (const bId of fMeta.buildMenu) {
+      warm.push(['building', bId]);
+      for (const uId of BUILDINGS[bId]?.trains ?? []) warm.push(['unit', uId]);
+    }
+    prewarmPortraits(warm);
     this.handleResize();
     this.renderStoryBanner();
     this.refreshHUD();
@@ -1041,7 +1050,7 @@ export class RTSBattleController {
       .slice(0, 9)
       .map(([id, n]) => {
         const def = getUnitDef(id);
-        return `<button class="ao-chip" data-select-type="${id}" title="选中全部${def.name}">${unitGlyph(def)}<b>${n}</b></button>`;
+        return `<button class="ao-chip" data-select-type="${id}" title="选中全部${def.name}">${portraitIcon('unit', id, unitGlyph(def), 'pi-chip')}<b>${n}</b></button>`;
       })
       .join('');
     const producing = this.game.buildings
@@ -1055,8 +1064,14 @@ export class RTSBattleController {
             : q.kind === 'tierUpgrade'
               ? BUILDINGS[q.defId]?.name
               : UPGRADES[q.defId]?.name;
+        const icon =
+          q.kind === 'unit' || q.kind === 'reviveHero'
+            ? portraitIcon('unit', q.defId, unitGlyph(getUnitDef(q.defId)), 'pi-chip')
+            : q.kind === 'tierUpgrade'
+              ? portraitIcon('building', q.defId, '⬆️', 'pi-chip')
+              : (UPGRADES[q.defId]?.icon ?? '🔬');
         return `<button class="ao-prod" data-select-building="${b.id}" title="${name ?? ''}${b.queue.length > 1 ? ` (+${b.queue.length - 1})` : ''}">
-          <span>${name ?? ''}</span><i data-qpct="${b.id}"></i></button>`;
+          <span>${icon}${b.queue.length > 1 ? `<b>×${b.queue.length}</b>` : ''}</span><i data-qpct="${b.id}"></i></button>`;
       })
       .join('');
     if (!chips && !workers && !producing) return '';
@@ -1064,7 +1079,7 @@ export class RTSBattleController {
       <div class="army-overview">
         <div class="ao-row">
           ${chips}
-          ${workers ? `<span class="ao-chip ao-workers" title="工人${idleWorkers ? `（${idleWorkers} 个空闲）` : ''}">⛏️<b>${workers}</b>${idleWorkers ? `<em>${idleWorkers}</em>` : ''}</span>` : ''}
+          ${workers ? `<span class="ao-chip ao-workers" title="工人${idleWorkers ? `（${idleWorkers} 个空闲）` : ''}">${portraitIcon('unit', this.game.teams[0].faction === 'orc' ? 'peon' : 'peasant', '⛏️', 'pi-chip')}<b>${workers}</b>${idleWorkers ? `<em>${idleWorkers}</em>` : ''}</span>` : ''}
         </div>
         ${producing ? `<div class="ao-row">${producing}</div>` : ''}
       </div>`;
@@ -1460,7 +1475,7 @@ export class RTSBattleController {
       for (const m of members) counts.set(m.defId, (counts.get(m.defId) ?? 0) + 1);
       const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
       return `<button class="group-chip" data-recall-squad="${num}" title="第 ${num} 队（按 ${num} 选择，连按两次跳转）">
-        <span class="gc-num">${num}</span><span class="gc-icon">${unitGlyph(getUnitDef(top))}</span><span class="gc-count">${members.length}</span>
+        <span class="gc-num">${num}</span><span class="gc-icon">${portraitIcon('unit', top, unitGlyph(getUnitDef(top)))}</span><span class="gc-count">${members.length}</span>
       </button>`;
     });
 
@@ -1590,24 +1605,16 @@ export class RTSBattleController {
               ${u.team !== 0 ? '<span class="stat-chip" style="color:#fca5a5">敌方</span>' : ''}
             </div>
             <div class="unit-role" title="${def.role}">${def.role}</div>
-            <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-              <span style="font-size:11px;width:62px;color:#4ade80">HP ${Math.round(u.hp)}/${u.maxHp}</span>
-              <div class="bar-track" style="flex:1"><div class="bar-fill" style="width:${hpPct}%;background:#22c55e"></div></div>
-            </div>
-            ${
-              u.maxMana > 0
-                ? `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
-                     <span style="font-size:11px;width:62px;color:#38bdf8">MP ${Math.round(u.mana)}/${u.maxMana}</span>
-                     <div class="bar-track" style="flex:1"><div class="bar-fill" style="width:${mpPct}%;background:#38bdf8"></div></div>
-                   </div>`
-                : ''
-            }
+            ${statBar(hpPct, `${Math.round(u.hp)} / ${u.maxHp}`, hpPct > 60 ? 'hp' : hpPct > 30 ? 'hp-mid' : 'hp-low', '生命')}
+            ${u.maxMana > 0 ? statBar(mpPct, `${Math.round(u.mana)} / ${u.maxMana}`, 'mp', '法力') : ''}
             ${
               u.isHero
-                ? `<div style="display:flex;align-items:center;gap:8px;margin-bottom:5px">
-                     <span style="font-size:11px;width:62px;color:#c084fc">XP ${u.heroLevel >= u.heroLevelCap ? '已达上限' : `${u.heroXp}/${u.heroXpToNext}`}</span>
-                     <div class="bar-track" style="flex:1;height:5px"><div class="bar-fill" style="width:${u.heroLevel >= u.heroLevelCap ? 100 : xpPct}%;background:#a855f7"></div></div>
-                   </div>`
+                ? statBar(
+                    u.heroLevel >= u.heroLevelCap ? 100 : xpPct,
+                    u.heroLevel >= u.heroLevelCap ? '等级已达上限' : `${u.heroXp} / ${u.heroXpToNext}`,
+                    'xp',
+                    '经验'
+                  )
                 : ''
             }
           </div>
@@ -1653,10 +1660,11 @@ export class RTSBattleController {
                 const def = getUnitDef(u.defId);
                 const pct = Math.round((u.hp / Math.max(1, u.maxHp)) * 100);
                 const hpCol = pct > 60 ? '#22c55e' : pct > 30 ? '#eab308' : '#ef4444';
+                const mcIcon = portraitIcon('unit', u.defId, unitGlyph(def));
                 return `
                   <button class="multi-card ${u.defId === activeSub ? 'subgroup' : ''} ${u.isHero ? 'hero' : ''}" data-focus-unit="${u.id}" title="${def.name}${u.isHero ? ` Lv.${u.heroLevel}` : ''} · ${Math.round(u.hp)}/${u.maxHp}">
-                    <span class="mc-icon">${unitGlyph(def)}</span>
-                    <span class="mc-name">${def.name}</span>
+                    <span class="mc-icon">${mcIcon}</span>
+                    ${mcIcon.startsWith('<i') ? '' : `<span class="mc-name">${def.name}</span>`}
                     ${u.isHero ? `<span class="mc-lv">${u.heroLevel}</span>` : ''}
                     <div class="mc-bar"><div style="width:${pct}%;background:${hpCol}"></div></div>
                   </button>
@@ -1695,16 +1703,13 @@ export class RTSBattleController {
               ${
                 def.isGoldMine
                   ? `<div style="font-size:14px;font-weight:800;color:#fbbf24">🪙 ${selBuilding.goldRemaining ?? 0}</div>`
-                  : `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-                       <span style="font-size:11.5px;color:#4ade80">HP ${Math.round(selBuilding.hp)}/${selBuilding.maxHp}</span>
-                       <div class="bar-track" style="flex:1"><div class="bar-fill" style="width:${hpPct}%;background:#22c55e"></div></div>
-                     </div>`
+                  : statBar(hpPct, `${Math.round(selBuilding.hp)} / ${selBuilding.maxHp}`, hpPct > 60 ? 'hp' : hpPct > 30 ? 'hp-mid' : 'hp-low', '耐久')
               }
             </div>
             ${
               selBuilding.team === 0 && selBuilding.queue.length > 0
                 ? `<div>
-                     <div style="display:flex;gap:6px;flex-wrap:wrap">
+                     <div class="q-row">
                        ${selBuilding.queue
                          .map((q, idx) => {
                            const label =
@@ -1713,7 +1718,13 @@ export class RTSBattleController {
                                : q.kind === 'tierUpgrade'
                                  ? BUILDINGS[q.defId]?.name
                                  : UPGRADES[q.defId]?.name;
-                           return `<button class="btn btn-ghost btn-sm" data-cancel-q="${idx}" title="点击取消（全额退款）">${label} ${idx === 0 ? `<span data-qtext="${selBuilding.id}"></span>` : '…'} ✕</button>`;
+                           const icon =
+                             q.kind === 'unit' || q.kind === 'reviveHero'
+                               ? portraitIcon('unit', q.defId, unitGlyph(getUnitDef(q.defId)))
+                               : q.kind === 'tierUpgrade'
+                                 ? portraitIcon('building', q.defId, '⬆️')
+                                 : (UPGRADES[q.defId]?.icon ?? '🔬');
+                           return `<button class="q-tile ${idx === 0 ? 'q-now' : ''}" data-cancel-q="${idx}" title="${label ?? ''} · 点击取消（全额退款）">${icon}${idx === 0 ? `<i data-qpct="${selBuilding.id}"></i><em data-qtext="${selBuilding.id}"></em>` : ''}<b>✕</b></button>`;
                          })
                          .join('')}
                      </div>
@@ -1831,7 +1842,7 @@ export class RTSBattleController {
           const bDef = BUILDINGS[bId];
           const lockedTier = bDef.requiresTier && this.game.teams[0].tier < bDef.requiresTier;
           cmds.push({
-            icon: bDef.isTownHall ? '🏰' : bDef.isAltar ? '⚜️' : bDef.foodProvided ? '🏠' : bDef.attackMax ? '🗼' : '🏛️',
+            icon: portraitIcon('building', bId, bDef.isTownHall ? '🏰' : bDef.isAltar ? '⚜️' : bDef.foodProvided ? '🏠' : bDef.attackMax ? '🗼' : '🏛️'),
             label: bDef.name,
             hotkey: bDef.hotkey,
             unaffordable: this.game.teams[0].gold < bDef.costGold || this.game.teams[0].lumber < bDef.costLumber,
@@ -2068,7 +2079,7 @@ export class RTSBattleController {
           const lCost = isFirstHero ? 0 : uDef.costLumber;
           const lockedTier = uDef.requiresTier && this.game.teams[0].tier < uDef.requiresTier;
           cmds.push({
-            icon: unitGlyph(uDef),
+            icon: portraitIcon('unit', uId, unitGlyph(uDef)),
             label: uDef.name,
             unaffordable: this.game.teams[0].gold < gCost || this.game.teams[0].lumber < lCost,
             hotkey: uDef.hotkey,
@@ -2149,11 +2160,13 @@ export class RTSBattleController {
       if (!c) {
         cells.push(`<div class="cmd-btn" style="opacity:0.16;pointer-events:none"></div>`);
       } else {
+        // A model snapshot says what the button makes; the name lives in the tooltip
+        const hasPi = c.icon.includes('class="pi ');
         cells.push(`
-          <button class="cmd-btn ${c.active ? 'active' : ''} ${c.learnable ? 'learnable' : ''} ${guideCmd && c.guideKey === guideCmd && !c.disabled ? 'guide-pulse' : ''}" data-cmd-idx="${i}" ${c.disabled ? 'disabled' : ''}>
+          <button class="cmd-btn ${hasPi ? 'cmd-pi' : ''} ${c.active ? 'active' : ''} ${c.learnable ? 'learnable' : ''} ${guideCmd && c.guideKey === guideCmd && !c.disabled ? 'guide-pulse' : ''}" data-cmd-idx="${i}" ${c.disabled ? 'disabled' : ''}>
             ${c.hotkey ? `<span class="cmd-hotkey">${c.hotkey}</span>` : ''}
             <span class="cmd-icon">${c.icon}</span>
-            <span class="cmd-label">${c.label}</span>
+            ${hasPi ? '' : `<span class="cmd-label">${c.label}</span>`}
             ${c.costText ? `<span class="cmd-cost ${c.unaffordable ? 'short' : ''}">${c.costText}</span>` : ''}
             ${c.cooldown ? `<div class="cmd-cd">${c.cooldown.toFixed(0)}s</div>` : ''}
           </button>
@@ -2514,6 +2527,11 @@ function resolveHotkeys(cmds: CommandButtonSpec[]): void {
     c.hotkey = free;
     if (free) used.add(free);
   }
+}
+
+/** Thick value bar with its numbers printed inside, used on the selection panel. */
+function statBar(pct: number, text: string, kind: string, label: string): string {
+  return `<div class="sbar sbar-${kind}" title="${label}"><i style="width:${Math.max(0, Math.min(100, pct))}%"></i><span>${text}</span></div>`;
 }
 
 /** Compact role glyph used on selection cards and control-group chips. */
