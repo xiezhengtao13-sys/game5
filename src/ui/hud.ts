@@ -194,6 +194,7 @@ export class RTSBattleController {
         <div class="rts-tooltip" id="rts-tooltip" style="display:none"></div>
         <div id="rts-modal"></div>
         <div id="rts-menu"></div>
+        <div class="rts-fade-in"></div>
       </div>
     `;
 

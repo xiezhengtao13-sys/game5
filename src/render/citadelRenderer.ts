@@ -181,7 +181,7 @@ export function renderCitadelCanvas(
     }
 
     // Label Pill below plot
-    const label = st.built ? `${def.name} Lv.${st.level}` : `${def.name} (待建造)`;
+    const label = st.built ? `${def.name} Lv.${st.level}` : def.name;
     ctx.font = 'bold 11px sans-serif';
     ctx.textAlign = 'center';
     const tw = ctx.measureText(label).width + 14;
@@ -190,7 +190,7 @@ export function renderCitadelCanvas(
     ctx.strokeStyle = isSel ? '#fef08a' : 'rgba(148, 163, 184, 0.4)';
     ctx.lineWidth = 1;
     ctx.strokeRect(cx - tw / 2, cy + 20, tw, 18);
-    ctx.fillStyle = isSel ? '#0f172a' : st.built ? '#f8fafc' : '#fde047';
+    ctx.fillStyle = isSel ? '#0f172a' : st.built ? '#f8fafc' : '#94a3b8';
     ctx.fillText(label, cx, cy + 33);
   }
 }
