@@ -53,6 +53,8 @@ const CONSOLE_H = 214;
 const TOPBAR_H = 44;
 
 export class RTSRenderer3D {
+  /** When each own worker went idle (game time), for the dozing "z" marker */
+  private idleSince = new Map<string, number>();
   private webgl: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -1299,6 +1301,34 @@ export class RTSRenderer3D {
         drawScreenBar(ctx, proj.x - bw / 2, proj.y, bw, u.isHero ? 5.5 : 4, u.hp / Math.max(1, u.maxHp), hpCol);
         if (u.maxMana > 0 && (u.isHero || isSel)) {
           drawScreenBar(ctx, proj.x - bw / 2, proj.y + 6, bw, 3, u.mana / u.maxMana, '#38bdf8');
+        }
+      }
+
+      // Idle workers doze: a small floating "z" after a few seconds of doing nothing
+      if (u.team === 0 && def.isWorker) {
+        if (u.order.type !== 'idle') this.idleSince.delete(u.id);
+        else {
+          const since = this.idleSince.get(u.id) ?? game.elapsedTime;
+          this.idleSince.set(u.id, since);
+          const idleFor = game.elapsedTime - since;
+          if (idleFor > 2.5) {
+            const ph = (game.elapsedTime * 0.8) % 1;
+            ctx.save();
+            ctx.textAlign = 'center';
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.85)';
+            for (let k = 0; k < 2; k++) {
+              const t = (ph + k * 0.5) % 1;
+              ctx.globalAlpha = Math.min(1, (idleFor - 2.5) * 2) * Math.sin(t * Math.PI);
+              const zx = proj.x + 6 + t * 8;
+              const zy = proj.y - 4 - t * 16;
+              ctx.font = `italic 900 ${11 + t * 6}px "Segoe UI", sans-serif`;
+              ctx.strokeText('z', zx, zy);
+              ctx.fillStyle = '#e0f2fe';
+              ctx.fillText('z', zx, zy);
+            }
+            ctx.restore();
+          }
         }
       }
 
