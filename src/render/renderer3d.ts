@@ -344,6 +344,11 @@ export class RTSRenderer3D {
   setSize(w: number, h: number): void {
     this.webgl.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
+    // The console covers the bottom of the canvas: shift the projection so the camera's
+    // look-at point lands in the middle of the visible playfield, not behind the panel.
+    const dy = Math.round((CONSOLE_H - TOPBAR_H) / 2);
+    if (h > CONSOLE_H + TOPBAR_H + 120) this.camera.setViewOffset(w, h, 0, dy, w, h);
+    else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
 
