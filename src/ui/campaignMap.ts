@@ -65,7 +65,7 @@ function forest(r: () => number, cx: number, cy: number, n: number, spread: numb
 
 /**
  * The map's SVG. `reached` is the index of the furthest chapter the player can see clearly
- * (the next one to play); regions beyond it sit under drifting fog.
+ * (the next one to play); see campaignFogHtml for the fog over the regions beyond it.
  */
 export function campaignMapSvg(reached: number, animate = true): string {
   const r = rng(20261209);
@@ -74,14 +74,6 @@ export function campaignMapSvg(reached: number, animate = true): string {
   ).join('');
   const road = roadPath(CAMP_NODES);
   const done = reached > 0 ? roadPath(CAMP_NODES.slice(0, reached + 1)) : '';
-  const fog = CAMP_NODES.slice(reached + 1)
-    .map(
-      (n, i) => `<g class="cm-fog" style="animation-delay:${-i * 3}s">
-        <ellipse cx="${n.x - 30}" cy="${n.y - 10}" rx="110" ry="60"/>
-        <ellipse cx="${n.x + 40}" cy="${n.y + 20}" rx="90" ry="50"/>
-      </g>`
-    )
-    .join('');
   const waves = [0, 1, 2, 3]
     .map((i) => `<path d="M${20 + i * 18},${40 + i * 26} q12,-6 24,0 t24,0" stroke="#7dd3fc" stroke-width="1.4" fill="none" opacity="0.35"/>`)
     .join('');
@@ -89,7 +81,6 @@ export function campaignMapSvg(reached: number, animate = true): string {
   return `<svg class="cm-svg" viewBox="0 0 ${CAMP_W} ${CAMP_H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
     <defs>
       <filter id="cm-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="46"/></filter>
-      <filter id="cm-soft"><feGaussianBlur stdDeviation="14"/></filter>
       <filter id="cm-glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
       <radialGradient id="cm-vig" cx="50%" cy="50%" r="70%"><stop offset="55%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="0.7"/></radialGradient>
       <linearGradient id="cm-sea" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b2a44"/><stop offset="1" stop-color="#123b5c"/></linearGradient>
@@ -115,7 +106,15 @@ export function campaignMapSvg(reached: number, animate = true): string {
     <path d="${road}" stroke="#2a1d10" stroke-width="11" fill="none" stroke-linecap="round" opacity="0.85"/>
     <path d="${road}" stroke="#c9a96a" stroke-width="2.4" fill="none" stroke-dasharray="3 9" stroke-linecap="round" opacity="0.6"/>
     ${done ? `<path class="cm-done ${animate ? 'anim' : ''}" d="${done}" stroke="#fbbf24" stroke-width="4" fill="none" stroke-linecap="round" filter="url(#cm-glow)"/>` : ''}
-    <g filter="url(#cm-soft)">${fog}</g>
     <rect width="${CAMP_W}" height="${CAMP_H}" fill="url(#cm-vig)"/>
   </svg>`;
+}
+
+/** Soft drifting clouds over the regions the player hasn't reached yet (composited HTML, no SVG filters) */
+export function campaignFogHtml(reached: number): string {
+  return CAMP_NODES.slice(reached + 1)
+    .map(
+      (n, i) => `<i class="cm-cloud" style="left:${((n.x - 150) / CAMP_W) * 100}%;top:${((n.y - 85) / CAMP_H) * 100}%;animation-delay:${-i * 3}s"></i>`
+    )
+    .join('');
 }

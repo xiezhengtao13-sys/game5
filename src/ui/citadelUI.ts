@@ -26,7 +26,7 @@ import { portraitIcon } from '../render/iconSnapshots';
 import { HubBackdrop } from '../render/hubBackdrop';
 import { Citadel3DView } from '../render/citadel3d';
 import { drawMapPreview } from '../render/mapPreview';
-import { CAMP_H, CAMP_NODES, CAMP_W, campaignMapSvg } from './campaignMap';
+import { CAMP_H, CAMP_NODES, CAMP_W, campaignFogHtml, campaignMapSvg } from './campaignMap';
 import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
@@ -1172,6 +1172,7 @@ export class CitadelHubController {
       <div class="camp-wrap">
         <div class="camp-map">
           ${campaignMapSvg(reached, animateRoad)}
+          ${campaignFogHtml(reached)}
           ${nodes}
         </div>
         <div class="camp-detail ${m === nextExp ? 'is-next' : ''}">
