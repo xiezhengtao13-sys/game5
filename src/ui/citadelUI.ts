@@ -23,6 +23,7 @@ import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
 import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
 import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
 import { portraitIcon } from '../render/iconSnapshots';
+import { HubBackdrop } from '../render/hubBackdrop';
 import { Citadel3DView } from '../render/citadel3d';
 import { drawMapPreview } from '../render/mapPreview';
 import type { SfxCallback } from '../engine/game';
@@ -123,6 +124,7 @@ export class CitadelHubController {
   private showcaseViewer: Showcase3DViewer | null = null;
   /** Turntable of the selected hero on the 英雄 tab; kept across re-renders. */
   private heroStage: { el: HTMLDivElement; viewer: Showcase3DViewer; heroId: string } | null = null;
+  private backdrop: HubBackdrop | null = null;
   /** The item just forged, highlighted once on the next render. */
   private freshGearUid = '';
   private heroStageFailed = false;
@@ -154,6 +156,12 @@ export class CitadelHubController {
     // First-timers start on Easy until they win a skirmish
     this.skirmishDiff = save.skirmishWins > 0 ? 'normal' : 'easy';
     this.expeditionRelaxed = !save.completedExpeditions[EXPEDITION_MAPS[1].id];
+    try {
+      this.backdrop = new HubBackdrop();
+      document.body.prepend(this.backdrop.el);
+    } catch {
+      this.backdrop = null;
+    }
     this.render();
     this.startCanvasLoop();
   }
@@ -193,6 +201,8 @@ export class CitadelHubController {
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
+    this.backdrop?.dispose();
+    this.backdrop = null;
     this.showcaseViewer?.dispose();
     this.showcaseViewer = null;
     this.citadel3d?.dispose();

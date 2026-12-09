@@ -46,8 +46,19 @@ button {
   flex-direction: column;
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 20% 10%, #1b2a4a 0%, #0b111e 65%);
+  background: radial-gradient(circle at 20% 10%, rgba(27, 42, 74, 0.45) 0%, rgba(11, 17, 30, 0.35) 65%);
 }
+
+/* Painted night scenery behind the hub (render/hubBackdrop.ts) */
+.hub-backdrop {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+#app { position: relative; z-index: 1; background: transparent; }
 
 .citadel-topbar {
   display: flex;
@@ -2348,3 +2359,4 @@ button.ao-chip:hover { border-color: #fbbf24; }
 .gear-card:hover .gear-x { opacity: 1; }
 .gear-x:hover { color: #fca5a5; border-color: #f87171; }
 .bag-empty { font-size: 12.5px; color: #94a3b8; padding: 6px 0; }
+.debrief-tips b { color: #fca5a5; font-weight: 800; }

@@ -2399,6 +2399,8 @@ export class RTSBattleController {
     const rows = isStory
       ? null
       : debriefRows(pTeam.stats, foeTeam.stats)
+          // Rows where neither side did anything are just noise
+          .filter((row) => row.you + row.foe > 0)
           .map((row) => {
             const total = row.you + row.foe;
             const share = total > 0 ? row.you / total : 0.5;
@@ -2486,7 +2488,12 @@ export class RTSBattleController {
               ? `<div class="end-next">🧭 ${tips[0] ?? ''}</div>`
               : `<div class="panel-card debrief-tips" style="margin-bottom:12px">
                    <div style="font-size:13px;font-weight:700;color:#fde68a;margin-bottom:6px">📝 复盘建议</div>
-                   <ul>${tips.map((t) => `<li>${t}</li>`).join('')}</ul>
+                   <ul>${tips
+                     .map((t) => {
+                       const i = t.indexOf('：');
+                       return `<li>${i > 0 && i < 8 ? `<b>${t.slice(0, i)}</b>${t.slice(i)}` : t}</li>`;
+                     })
+                     .join('')}</ul>
                  </div>`
           }
 
