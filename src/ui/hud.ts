@@ -1651,6 +1651,42 @@ export class RTSBattleController {
     this.renderCommandCard();
   }
 
+  /** One line saying what an own unit is doing right now (idle workers get a nudge) */
+  private unitStatusLine(u: UnitEntity): string {
+    const def = getUnitDef(u.defId);
+    const o = u.order;
+    const res = u.carryType === 'lumber' ? '木' : '金';
+    const carry = u.carryAmount > 0 ? ` · 携带 ${u.carryAmount}${res}` : '';
+    let icon = '🛡️';
+    let text = '待命';
+    let cls = '';
+    switch (o.type) {
+      case 'idle':
+        if (def.isWorker) {
+          icon = '💤';
+          text = '闲置 · 右键金矿或树林开始采集';
+          cls = 'idle';
+        }
+        break;
+      case 'move': icon = '🚶'; text = '行军中'; break;
+      case 'attackMove': icon = '⚔️'; text = '进攻途中'; break;
+      case 'attackUnit':
+      case 'attackBuilding':
+      case 'attackAreaTargets': icon = '⚔️'; text = '交战中'; cls = 'fight'; break;
+      case 'hold': icon = '✋'; text = '原地坚守'; break;
+      case 'patrol': icon = '🔁'; text = '巡逻中'; break;
+      case 'gatherGold': icon = '⛏️'; text = `采金${carry}`; break;
+      case 'gatherLumber': icon = '🪓'; text = `伐木${carry}`; break;
+      case 'returnResource': icon = '📦'; text = `运回 ${u.carryAmount}${res}`; break;
+      case 'build': icon = '🔨'; text = `建造 ${o.buildDefId ? BUILDINGS[o.buildDefId]?.name ?? '' : ''}`; break;
+      case 'repair': icon = '🔧'; text = '修理中'; break;
+      case 'castAbility': icon = '✨'; text = '施法'; break;
+      case 'pickupItem': icon = '🎒'; text = '拾取物品'; break;
+      case 'shop': icon = '🛒'; text = '前往商店'; break;
+    }
+    return `<div class="unit-status ${cls}"><span>${icon}</span>${text}</div>`;
+  }
+
   private getIdleWorkers(): UnitEntity[] {
     return this.game.units.filter(
       (u) => u.alive && u.team === 0 && getUnitDef(u.defId).isWorker && u.order.type === 'idle'
@@ -1721,6 +1757,7 @@ export class RTSBattleController {
                   )
                 : ''
             }
+            ${u.team === 0 ? this.unitStatusLine(u) : ''}
           </div>
           <div style="display:flex;flex-wrap:wrap;gap:6px">
             ${!def.isNonCombatant ? `<span class="stat-chip">⚔️ ${stats.attackMin}-${stats.attackMax} (${ATTACK_TYPE_LABELS[def.attackType]})</span>` : `<span class="stat-chip" style="color:#a7f3d0" title="工人不参与战斗">⛏️ 采集 · 建造</span>`}
