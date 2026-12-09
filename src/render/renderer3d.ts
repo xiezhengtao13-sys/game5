@@ -74,6 +74,9 @@ export class RTSRenderer3D {
   private moteSeeds: Float32Array;
   private lastCamX = 0;
   private lastCamY = 0;
+  /** A small flock that crosses the view now and then. */
+  private flock: { group: THREE.Group; t: number; dur: number; x0: number; z0: number; dx: number; dz: number } | null = null;
+  private nextFlockAt = 25;
   /** Dead units topple and sink, destroyed buildings crumble into the ground, before removal. */
   private fallers: {
     root: THREE.Object3D;
@@ -217,6 +220,63 @@ export class RTSRenderer3D {
     this.motes.renderOrder = 5;
     patchObjectFow(this.motes);
     this.scene.add(this.motes);
+  }
+
+  private updateFlock(dt: number, t: number): void {
+    if (!this.flock) {
+      if (t < this.nextFlockAt) return;
+      this.nextFlockAt = t + 45 + Math.random() * 50;
+      const group = new THREE.Group();
+      const mat = new THREE.MeshBasicMaterial({ color: 0x1e293b, side: THREE.DoubleSide });
+      const wingGeo = new THREE.BufferGeometry();
+      wingGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -2.2, 0, 0, 2.2, 11, 0, 0.8], 3));
+      const n = 5 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < n; i++) {
+        const bird = new THREE.Group();
+        const wl = new THREE.Mesh(wingGeo, mat);
+        const wr = new THREE.Mesh(wingGeo, mat);
+        wr.scale.x = -1;
+        wl.castShadow = true;
+        wr.castShadow = true;
+        bird.add(wl, wr);
+        // V formation behind the leader
+        const side = i % 2 === 0 ? 1 : -1;
+        const rank = Math.ceil(i / 2);
+        bird.position.set(side * rank * 22, Math.random() * 10, -rank * 26);
+        bird.userData.phase = Math.random() * Math.PI * 2;
+        group.add(bird);
+      }
+      const ang = Math.random() * Math.PI * 2;
+      const dx = Math.cos(ang);
+      const dz = Math.sin(ang);
+      const off = (Math.random() - 0.5) * 500;
+      const x0 = this.lastCamX - dx * 1100 - dz * off;
+      const z0 = this.lastCamY - dz * 1100 + dx * off;
+      group.rotation.y = Math.atan2(dx, dz);
+      patchObjectFow(group);
+      this.scene.add(group);
+      this.flock = { group, t: 0, dur: 16, x0, z0, dx, dz };
+    }
+    const f = this.flock;
+    f.t += dt;
+    const k = f.t / f.dur;
+    f.group.position.set(f.x0 + f.dx * 2200 * k, 190 + Math.sin(k * Math.PI) * 30, f.z0 + f.dz * 2200 * k);
+    for (const bird of f.group.children) {
+      const flap = Math.sin(t * 9 + bird.userData.phase) * 0.6;
+      bird.children[0].rotation.z = flap;
+      bird.children[1].rotation.z = -flap;
+    }
+    if (k >= 1) {
+      this.scene.remove(f.group);
+      f.group.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.isMesh) {
+          m.geometry.dispose();
+          (m.material as THREE.Material).dispose();
+        }
+      });
+      this.flock = null;
+    }
   }
 
   /** Motes live in a box that follows the camera; each drifts with the breeze and twinkles. */
@@ -411,6 +471,7 @@ export class RTSRenderer3D {
     this.syncInteractiveMarkers(game, overlays);
     this.updateFallers(dt);
     this.updateMotes(now / 1000);
+    this.updateFlock(dt, now / 1000);
 
     // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)
     fowUniforms.uFowEnabled.value = 1;
