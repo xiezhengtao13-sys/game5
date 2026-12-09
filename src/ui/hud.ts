@@ -146,7 +146,7 @@ export class RTSBattleController {
     this.mountDOM();
     // Debug handle for automated playtesting from the browser console
     (window as unknown as { __crownfall?: unknown }).__crownfall = { game, ctrl: this };
-    this.centerCameraOnHeroOrBase();
+    this.centerCameraAtStart();
     this.bindEvents();
     this.lastFrameTime = performance.now();
     this.loop(this.lastFrameTime);
@@ -272,6 +272,21 @@ export class RTSBattleController {
     }
     const hall = this.game.buildings.find((b) => b.alive && b.team === 0);
     if (hall) this.centerCameraOn(hall.x, hall.y);
+  }
+
+  /** Opening shot: the hero in story maps, otherwise the town hall and its gold mine together. */
+  private centerCameraAtStart(): void {
+    const hall = this.game.buildings.find((b) => b.alive && b.team === 0 && this.game.getBuildingDef(b.defId).isTownHall);
+    if (this.game.units.some((u) => u.alive && u.isProtagonist) || !hall) {
+      this.centerCameraOnHeroOrBase();
+      return;
+    }
+    const mine = this.game.findNearestGoldMine(hall.x, hall.y);
+    if (mine && Math.hypot(mine.x - hall.x, mine.y - hall.y) < 14 * TILE_SIZE) {
+      this.centerCameraOn((hall.x + mine.x) / 2, (hall.y + mine.y) / 2);
+    } else {
+      this.centerCameraOn(hall.x, hall.y);
+    }
   }
 
   private clampCamera(): void {
