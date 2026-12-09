@@ -1693,3 +1693,65 @@ kbd {
   flex: 1;
   min-width: 0;
 }
+
+/* Map thumbnails on chapter cards and the skirmish picker */
+.map-thumb {
+  width: 84px;
+  height: 84px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background: #0b1222;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  display: block;
+}
+.exp-body {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.sk-setup {
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sk-maps {
+  display: flex;
+  gap: 10px;
+}
+.sk-map-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 10px 6px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(15, 23, 42, 0.7);
+  color: #e2e8f0;
+  cursor: pointer;
+  font: inherit;
+  transition: border-color 0.15s, transform 0.15s;
+}
+.sk-map-tile:hover { transform: translateY(-2px); }
+.sk-map-tile.active {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.35), 0 6px 16px rgba(0, 0, 0, 0.4);
+}
+.sk-map-name { font-weight: 800; font-size: 12.5px; }
+.sk-map-tile.active .sk-map-name { color: #fde047; }
+.sk-map-sub { font-size: 10.5px; color: #94a3b8; }
+.sk-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.sk-opt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #94a3b8;
+}
+.sk-opts #btn-start-skirmish { min-width: 140px; }

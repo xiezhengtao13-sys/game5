@@ -22,6 +22,7 @@ import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
 import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
 import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
 import { Citadel3DView } from '../render/citadel3d';
+import { drawMapPreview } from '../render/mapPreview';
 import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
@@ -1020,6 +1021,9 @@ export class CitadelHubController {
                     <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
                     <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : m.isStoryTutorial ? '⭐ 推荐首战' : '未通关'}</span>
                   </div>
+                  <div class="exp-body">
+                  <canvas class="map-thumb" data-map-preview="${m.id}" title="蓝：你 · 红：敌军 · 黄：金矿"></canvas>
+                  <div style="flex:1;min-width:0">
                   <div style="font-size:11.5px;color:${readyColor};margin-bottom:6px">
                     ${m.subtitle}${m.isStoryTutorial ? '' : ` · 敌军 AI：<b data-exp-diff="${m.id}">${DIFF_LABELS[this.expeditionDifficulty(m)]}</b>`}
                   </div>
@@ -1034,7 +1038,9 @@ export class CitadelHubController {
                     <span class="stat-chip">👑 ${rew.crownGold}</span>
                     <span class="stat-chip">🪨 ${rew.stone}</span>
                     <span class="stat-chip">✨ ${rew.starEssence}</span>
-                    <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 必掉${RARITY_LABELS[rew.guaranteedRarity]}圣物</span>
+                    <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}">🎁 ${RARITY_LABELS[rew.guaranteedRarity]}圣物</span>
+                  </div>
+                  </div>
                   </div>
                   <button class="btn ${m.isStoryTutorial ? 'btn-primary' : ''} ${m.isStoryTutorial && !rec ? 'pulse-cta' : ''}" style="width:100%" data-launch-exp="${m.id}">
                     ${PROTAGONIST_CLASSES[pickedCls].badge} 出征
@@ -1050,26 +1056,33 @@ export class CitadelHubController {
             <span>⚔️ 遭遇战</span>
             <span class="stat-chip" title="遭遇战胜场">🏆 ${this.save.skirmishWins}</span>
           </div>
-          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
-            <label style="font-size:12.5px">地图：
-              <select id="sk-map" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
-                ${SKIRMISH_MAPS.map((m) => `<option value="${m.id}" ${m.id === this.skirmishMapId ? 'selected' : ''}>${m.name} (${m.subtitle})</option>`).join('')}
-              </select>
-            </label>
-            <label style="font-size:12.5px">敌方阵营：
-              <select id="sk-enemy" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
-                <option value="orc" ${this.skirmishEnemyFaction === 'orc' ? 'selected' : ''}>血斧兽族</option>
-                <option value="human" ${this.skirmishEnemyFaction === 'human' ? 'selected' : ''}>圣光人族</option>
-              </select>
-            </label>
-            <label style="font-size:12.5px">AI 难度：
-              <select id="sk-diff" style="padding:6px 10px;border-radius:6px;background:#0f172a;color:#f1f5f9;border:1px solid #475569">
-                <option value="easy" ${this.skirmishDiff === 'easy' ? 'selected' : ''}>简单</option>
-                <option value="normal" ${this.skirmishDiff === 'normal' ? 'selected' : ''}>普通</option>
-                <option value="hard" ${this.skirmishDiff === 'hard' ? 'selected' : ''}>困难</option>
-              </select>
-            </label>
-            <button class="btn" id="btn-start-skirmish" title="以${fName}出战">🎮 开始</button>
+          <div class="sk-setup">
+            <div class="sk-maps">
+              ${SKIRMISH_MAPS.map(
+                (m) => `
+                <button class="sk-map-tile ${m.id === this.skirmishMapId ? 'active' : ''}" data-sk-map="${m.id}" title="${m.description}">
+                  <canvas class="map-thumb" data-map-preview="${m.id}"></canvas>
+                  <span class="sk-map-name">${m.name}</span>
+                  <span class="sk-map-sub">${m.subtitle.split('·').pop()!.trim()}</span>
+                </button>`
+              ).join('')}
+            </div>
+            <div class="sk-opts">
+              <div class="sk-opt"><span>敌军</span>
+                <span class="seg-toggle">
+                  <button class="${this.skirmishEnemyFaction === 'orc' ? 'active' : ''}" data-sk-enemy="orc">🪓 兽族</button>
+                  <button class="${this.skirmishEnemyFaction === 'human' ? 'active' : ''}" data-sk-enemy="human">🛡️ 人族</button>
+                </span>
+              </div>
+              <div class="sk-opt"><span>难度</span>
+                <span class="seg-toggle">
+                  ${(['easy', 'normal', 'hard'] as Difficulty[])
+                    .map((d) => `<button class="${this.skirmishDiff === d ? 'active' : ''}" data-sk-diff="${d}">${DIFF_LABELS[d]}</button>`)
+                    .join('')}
+                </span>
+              </div>
+              <button class="btn" id="btn-start-skirmish" title="以${fName}出战">🎮 开始</button>
+            </div>
           </div>
           <div id="sk-diff-note" class="sk-diff-note">${SKIRMISH_DIFF_NOTES[this.skirmishDiff]}</div>
         </div>
@@ -1109,16 +1122,29 @@ export class CitadelHubController {
       });
     });
 
-    body.querySelector('#sk-map')?.addEventListener('change', (e) => {
-      this.skirmishMapId = (e.target as HTMLSelectElement).value;
-    });
-    body.querySelector('#sk-enemy')?.addEventListener('change', (e) => {
-      this.skirmishEnemyFaction = (e.target as HTMLSelectElement).value as FactionId;
-    });
-    body.querySelector('#sk-diff')?.addEventListener('change', (e) => {
-      this.skirmishDiff = (e.target as HTMLSelectElement).value as Difficulty;
-      const note = body.querySelector('#sk-diff-note');
-      if (note) note.innerHTML = SKIRMISH_DIFF_NOTES[this.skirmishDiff];
+    body.querySelectorAll<HTMLElement>('[data-sk-map]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.skirmishMapId = el.dataset.skMap!;
+        this.sfx('select');
+        this.render();
+      })
+    );
+    body.querySelectorAll<HTMLElement>('[data-sk-enemy]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.skirmishEnemyFaction = el.dataset.skEnemy as FactionId;
+        this.render();
+      })
+    );
+    body.querySelectorAll<HTMLElement>('[data-sk-diff]').forEach((el) =>
+      el.addEventListener('click', () => {
+        this.skirmishDiff = el.dataset.skDiff as Difficulty;
+        this.render();
+      })
+    );
+    const allMaps = [...EXPEDITION_MAPS, ...SKIRMISH_MAPS];
+    body.querySelectorAll<HTMLCanvasElement>('canvas[data-map-preview]').forEach((c) => {
+      const map = allMaps.find((m) => m.id === c.dataset.mapPreview);
+      if (map) drawMapPreview(c, map);
     });
 
     body.querySelector('#btn-start-skirmish')?.addEventListener('click', () => {
