@@ -1650,3 +1650,16 @@ kbd {
   50% { box-shadow: 0 0 0 5px rgba(253, 224, 71, 0.45), 0 4px 22px rgba(253, 224, 71, 0.35); }
 }
 @media (prefers-reduced-motion: reduce) { .pulse-cta { animation: none; } }
+
+/* 3D holy-realm diorama */
+.citadel-3d {
+  position: absolute;
+  inset: 0;
+}
+.citadel-3d canvas {
+  position: absolute;
+  inset: 0;
+}
+.citadel-3d-labels {
+  pointer-events: none;
+}

@@ -101,6 +101,21 @@ function buildVariants(): TreeVariant[] {
   ];
 }
 
+let sharedVariants: TreeVariant[] | null = null;
+
+/** One standalone tree (pine, oak or birch) for decorative scenes outside a match. */
+export function createTreeGroup(variant: number): THREE.Group {
+  sharedVariants ??= buildVariants();
+  const g = new THREE.Group();
+  for (const part of sharedVariants[variant % sharedVariants.length].parts) {
+    const m = new THREE.Mesh(part.geo, part.mat);
+    m.castShadow = true;
+    m.receiveShadow = true;
+    g.add(m);
+  }
+  return g;
+}
+
 interface Slot {
   variant: number;
   index: number;

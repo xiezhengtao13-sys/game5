@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { BuildingEntity, UnitEntity } from '../types';
 import { createBuildingRig3D, createUnitRig3D, type UnitRig3D } from './models3d';
 
-function makeDummyUnit(defId: string): UnitEntity {
+export function makeDummyUnit(defId: string): UnitEntity {
   const isHero = ['paladin', 'archmage', 'blademaster', 'farseer', 'warlord_boss'].includes(defId);
   const isOrc = ['blademaster', 'farseer', 'grunt', 'headhunter', 'raider', 'wind_rider', 'warlord_boss', 'bandit_chief', 'peon'].includes(defId);
   return {
@@ -44,7 +44,7 @@ function makeDummyUnit(defId: string): UnitEntity {
   };
 }
 
-function makeDummyBuilding(defId: string): BuildingEntity {
+export function makeDummyBuilding(defId: string): BuildingEntity {
   const isOrc = ['great_hall', 'stronghold', 'bandit_outpost', 'warlord_citadel', 'watch_tower'].includes(defId);
   return {
     id: `preview_b_${defId}`,

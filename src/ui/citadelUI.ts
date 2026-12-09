@@ -21,6 +21,7 @@ import {
 import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
 import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
 import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
+import { Citadel3DView } from '../render/citadel3d';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
 import { resetCitadelSave, saveCitadelState } from '../save/storage';
@@ -80,6 +81,10 @@ export class CitadelHubController {
 
   private rafId = 0;
   private canvas: HTMLCanvasElement | null = null;
+  /** 3D diorama of the holy realm; falls back to the flat sand-table when WebGL is unavailable. */
+  private citadel3d: Citadel3DView | null = null;
+  private citadel3dFailed = false;
+  private lastTick = 0;
   private showcaseViewer: Showcase3DViewer | null = null;
   private showcaseModelKey = 'unit:paladin';
   private toastMessage = '';
@@ -148,6 +153,8 @@ export class CitadelHubController {
     cancelAnimationFrame(this.rafId);
     this.showcaseViewer?.dispose();
     this.showcaseViewer = null;
+    this.citadel3d?.dispose();
+    this.citadel3d = null;
   }
 
   private showToast(msg: string): void {
@@ -158,6 +165,8 @@ export class CitadelHubController {
 
   private startCanvasLoop(): void {
     const tick = (now: number) => {
+      const dt = this.lastTick ? Math.min(0.1, (now - this.lastTick) / 1000) : 0.016;
+      this.lastTick = now;
       if (this.toastTimer > 0) {
         this.toastTimer -= 0.016;
         if (this.toastTimer <= 0) {
@@ -167,7 +176,9 @@ export class CitadelHubController {
         }
       }
 
-      if (this.activeTab === 'citadel' && this.canvas) {
+      if (this.activeTab === 'citadel' && this.citadel3d?.el.isConnected) {
+        this.citadel3d.render(this.save, this.selectedPlot, now / 1000, dt);
+      } else if (this.activeTab === 'citadel' && this.canvas) {
         const rect = this.canvas.parentElement?.getBoundingClientRect();
         if (rect && rect.width > 40 && rect.height > 40) {
           const w = Math.floor(rect.width);
@@ -440,7 +451,6 @@ export class CitadelHubController {
 
     body.innerHTML = `
       <div class="citadel-canvas-wrap">
-        <canvas id="citadel-map-canvas"></canvas>
         <div class="citadel-canvas-hint">✨ 点击地块建造或升级</div>
       </div>
 
@@ -509,7 +519,25 @@ export class CitadelHubController {
       </div>
     `;
 
-    this.canvas = body.querySelector('#citadel-map-canvas');
+    const wrap = body.querySelector('.citadel-canvas-wrap') as HTMLElement;
+    this.canvas = null;
+    if (!this.citadel3d && !this.citadel3dFailed) {
+      try {
+        this.citadel3d = new Citadel3DView((id) => {
+          this.selectedPlot = id;
+          this.render();
+        });
+      } catch {
+        this.citadel3dFailed = true;
+      }
+    }
+    if (this.citadel3d) {
+      wrap.prepend(this.citadel3d.el);
+    } else {
+      this.canvas = document.createElement('canvas');
+      this.canvas.id = 'citadel-map-canvas';
+      wrap.prepend(this.canvas);
+    }
     if (this.canvas) {
       this.canvas.addEventListener('mousemove', (e) => {
         const rect = this.canvas!.getBoundingClientRect();
