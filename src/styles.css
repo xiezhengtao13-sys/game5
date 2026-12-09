@@ -2676,3 +2676,21 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 }
 .ts-hint { margin-top: 12px; font-size: 12px; color: #64748b; letter-spacing: 0.2em; animation: ts-rise 0.9s 1s ease both; }
 .ts-foot { position: absolute; bottom: 18px; font-size: 11px; letter-spacing: 0.4em; color: rgba(148, 163, 184, 0.5); }
+/* A chapter the road just reached: arrives with a flash once the road finishes drawing */
+.cm-node.fresh .cm-medal { animation: cm-arrive 0.9s 1.5s cubic-bezier(0.2, 1.6, 0.4, 1) both, cm-pulse 1.6s 2.4s ease-in-out infinite; }
+.cm-node.fresh::before {
+  content: '';
+  position: absolute;
+  top: 21px;
+  left: 50%;
+  width: 42px;
+  height: 42px;
+  margin: -21px 0 0 -21px;
+  border-radius: 50%;
+  border: 3px solid #fde68a;
+  opacity: 0;
+  animation: cm-ring 1s 1.6s ease-out;
+  pointer-events: none;
+}
+@keyframes cm-arrive { 0% { transform: scale(0.4); filter: brightness(2.2); } 100% { transform: scale(1); filter: none; } }
+@keyframes cm-ring { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(3); } }

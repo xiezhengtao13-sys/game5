@@ -1141,8 +1141,9 @@ export class CitadelHubController {
       if (!n) return '';
       const rec = this.save.completedExpeditions[m.id];
       const state = rec ? 'done' : m === nextExp ? 'next' : i > reached ? 'far' : 'open';
+      const fresh = animateRoad && reached > 0 && i === reached;
       return `
-        <button class="cm-node ${state} ${m === sel ? 'sel' : ''}" style="left:${(n.x / CAMP_W) * 100}%;top:${(n.y / CAMP_H) * 100}%"
+        <button class="cm-node ${state} ${m === sel ? 'sel' : ''} ${fresh ? 'fresh' : ''}" style="left:${(n.x / CAMP_W) * 100}%;top:${(n.y / CAMP_H) * 100}%"
           data-sel-exp="${m.id}" title="${m.name}">
           <span class="cm-medal">${n.glyph}</span>
           ${rec ? `<span class="cm-stars">${'★'.repeat(rec.stars)}<i>${'★'.repeat(3 - rec.stars)}</i></span>` : ''}
