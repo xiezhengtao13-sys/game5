@@ -1,7 +1,7 @@
 import type { ArmorType, AttackType } from '../types';
 
 /**
- * Classic Warcraft III attack-type vs armor-type damage multiplier table.
+ * Attack-type vs armor-type damage multiplier table.
  * Encourages genuine unit composition counters (e.g. Pierce vs Flying/Unarmored,
  * Magic vs Heavy, Siege vs Fortified buildings, Normal vs Medium).
  */
@@ -75,7 +75,7 @@ export const ARMOR_TYPE_LABELS: Record<ArmorType, string> = {
 };
 
 /**
- * Classic WC3 armor damage reduction formula:
+ * Armor damage reduction formula:
  * - Positive armor: reduction = (0.06 * armor) / (1 + 0.06 * armor)
  * - Negative armor: amplification = 2 - 0.94 ^ (-armor)
  */

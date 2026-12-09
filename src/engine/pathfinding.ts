@@ -98,7 +98,7 @@ export class PathGrid {
   /**
    * Fast A* pathfinding over tile grid with octile heuristic & smooth waypoint simplification.
    */
-  findPath(startX: number, startY: number, goalX: number, goalY: number, flying = false, maxExpansions = 1100): Vec2[] {
+  findPath(startX: number, startY: number, goalX: number, goalY: number, flying = false, maxExpansions = 6000): Vec2[] {
     if (flying) {
       return [{ x: goalX, y: goalY }];
     }
@@ -272,6 +272,16 @@ export class PathGrid {
     }
 
     return smoothed;
+  }
+
+  /** True when a straight walk between two world points crosses only walkable tiles. */
+  hasWalkableLine(wx0: number, wy0: number, wx1: number, wy1: number): boolean {
+    return this.hasLineOfSight(
+      Math.floor(wx0 / TILE_SIZE),
+      Math.floor(wy0 / TILE_SIZE),
+      Math.floor(wx1 / TILE_SIZE),
+      Math.floor(wy1 / TILE_SIZE)
+    );
   }
 
   private hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {

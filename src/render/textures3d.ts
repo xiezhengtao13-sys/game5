@@ -127,7 +127,7 @@ export function createTimberTextures(baseHex = '#7c4d26', hiHex = '#a06a38'): PB
 }
 
 /**
- * Hand-painted scalloped slate roof shingles (Warcraft III Alliance blue / Horde crimson / Warm gold).
+ * Hand-painted scalloped slate roof shingles (royal blue / crimson / warm gold).
  */
 export function createRoofShingleTextures(topHex: string, midHex: string, deepHex: string): PBRTexturePair {
   const size = 256;

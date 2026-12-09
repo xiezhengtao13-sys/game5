@@ -241,6 +241,8 @@ export interface UnitOrder {
   patrolStartX?: number;
   patrolStartY?: number;
   priorityTargetIds?: string[];
+  /** Re-path attempts after arriving short of the target (partial paths) */
+  retries?: number;
 }
 
 export interface UnitEntity {
@@ -263,6 +265,8 @@ export interface UnitEntity {
   order: UnitOrder;
   /** Shift-queued follow-up waypoints (move / attack-move chain). */
   orderQueue?: UnitOrder[];
+  /** Set while an attack-move detours to engage; the march path is rebuilt afterwards */
+  chasing?: boolean;
   path: Vec2[];
   pathIndex: number;
   repathTimer: number;

@@ -160,7 +160,6 @@ export class Terrain3D {
   private stoneF: Float32Array;
   private forestF: Float32Array;
   private bridgeTiles: Uint8Array;
-  private bridges: BridgeSpan[];
 
   private hgW: number;
   private hgH: number;
@@ -172,7 +171,6 @@ export class Terrain3D {
     this.tilesH = game.grid.height;
     this.worldW = game.worldWidth;
     this.worldH = game.worldHeight;
-    this.bridges = game.bridgeSpans;
     this.fw = this.tilesW * SUB;
     this.fh = this.tilesH * SUB;
 

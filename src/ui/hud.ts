@@ -28,6 +28,8 @@ interface CommandButtonSpec {
   active?: boolean;
   learnable?: boolean;
   cooldown?: number;
+  /** Shown with a red cost when the player cannot pay for it right now */
+  unaffordable?: boolean;
   onClick: () => void;
 }
 
@@ -60,7 +62,8 @@ export class RTSBattleController {
   private cam: Camera3DState = { targetX: 400, targetY: 400, zoom: 0.9, viewW: 1280, viewH: 720 };
   private zoomTarget = 0.9;
   private keysDown = new Set<string>();
-  private mouseScreen = { x: 0, y: 0 };
+  // (-1,-1) = pointer position unknown / outside the window; edge scrolling waits for the first real mousemove
+  private mouseScreen = { x: -1, y: -1 };
   private mouseWorld = { x: 0, y: 0 };
 
   private leftDragStart: { x: number; y: number } | null = null;
@@ -372,6 +375,13 @@ export class RTSBattleController {
         this.mode = { kind: 'normal' };
         this.refreshHUD();
       }
+      return;
+    }
+
+    // . (period): cycle idle workers
+    if (e.code === 'Period') {
+      e.preventDefault();
+      this.selectIdleWorker();
       return;
     }
 
@@ -913,7 +923,7 @@ export class RTSBattleController {
     });
     this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
 
-    // Live Warcraft III Animated 3D Portrait!
+    // Live animated 3D portrait
     const leadSub = this.game.getActiveSubgroupUnits()[0];
     if (leadSub) {
       this.portrait3d.renderPortrait(leadSub.defId, now / 1000, false);
@@ -1165,26 +1175,32 @@ export class RTSBattleController {
       this.questEl.style.display = 'none';
     }
 
-    // 4. Streamlined Squad Formation Bar (Left-drag select -> one-click assign squad!)
+    // 4. Control-group tray + idle workers (modern RTS style)
     const selFighters = this.game
       .getSelectedUnits()
       .filter((u) => u.team === 0 && !getUnitDef(u.defId).isNonCombatant);
-    const workerCount = this.game.units.filter((u) => u.alive && u.team === 0 && getUnitDef(u.defId).isWorker).length;
-    const squadButtons = [1, 2, 3, 4].map((num) => {
-      const grp = (this.game.controlGroups[num] ?? []).filter((id) =>
-        this.game.units.some((u) => u.id === id && u.alive)
-      );
-      return `<button class="squad-pill" data-recall-squad="${num}" title="点击选中第${num}小队 (快捷键 ${num})">⚔️ 小队${num} (${grp.length})</button>`;
+    const idleWorkers = this.getIdleWorkers();
+    const groupChips = [1, 2, 3, 4, 5].map((num) => {
+      const members = (this.game.controlGroups[num] ?? [])
+        .map((id) => this.game.units.find((u) => u.id === id && u.alive))
+        .filter((u): u is UnitEntity => !!u);
+      if (members.length === 0) {
+        return `<button class="group-chip empty" data-recall-squad="${num}" title="Ctrl+${num} 编入第 ${num} 队">${num}</button>`;
+      }
+      const counts = new Map<string, number>();
+      for (const m of members) counts.set(m.defId, (counts.get(m.defId) ?? 0) + 1);
+      const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0][0];
+      return `<button class="group-chip" data-recall-squad="${num}" title="第 ${num} 队（按 ${num} 选择，连按两次跳转）">
+        <span class="gc-num">${num}</span><span class="gc-icon">${unitGlyph(getUnitDef(top))}</span><span class="gc-count">${members.length}</span>
+      </button>`;
     });
 
     const squadHtml = `
-      <span style="font-size:11px;color:#fde68a;font-weight:700">编队：</span>
-      ${squadButtons.join('')}
-      <button class="btn btn-sm" id="btn-save-squad" ${selFighters.length === 0 ? 'disabled' : ''} title="将当前左键框选的战士编入新小队">
-        📌 框选编队(${selFighters.length})
-      </button>
-      <button class="squad-pill" id="btn-sel-workers" ${workerCount === 0 ? 'disabled' : ''} title="选中所有非战斗工人（用于建造/采矿）">
-        ⛏️ 工人(${workerCount})
+      ${groupChips.join('')}
+      <span class="tray-sep"></span>
+      <button class="tray-btn" id="btn-save-squad" ${selFighters.length === 0 ? 'disabled' : ''} title="把当前选中的战斗单位编入第一个空闲小队（或 Ctrl+数字）">📌 编队</button>
+      <button class="tray-btn ${idleWorkers.length > 0 ? 'alert' : ''}" id="btn-sel-workers" title="选中空闲工人（快捷键 .），没有空闲时选中全部工人">
+        ⛏️ 空闲 <b>${idleWorkers.length}</b>
       </button>
     `;
     if (squadHtml !== this.lastHtml.squadBar) {
@@ -1201,10 +1217,12 @@ export class RTSBattleController {
         });
       });
       this.squadBarEl.querySelector('#btn-save-squad')?.addEventListener('click', () => {
-        if (selFighters.length === 0) return;
-        // Find first empty squad slot or overwrite 1..4 rotating
+        const fighters = this.game
+          .getSelectedUnits()
+          .filter((u) => u.team === 0 && !getUnitDef(u.defId).isNonCombatant);
+        if (fighters.length === 0) return;
         let targetSlot = 1;
-        for (let n = 1; n <= 4; n++) {
+        for (let n = 1; n <= 5; n++) {
           const grp = (this.game.controlGroups[n] ?? []).filter((id) =>
             this.game.units.some((u) => u.id === id && u.alive)
           );
@@ -1213,19 +1231,11 @@ export class RTSBattleController {
             break;
           }
         }
-        this.game.controlGroups[targetSlot] = selFighters.map((u) => u.id);
-        this.game.pushAlert(`📌 已将 ${selFighters.length} 名战斗单位编入【小队 ${targetSlot}】（按 ${targetSlot} 快速选中，右键框选集火）！`, '#60a5fa');
+        this.game.controlGroups[targetSlot] = fighters.map((u) => u.id);
+        this.game.pushAlert(`📌 ${fighters.length} 个单位编入第 ${targetSlot} 队（按 ${targetSlot} 选择）`, '#60a5fa');
         this.refreshHUD();
       });
-      this.squadBarEl.querySelector('#btn-sel-workers')?.addEventListener('click', () => {
-        const ws = this.game.units.filter((u) => u.alive && u.team === 0 && getUnitDef(u.defId).isWorker);
-        if (ws.length > 0) {
-          this.game.selectedBuildingId = null;
-          this.game.selectedUnitIds = new Set(ws.map((w) => w.id));
-          this.centerCameraOn(ws[0].x, ws[0].y);
-          this.refreshHUD();
-        }
-      });
+      this.squadBarEl.querySelector('#btn-sel-workers')?.addEventListener('click', () => this.selectIdleWorker());
     }
 
     // 5. Alerts
@@ -1240,6 +1250,33 @@ export class RTSBattleController {
 
     this.renderCenterPanel();
     this.renderCommandCard();
+  }
+
+  private getIdleWorkers(): UnitEntity[] {
+    return this.game.units.filter(
+      (u) => u.alive && u.team === 0 && getUnitDef(u.defId).isWorker && u.order.type === 'idle'
+    );
+  }
+
+  private idleCycle = 0;
+
+  /** Select the next idle worker (cycling) and jump the camera; with none idle, select every worker. */
+  private selectIdleWorker(): void {
+    const idle = this.getIdleWorkers();
+    const pool = idle.length > 0 ? idle : this.game.units.filter((u) => u.alive && u.team === 0 && getUnitDef(u.defId).isWorker);
+    if (pool.length === 0) return;
+    this.game.selectedBuildingId = null;
+    if (idle.length > 0) {
+      const w = idle[this.idleCycle++ % idle.length];
+      this.game.selectedUnitIds = new Set([w.id]);
+      this.game.activeSubgroupDefId = w.defId;
+      this.centerCameraOn(w.x, w.y);
+    } else {
+      this.game.selectedUnitIds = new Set(pool.map((w) => w.id));
+      this.game.activeSubgroupDefId = pool[0].defId;
+    }
+    this.mode = { kind: 'normal' };
+    this.refreshHUD();
   }
 
   private renderCenterPanel(): void {
@@ -1328,20 +1365,22 @@ export class RTSBattleController {
       html = `
         <div style="width:100%;display:flex;flex-direction:column;gap:6px">
           <div style="display:flex;justify-content:space-between;font-size:12px;color:#fde68a;font-weight:700">
-            <span>已选中 ${selUnits.length} 个单位 · 右键框选敌军集火 / 空地集结中心</span>
-            <span style="color:#94a3b8">Tab 切子兵种</span>
+            <span>已选中 ${selUnits.length} 个单位</span>
+            <span style="color:#94a3b8;font-weight:500"><kbd>Tab</kbd> 切换兵种 · 点击卡片单选</span>
           </div>
           <div class="multi-grid">
             ${selUnits
-              .slice(0, 24)
+              .slice(0, 30)
               .map((u) => {
                 const def = getUnitDef(u.defId);
                 const pct = Math.round((u.hp / Math.max(1, u.maxHp)) * 100);
+                const hpCol = pct > 60 ? '#22c55e' : pct > 30 ? '#eab308' : '#ef4444';
                 return `
-                  <button class="multi-card ${u.defId === activeSub ? 'subgroup' : ''}" data-focus-unit="${u.id}">
-                    <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${u.isProtagonist ? '👑' : ''}${def.name}</div>
-                    ${u.isHero ? `<div style="color:#fbbf24;font-size:10px">Lv.${u.heroLevel}</div>` : ''}
-                    <div class="bar-track" style="height:4px;margin-top:3px"><div class="bar-fill" style="width:${pct}%;background:#22c55e"></div></div>
+                  <button class="multi-card ${u.defId === activeSub ? 'subgroup' : ''} ${u.isHero ? 'hero' : ''}" data-focus-unit="${u.id}" title="${def.name}${u.isHero ? ` Lv.${u.heroLevel}` : ''} · ${Math.round(u.hp)}/${u.maxHp}">
+                    <span class="mc-icon">${unitGlyph(def)}</span>
+                    <span class="mc-name">${def.name}</span>
+                    ${u.isHero ? `<span class="mc-lv">${u.heroLevel}</span>` : ''}
+                    <div class="mc-bar"><div style="width:${pct}%;background:${hpCol}"></div></div>
                   </button>
                 `;
               })
@@ -1488,6 +1527,7 @@ export class RTSBattleController {
             icon: bDef.isTownHall ? '🏰' : bDef.isAltar ? '⚜️' : bDef.foodProvided ? '🏠' : bDef.attackMax ? '🗼' : '🏛️',
             label: bDef.name,
             hotkey: bDef.hotkey,
+            unaffordable: this.game.teams[0].gold < bDef.costGold || this.game.teams[0].lumber < bDef.costLumber,
             costText: `${bDef.costGold}g${bDef.costLumber > 0 ? `/${bDef.costLumber}w` : ''}`,
             tooltipTitle: `${bDef.name} (${bDef.costGold}金 ${bDef.costLumber}木)`,
             tooltipBody: `${bDef.description}${lockedTier ? ` [需主城 ${bDef.requiresTier} 本]` : ''}`,
@@ -1716,8 +1756,9 @@ export class RTSBattleController {
           const lCost = isFirstHero ? 0 : uDef.costLumber;
           const lockedTier = uDef.requiresTier && this.game.teams[0].tier < uDef.requiresTier;
           cmds.push({
-            icon: uDef.isHero ? '👑' : uDef.isWorker ? '⛏️' : uDef.isFlying ? '🦅' : uDef.isCaster ? '🪄' : '⚔️',
-            label: `招:${uDef.name}`,
+            icon: unitGlyph(uDef),
+            label: uDef.name,
+            unaffordable: this.game.teams[0].gold < gCost || this.game.teams[0].lumber < lCost,
             hotkey: uDef.hotkey,
             costText: `${gCost}g${lCost > 0 ? `/${lCost}w` : ''}`,
             disabled: !!lockedTier,
@@ -1763,6 +1804,7 @@ export class RTSBattleController {
               icon: up.icon,
               label: `${up.name}${curLv + 1}`,
               hotkey: up.hotkey,
+              unaffordable: this.game.teams[0].gold < g || this.game.teams[0].lumber < l,
               costText: `${g}g/${l}w`,
               disabled: this.game.teams[0].tier < reqTier,
               tooltipTitle: `研发 ${up.name} Lv.${curLv + 1} (${g}金 ${l}木)`,
@@ -1793,7 +1835,7 @@ export class RTSBattleController {
             ${c.hotkey ? `<span class="cmd-hotkey">${c.hotkey}</span>` : ''}
             <span class="cmd-icon">${c.icon}</span>
             <span class="cmd-label">${c.label}</span>
-            ${c.costText ? `<span class="cmd-cost">${c.costText}</span>` : ''}
+            ${c.costText ? `<span class="cmd-cost ${c.unaffordable ? 'short' : ''}">${c.costText}</span>` : ''}
             ${c.cooldown ? `<div class="cmd-cd">${c.cooldown.toFixed(0)}s</div>` : ''}
           </button>
         `);
@@ -1862,6 +1904,7 @@ export class RTSBattleController {
             <div class="help-sec">
               <h4>经济</h4>
               <p>工人是非战斗单位：采金、伐木、建造。人口不足时先造农场/地洞。</p>
+              <p><kbd>.</kbd> 选中空闲工人（编队栏也会提示空闲数量）· 采集中的工人可互相穿行</p>
               <p><kbd>Q E R F</kbd> 释放英雄技能，<kbd>U</kbd> 打开技能加点。</p>
             </div>
           </div>
@@ -1997,4 +2040,17 @@ function resolveHotkeys(cmds: CommandButtonSpec[]): void {
     c.hotkey = free;
     if (free) used.add(free);
   }
+}
+
+/** Compact role glyph used on selection cards and control-group chips. */
+function unitGlyph(def: ReturnType<typeof getUnitDef>): string {
+  if (def.isHero) return '👑';
+  if (def.isWorker) return '⛏️';
+  if (def.isMechanical) return '💣';
+  if (def.isFlying) return '🦅';
+  if (def.isSummon) return '✨';
+  if (def.isCaster) return '🪄';
+  if (def.attackRange >= 150) return '🏹';
+  if (def.moveSpeed >= 128) return '🐎';
+  return '⚔️';
 }

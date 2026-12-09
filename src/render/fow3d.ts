@@ -8,7 +8,7 @@ import * as THREE from 'three';
  * upload it as a tiny linear-filtered texture and blur it once more in the fragment
  * shader, so the boundary is soft and round instead of tile-shaped. Because the fog is
  * applied inside the material shaders, trees, buildings and props in explored-but-not-
- * visible areas are dimmed too (true Warcraft III look) instead of being covered by a
+ * visible areas are dimmed too (classic RTS look) instead of being covered by a
  * flat overlay plane.
  */
 export const fowUniforms = {

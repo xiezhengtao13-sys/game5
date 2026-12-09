@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeArmorFactor, computeFinalDamage, DAMAGE_MULTIPLIERS } from '../src/data/armor';
 
-describe('WC3 Armor & Attack Matrix', () => {
-  it('applies classic Warcraft III counter multipliers', () => {
+describe('Armor & attack matrix', () => {
+  it('applies attack-vs-armor counter multipliers', () => {
     expect(DAMAGE_MULTIPLIERS.pierce.light).toBe(2.0);
     expect(DAMAGE_MULTIPLIERS.magic.heavy).toBe(2.0);
     expect(DAMAGE_MULTIPLIERS.siege.fortified).toBe(1.5);

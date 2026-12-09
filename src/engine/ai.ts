@@ -8,6 +8,7 @@ export class RTSAI {
   private decisionTimer = 1.5;
   private attackWaveCount = 0;
   private creepTargetId: string | null = null;
+  private waveUnitIds = new Set<string>();
   private readonly team: TeamId;
   private readonly difficulty: Difficulty;
 
@@ -49,7 +50,8 @@ export class RTSAI {
     this.manageWorkers(game, workers, mainHall, myBuildings);
 
     // 2. Train workers up to target
-    const targetWorkers = this.difficulty === 'hard' ? 9 : this.difficulty === 'normal' ? 7 : 5;
+    // 5 on gold saturates a mine; the rest chop lumber (lumber gates every tech and most units)
+    const targetWorkers = this.difficulty === 'hard' ? 14 : this.difficulty === 'normal' ? 11 : 8;
     if (workers.length + this.countQueued(myTownHalls, faction.workerId) < targetWorkers) {
       game.issueTrainUnit(mainHall.id, faction.workerId);
     }
@@ -353,9 +355,15 @@ export class RTSAI {
   ): void {
     if (army.length === 0) return;
 
+    const foeTeam: TeamId = this.team === 0 ? 1 : 0;
+
     // 1. Check if base is under attack!
     const baseThreat = game.units.find(
-      (u) => u.alive && u.team === 0 && Math.hypot(u.x - mainHall.x, u.y - mainHall.y) < 420
+      (u) =>
+        u.alive &&
+        u.team === foeTeam &&
+        !u.buffs.some((b) => b.invisible) &&
+        Math.hypot(u.x - mainHall.x, u.y - mainHall.y) < 420
     );
     if (baseThreat) {
       game.issueAttackMove(
@@ -383,18 +391,21 @@ export class RTSAI {
     const cappedWaveSize = Math.min(14, waveSize);
 
     const readyArmy = army.filter((u) => u.hp > u.maxHp * 0.35);
+    // Units not already marching on the enemy base are available for a new wave
+    const available = readyArmy.filter((u) => u.order.type !== 'attackMove' || !this.waveUnitIds.has(u.id));
 
-    // Launch attack wave against player base
-    if (readyArmy.length >= cappedWaveSize && game.elapsedTime > (this.difficulty === 'easy' ? 115 : 70)) {
-      const playerTarget =
-        game.buildings.find((b) => b.alive && b.team === 0 && BUILDINGS[b.defId]?.isTownHall) ??
-        game.buildings.find((b) => b.alive && b.team === 0);
-      if (playerTarget) {
+    // Launch attack wave against the enemy base (wave count only grows when a new wave actually leaves)
+    if (available.length >= cappedWaveSize && game.elapsedTime > (this.difficulty === 'easy' ? 115 : 70)) {
+      const enemyTarget =
+        game.buildings.find((b) => b.alive && b.team === foeTeam && BUILDINGS[b.defId]?.isTownHall) ??
+        game.buildings.find((b) => b.alive && b.team === foeTeam && !BUILDINGS[b.defId]?.isWall);
+      if (enemyTarget) {
         this.attackWaveCount++;
+        for (const u of available) this.waveUnitIds.add(u.id);
         game.issueAttackMove(
-          readyArmy.map((u) => u.id),
-          playerTarget.x,
-          playerTarget.y
+          available.map((u) => u.id),
+          enemyTarget.x,
+          enemyTarget.y
         );
         return;
       }
@@ -402,6 +413,7 @@ export class RTSAI {
 
     // Otherwise if we have a hero + 2 units and some are idle, go creep a nearby neutral camp!
     const idleArmy = readyArmy.filter((u) => u.order.type === 'idle');
+    for (const u of idleArmy) this.waveUnitIds.delete(u.id);
     if (heroes.length > 0 && readyArmy.length >= 3 && idleArmy.length >= 2) {
       let targetCamp = game.map.creepCamps.find((c) => c.id === this.creepTargetId);
       const hasAliveCreeps = (campId: string) =>

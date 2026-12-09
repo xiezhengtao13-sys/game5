@@ -15,7 +15,7 @@ export const SKIRMISH_MAPS: MapDef[] = [
     id: 'twin_rivers',
     name: '双子河谷',
     subtitle: 'Twin Rivers · 经典对称 1v1',
-    description: '致敬魔兽3经典龟岛与双河对称布局：中央生命泉水与地精商店隔河相望，双翼分矿各由半人马守卫。',
+    description: '经典双河对称布局：中央生命泉水与地精商店隔河相望，双翼分矿各由半人马守卫。',
     width: 72,
     height: 72,
     mode: 'skirmish',
@@ -24,8 +24,8 @@ export const SKIRMISH_MAPS: MapDef[] = [
     playerStart: { tileX: 11, tileY: 59 },
     enemyStart: { tileX: 59, tileY: 11 },
     goldMines: [
-      { tileX: 6, tileY: 63, gold: 12500 }, // Player main
-      { tileX: 64, tileY: 7, gold: 12500 }, // Enemy main
+      { tileX: 5, tileY: 64, gold: 12500 }, // Player main
+      { tileX: 65, tileY: 6, gold: 12500 }, // Enemy main
       { tileX: 11, tileY: 28, gold: 10000, campId: 'exp_west' }, // West natural
       { tileX: 59, tileY: 42, gold: 10000, campId: 'exp_east' }, // East natural
       { tileX: 35, tileY: 58, gold: 9000, campId: 'exp_south' }, // South gold
@@ -78,8 +78,8 @@ export const SKIRMISH_MAPS: MapDef[] = [
     playerStart: { tileX: 12, tileY: 12 },
     enemyStart: { tileX: 58, tileY: 58 },
     goldMines: [
-      { tileX: 7, tileY: 7, gold: 12500 },
-      { tileX: 63, tileY: 63, gold: 12500 },
+      { tileX: 6, tileY: 6, gold: 12500 },
+      { tileX: 64, tileY: 64, gold: 12500 },
       { tileX: 56, tileY: 12, gold: 11000, campId: 'lt_ne' },
       { tileX: 12, tileY: 56, gold: 11000, campId: 'lt_sw' },
     ],
@@ -242,8 +242,8 @@ export const EXPEDITION_MAPS: MapDef[] = [
     playerStart: { tileX: 11, tileY: 59 },
     enemyStart: { tileX: 59, tileY: 11 },
     goldMines: [
-      { tileX: 6, tileY: 63, gold: 13000 },
-      { tileX: 64, tileY: 7, gold: 13000 },
+      { tileX: 5, tileY: 64, gold: 13000 },
+      { tileX: 65, tileY: 6, gold: 13000 },
       { tileX: 12, tileY: 26, gold: 11000, campId: 'e2_w' },
       { tileX: 58, tileY: 44, gold: 11000, campId: 'e2_e' },
       { tileX: 35, tileY: 35, gold: 14000, campId: 'e2_mid' },
@@ -295,8 +295,8 @@ export const EXPEDITION_MAPS: MapDef[] = [
     playerStart: { tileX: 12, tileY: 12 },
     enemyStart: { tileX: 58, tileY: 58 },
     goldMines: [
-      { tileX: 7, tileY: 7, gold: 13500 },
-      { tileX: 63, tileY: 63, gold: 14000 },
+      { tileX: 6, tileY: 6, gold: 13500 },
+      { tileX: 64, tileY: 64, gold: 14000 },
       { tileX: 56, tileY: 14, gold: 10500, campId: 'e3_ne' },
       { tileX: 14, tileY: 56, gold: 10500, campId: 'e3_sw' },
     ],
@@ -347,8 +347,8 @@ export const EXPEDITION_MAPS: MapDef[] = [
     playerStart: { tileX: 11, tileY: 59 },
     enemyStart: { tileX: 59, tileY: 11 },
     goldMines: [
-      { tileX: 6, tileY: 63, gold: 14500 },
-      { tileX: 64, tileY: 7, gold: 16000 },
+      { tileX: 5, tileY: 64, gold: 14500 },
+      { tileX: 65, tileY: 6, gold: 16000 },
       { tileX: 14, tileY: 24, gold: 12000, campId: 'e4_w' },
       { tileX: 56, tileY: 46, gold: 12000, campId: 'e4_e' },
       { tileX: 35, tileY: 56, gold: 11000, campId: 'e4_s' },
@@ -404,8 +404,8 @@ export const EXPEDITION_MAPS: MapDef[] = [
     playerStart: { tileX: 11, tileY: 59 },
     enemyStart: { tileX: 59, tileY: 11 },
     goldMines: [
-      { tileX: 6, tileY: 63, gold: 16000 },
-      { tileX: 64, tileY: 7, gold: 20000 },
+      { tileX: 5, tileY: 64, gold: 16000 },
+      { tileX: 65, tileY: 6, gold: 20000 },
       { tileX: 11, tileY: 26, gold: 13000, campId: 'e5_w' },
       { tileX: 59, tileY: 44, gold: 13000, campId: 'e5_e' },
       { tileX: 35, tileY: 35, gold: 16000, campId: 'e5_mid' },

@@ -353,7 +353,7 @@ button {
 }
 
 /* ==========================================
-   RTS BATTLE SCREEN (WC3 CLASSIC LAYOUT)
+   RTS BATTLE SCREEN
    ========================================== */
 
 .rts-root {
@@ -436,16 +436,98 @@ button {
 
 .rts-squad-bar {
   position: absolute;
-  left: 224px;
-  bottom: 220px;
+  left: 222px;
+  bottom: 218px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   z-index: 22;
-  background: rgba(11, 17, 30, 0.86);
-  border: 1px solid var(--border-gold);
-  border-radius: 9px;
-  padding: 5px 8px;
+  background: linear-gradient(180deg, rgba(22, 31, 52, 0.92), rgba(10, 15, 27, 0.92));
+  border: 1px solid rgba(217, 169, 78, 0.4);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  padding: 4px 6px;
+  box-shadow: 0 -4px 14px rgba(0, 0, 0, 0.4);
+}
+
+.group-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0 7px 0 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(96, 165, 250, 0.55);
+  background: linear-gradient(180deg, rgba(37, 56, 96, 0.95), rgba(20, 30, 54, 0.95));
+  color: #e2e8f0;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.group-chip:hover {
+  border-color: var(--gold);
+}
+
+.group-chip.empty {
+  justify-content: center;
+  padding: 0;
+  border-color: rgba(148, 163, 184, 0.18);
+  background: rgba(15, 23, 42, 0.6);
+  color: rgba(148, 163, 184, 0.55);
+}
+
+.group-chip .gc-num {
+  font-size: 10px;
+  color: var(--gold-soft);
+}
+
+.group-chip .gc-icon {
+  font-size: 13px;
+}
+
+.group-chip .gc-count {
+  font-size: 11.5px;
+}
+
+.tray-sep {
+  width: 1px;
+  height: 18px;
+  margin: 0 3px;
+  background: rgba(217, 169, 78, 0.35);
+}
+
+.tray-btn {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  border: 1px solid var(--border-subtle);
+  background: rgba(30, 41, 59, 0.9);
+  color: var(--text-main);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.tray-btn:hover:not(:disabled) {
+  border-color: var(--gold);
+}
+
+.tray-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.tray-btn.alert {
+  border-color: rgba(250, 204, 21, 0.8);
+  color: #fde68a;
+  animation: idle-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes idle-pulse {
+  50% {
+    box-shadow: 0 0 10px rgba(250, 204, 21, 0.45);
+  }
 }
 
 .squad-pill {
@@ -584,7 +666,7 @@ button {
   text-shadow: 0 1px 2px #000;
 }
 
-/* WC3 Classic 3-Column Bottom Console */
+/* 3-column bottom console */
 .rts-console {
   position: absolute;
   left: 0;
@@ -678,7 +760,7 @@ button {
 
 .multi-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(56px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(58px, 58px));
   gap: 6px;
   width: 100%;
   overflow-y: auto;
@@ -686,18 +768,70 @@ button {
 }
 
 .multi-card {
-  padding: 4px;
+  position: relative;
+  height: 52px;
+  padding: 3px 3px 7px;
   border-radius: 6px;
   border: 1px solid var(--border-subtle);
-  background: rgba(15, 23, 42, 0.85);
-  text-align: center;
-  font-size: 10.5px;
+  background: radial-gradient(circle at 50% 30%, rgba(51, 65, 85, 0.9), rgba(15, 23, 42, 0.95));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
   color: var(--text-main);
+  overflow: hidden;
+}
+
+.multi-card:hover {
+  border-color: var(--gold);
 }
 
 .multi-card.subgroup {
   border-color: var(--gold);
-  background: rgba(180, 83, 9, 0.25);
+  box-shadow: inset 0 0 10px rgba(251, 191, 36, 0.3);
+}
+
+.multi-card.hero {
+  background: radial-gradient(circle at 50% 30%, rgba(120, 83, 20, 0.85), rgba(30, 22, 8, 0.95));
+}
+
+.multi-card .mc-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.multi-card .mc-name {
+  max-width: 100%;
+  font-size: 9.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.multi-card .mc-lv {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  font-size: 9px;
+  font-weight: 800;
+  color: #fbbf24;
+}
+
+.multi-card .mc-bar {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(2, 6, 23, 0.9);
+  overflow: hidden;
+}
+
+.multi-card .mc-bar > div {
+  height: 100%;
 }
 
 .bar-track {
@@ -804,6 +938,10 @@ button {
   color: #fde68a;
 }
 
+.cmd-cost.short {
+  color: #f87171;
+}
+
 .cmd-cd {
   position: absolute;
   inset: 0;
@@ -906,4 +1044,75 @@ kbd {
 
 .modal-box.wide {
   width: min(860px, 100%);
+}
+
+/* ==========================================
+   CONSOLE POLISH (framed panels, bevelled command buttons)
+   ========================================== */
+
+.rts-console {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 40%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.012) 0 2px, transparent 2px 6px),
+    linear-gradient(180deg, #141c2e, #0a0f1a);
+  border-top: none;
+}
+
+.rts-console::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -2px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #a87a2a 12%, #f3d58a 50%, #a87a2a 88%, transparent);
+  box-shadow: 0 0 12px rgba(243, 213, 138, 0.35);
+}
+
+.console-minimap {
+  background: radial-gradient(circle at 50% 40%, #0d1422, #05080e);
+}
+
+.console-minimap canvas {
+  border: 1px solid rgba(217, 169, 78, 0.65);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.55), 0 0 18px rgba(0, 0, 0, 0.6);
+}
+
+.console-center {
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.32));
+  box-shadow: inset 0 0 22px rgba(0, 0, 0, 0.45);
+}
+
+.cmd-btn {
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), transparent 45%),
+    linear-gradient(180deg, #263553, #131c30);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.35), 0 1px 2px rgba(0, 0, 0, 0.45);
+  transition: transform 0.06s ease, border-color 0.1s ease;
+}
+
+.cmd-btn:hover:not(:disabled) {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1), transparent 45%),
+    linear-gradient(180deg, #33476d, #1a253d);
+}
+
+.cmd-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.cmd-icon {
+  font-size: 19px;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.6));
+}
+
+.cmd-hotkey {
+  top: 2px;
+  right: 3px;
+  min-width: 13px;
+  padding: 0 2px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.45);
+  text-align: center;
 }

@@ -3,7 +3,7 @@ import type { AreaEffect, BuildingEntity, TeamId, UnitEntity } from '../types';
 export const TILE_SIZE = 32;
 
 /**
- * 3-state Warcraft III Fog of War:
+ * 3-state fog of war:
  * 0 = Unexplored (Black shroud)
  * 1 = Explored (Darkened fog - terrain & buildings visible, enemy units hidden)
  * 2 = Visible (Live sight - full visibility)

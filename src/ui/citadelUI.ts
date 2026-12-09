@@ -150,7 +150,6 @@ export class CitadelHubController {
   private render(): void {
     const power = computeCitadelPower(this.save);
     const pendingTax = computePendingTax(this.save);
-    const fMeta = FACTION_META[this.save.selectedFaction];
 
     this.container.innerHTML = `
       <div class="citadel-shell">
@@ -159,7 +158,7 @@ export class CitadelHubController {
             <div class="brand-emblem">👑</div>
             <div>
               <div class="brand-title">王权纪元：圣域争霸 <span style="font-size:12px;color:#94a3b8;font-weight:500">Crownfall RTS</span></div>
-              <div class="brand-sub">对标魔兽争霸3 · 英雄微操 RTS × 持久圣域城建养成</div>
+              <div class="brand-sub">英雄微操 RTS × 持久圣域城建养成</div>
             </div>
           </div>
 
@@ -182,7 +181,7 @@ export class CitadelHubController {
             <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 皇家锻造坊</button>
             <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 奥术研究院</button>
             <button class="nav-tab ${this.activeTab === 'models3d' ? 'active' : ''}" data-tab="models3d">🗿 3D模型工坊</button>
-            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 远征与魔兽3遭遇战</button>
+            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 远征与遭遇战</button>
           </div>
 
           <div class="faction-toggle">
@@ -552,7 +551,7 @@ export class CitadelHubController {
             }
           </div>
 
-          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 四大魔兽3标志性技能：</div>
+          <div style="font-size:12.5px;font-weight:700;color:#fde68a;margin-bottom:6px">✨ 四大标志性技能：</div>
           <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px">
             ${(heroDef.abilities ?? [])
               .map((abId) => {
@@ -839,7 +838,7 @@ export class CitadelHubController {
   }
 
   // ==========================================
-  // TAB 5: EXPEDITION CAMPAIGN + CLASSIC WC3 SKIRMISH
+  // TAB 5: EXPEDITION CAMPAIGN + CLASSIC SKIRMISH
   // ==========================================
 
   private renderCampaignTab(body: HTMLElement): void {
@@ -898,7 +897,7 @@ export class CitadelHubController {
 
         <div class="panel-card">
           <div class="panel-title">
-            <span>⚔️ 经典魔兽3遭遇战（公平纯竞技 · 3D 全地图对决）</span>
+            <span>⚔️ 经典遭遇战（公平纯竞技 · 3D 全地图对决）</span>
             <span class="stat-chip">胜场：${this.save.skirmishWins}</span>
           </div>
           <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">

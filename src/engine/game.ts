@@ -1,5 +1,5 @@
 import { computeFinalDamage } from '../data/armor';
-import { ITEMS, NEUTRAL_BUILDINGS, NEUTRAL_CREEPS, rollCreepDrop } from '../data/creeps';
+import { ITEMS, NEUTRAL_BUILDINGS, rollCreepDrop } from '../data/creeps';
 import { ABILITIES, BUILDINGS, FACTION_META, UNITS, UPGRADES, getHeroXpToNext } from '../data/factions';
 import { neutralMetaBonuses } from '../data/citadel';
 import type {
@@ -11,7 +11,6 @@ import type {
   FactionId,
   GameMode,
   GroundItem,
-  InventoryItem,
   MapDef,
   MatchMetaBonuses,
   Projectile,
@@ -973,7 +972,7 @@ export class RTSGame {
       if (!getUnitDef(u.defId).isWorker) continue;
       u.homeMineId = mine.id;
       u.order = { type: 'gatherGold', targetEntityId: mine.id };
-      u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
+      u.path = this.pathToBuilding(u, mine, false);
       u.pathIndex = 0;
     }
   }
@@ -995,7 +994,7 @@ export class RTSGame {
     for (const u of this.getUnitsByIds(unitIds)) {
       if (!getUnitDef(u.defId).isWorker || u.team !== b.team) continue;
       u.order = { type: b.completed ? 'repair' : 'build', targetEntityId: b.id };
-      u.path = this.grid.findPath(u.x, u.y, b.x, b.y, false);
+      u.path = this.pathToBuilding(u, b, false);
       u.pathIndex = 0;
     }
   }
@@ -1090,7 +1089,7 @@ export class RTSGame {
       }
     }
 
-    // First hero is free of lumber (classic WC3 feel!)
+    // First hero is free of lumber (classic RTS feel)
     const goldCost = uDef.isHero && team.heroesTrained === 0 ? 350 : uDef.costGold;
     const lumberCost = uDef.isHero && team.heroesTrained === 0 ? 0 : uDef.costLumber;
 
@@ -2072,7 +2071,11 @@ export class RTSGame {
         if (bf.duration <= 0) u.buffs.splice(i, 1);
       }
 
-      if (stats.stunned) continue;
+      if (stats.stunned) {
+        u.vx = 0;
+        u.vy = 0;
+        continue;
+      }
 
       // Caster auto-cast logic (Priest Heal, Sorceress Slow, Shaman Bloodlust, Witch Doctor Ward)
       if (def.isCaster && u.team !== 2) {
@@ -2152,10 +2155,11 @@ export class RTSGame {
   ): void {
     const order = u.order;
     const isBladestorm = u.buffs.some((b) => b.bladestorm);
+    // Velocity only reflects movement made this tick (drives walk animation and traffic handling)
+    u.vx = 0;
+    u.vy = 0;
 
     if (order.type === 'idle' || order.type === 'hold') {
-      u.vx = 0;
-      u.vy = 0;
       if (!def.isWorker && !def.isNonCombatant && !isBladestorm) {
         const scanRadius =
           order.type === 'hold'
@@ -2236,7 +2240,7 @@ export class RTSGame {
           if (!isBladestorm) this.performAttackBuilding(u, def, stats, targetB);
         } else {
           if (u.repathTimer <= 0 || u.pathIndex >= u.path.length) {
-            u.path = this.grid.findPath(u.x, u.y, targetB.x, targetB.y, !!def.isFlying);
+            u.path = this.pathToBuilding(u, targetB, !!def.isFlying);
             u.pathIndex = 0;
             u.repathTimer = 0.55;
           }
@@ -2252,7 +2256,7 @@ export class RTSGame {
 
     if (order.type === 'move') {
       const arrived = this.followPath(u, stats.moveSpeed, dt);
-      if (arrived) this.advanceOrderQueue(u);
+      if (arrived && !this.continueTravel(u, def)) this.advanceOrderQueue(u);
       return;
     }
 
@@ -2265,20 +2269,27 @@ export class RTSGame {
           if (dist <= stats.attackRange + getUnitDef(foe.defId).radius) {
             this.performAttackUnit(u, def, stats, foe);
           } else {
-            this.moveDirectToward(u, foe.x, foe.y, stats.moveSpeed, dt, !!def.isFlying);
+            this.chaseToward(u, foe.x, foe.y, stats.moveSpeed, dt, !!def.isFlying);
           }
           return;
         }
         const foeB = this.findNearestEnemyBuilding(u.team, u.x, u.y, Math.max(195, stats.attackRange + 40));
         if (foeB) {
-          const dist = Math.hypot(foeB.x - u.x, foeB.y - u.y);
-          if (dist <= stats.attackRange + foeB.tileW * TILE_SIZE * 0.5) {
+          const edge = this.distToBuildingEdge(u.x, u.y, foeB);
+          if (edge <= stats.attackRange + def.radius + 10) {
             this.performAttackBuilding(u, def, stats, foeB);
           } else {
-            this.moveDirectToward(u, foeB.x, foeB.y, stats.moveSpeed, dt, !!def.isFlying);
+            this.chaseToward(u, foeB.x, foeB.y, stats.moveSpeed, dt, !!def.isFlying);
           }
           return;
         }
+      }
+
+      // Back on the march after a skirmish: make sure the path still leads to the order target
+      if (u.chasing && order.targetX !== undefined && order.targetY !== undefined) {
+        u.chasing = false;
+        u.path = this.grid.findPath(u.x, u.y, order.targetX, order.targetY, !!def.isFlying);
+        u.pathIndex = 0;
       }
 
       const arrived = this.followPath(u, stats.moveSpeed, dt);
@@ -2289,7 +2300,7 @@ export class RTSGame {
           u.order = { type: 'patrol', targetX: nx, targetY: ny, patrolStartX: order.targetX, patrolStartY: order.targetY };
           u.path = this.grid.findPath(u.x, u.y, nx, ny, !!def.isFlying);
           u.pathIndex = 0;
-        } else {
+        } else if (!this.continueTravel(u, def)) {
           this.advanceOrderQueue(u);
         }
       }
@@ -2404,7 +2415,7 @@ export class RTSGame {
         if (nextMine) {
           u.homeMineId = nextMine.id;
           u.order = { type: 'gatherGold', targetEntityId: nextMine.id };
-          u.path = this.grid.findPath(u.x, u.y, nextMine.x, nextMine.y, false);
+          u.path = this.pathToBuilding(u, nextMine, false);
           u.pathIndex = 0;
         } else {
           u.order = { type: 'idle' };
@@ -2412,7 +2423,7 @@ export class RTSGame {
         return;
       }
       const edgeDist = this.distToBuildingEdge(u.x, u.y, mine);
-      if (edgeDist <= 46) {
+      if (edgeDist <= 30) {
         u.harvestTimer += dt * gatherMult;
         if (u.harvestTimer >= 1.35) {
           u.harvestTimer = 0;
@@ -2428,13 +2439,13 @@ export class RTSGame {
           const dropOff = this.findNearestDropOff(u.team, u.x, u.y, true);
           if (dropOff) {
             u.order = { type: 'returnResource', targetEntityId: dropOff.id };
-            u.path = this.grid.findPath(u.x, u.y, dropOff.x, dropOff.y, false);
+            u.path = this.pathToBuilding(u, dropOff, false);
             u.pathIndex = 0;
           }
         }
       } else {
         if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
-          u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
+          u.path = this.pathToBuilding(u, mine, false);
           u.pathIndex = 0;
           u.repathTimer = 0.6;
         }
@@ -2473,7 +2484,7 @@ export class RTSGame {
           const dropOff = this.findNearestDropOff(u.team, u.x, u.y, false);
           if (dropOff) {
             u.order = { type: 'returnResource', targetEntityId: dropOff.id };
-            u.path = this.grid.findPath(u.x, u.y, dropOff.x, dropOff.y, false);
+            u.path = this.pathToBuilding(u, dropOff, false);
             u.pathIndex = 0;
           }
         }
@@ -2496,7 +2507,7 @@ export class RTSGame {
         return;
       }
       const edgeDist = this.distToBuildingEdge(u.x, u.y, dropOff);
-      if (edgeDist <= 46) {
+      if (edgeDist <= 30) {
         const team = this.teams[u.team];
         if (u.carryType === 'gold') {
           team.gold += u.carryAmount;
@@ -2508,7 +2519,7 @@ export class RTSGame {
           const mine = this.buildings.find((m) => m.id === u.homeMineId && m.alive) ?? this.findNearestGoldMine(dropOff.x, dropOff.y);
           if (mine) {
             u.order = { type: 'gatherGold', targetEntityId: mine.id };
-            u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
+            u.path = this.pathToBuilding(u, mine, false);
             u.pathIndex = 0;
           } else {
             u.order = { type: 'idle' };
@@ -2531,7 +2542,7 @@ export class RTSGame {
         }
       } else {
         if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
-          u.path = this.grid.findPath(u.x, u.y, dropOff.x, dropOff.y, false);
+          u.path = this.pathToBuilding(u, dropOff, false);
           u.pathIndex = 0;
           u.repathTimer = 0.6;
         }
@@ -2575,13 +2586,46 @@ export class RTSGame {
         }
       } else {
         if (u.pathIndex >= u.path.length && u.repathTimer <= 0) {
-          u.path = this.grid.findPath(u.x, u.y, b.x, b.y, false);
+          u.path = this.pathToBuilding(u, b, false);
           u.pathIndex = 0;
           u.repathTimer = 0.6;
         }
         this.followPath(u, stats.moveSpeed, dt);
       }
     }
+  }
+
+  /**
+   * Long trips can end on a partial A* path (search budget / temporarily blocked).
+   * If the unit stopped well short of its order target, plan the next leg instead of going idle.
+   */
+  private continueTravel(u: UnitEntity, def: ReturnType<typeof getUnitDef>): boolean {
+    const o = u.order;
+    if (o.targetX === undefined || o.targetY === undefined) return false;
+    if (Math.hypot(o.targetX - u.x, o.targetY - u.y) <= 40) return false;
+    if ((o.retries ?? 0) >= 4) return false;
+    o.retries = (o.retries ?? 0) + 1;
+    const path = this.grid.findPath(u.x, u.y, o.targetX, o.targetY, !!def.isFlying);
+    const end = path[path.length - 1];
+    if (!end || Math.hypot(end.x - u.x, end.y - u.y) < 12) return false;
+    u.path = path;
+    u.pathIndex = 0;
+    return true;
+  }
+
+  /** Close in on a target: straight line when the ground is open, otherwise follow an A* path. */
+  private chaseToward(u: UnitEntity, tx: number, ty: number, speed: number, dt: number, flying: boolean): void {
+    u.chasing = true;
+    if (flying || this.grid.hasWalkableLine(u.x, u.y, tx, ty)) {
+      this.moveDirectToward(u, tx, ty, speed, dt, flying);
+      return;
+    }
+    if (u.repathTimer <= 0 || u.pathIndex >= u.path.length) {
+      u.path = this.grid.findPath(u.x, u.y, tx, ty, false);
+      u.pathIndex = 0;
+      u.repathTimer = 0.5;
+    }
+    this.followPath(u, speed, dt);
   }
 
   private followPath(u: UnitEntity, speed: number, dt: number): boolean {
@@ -2625,6 +2669,8 @@ export class RTSGame {
     if (flying || this.grid.isWalkable(Math.floor(candX / TILE_SIZE), Math.floor(candY / TILE_SIZE), false)) {
       u.x = candX;
       u.y = candY;
+      u.vx = nx * speed;
+      u.vy = ny * speed;
     }
     u.facing = Math.atan2(ny, nx);
     u.animTimer += dt * (speed / 22);
@@ -2633,11 +2679,17 @@ export class RTSGame {
   private resolveUnitSeparation(dt: number): void {
     const alive = this.units.filter((u) => u.alive);
     const n = alive.length;
+    // Workers busy harvesting walk through each other, so mining/lumber lanes never jam
+    const harvesting = alive.map((u) => {
+      const t = u.order.type;
+      return getUnitDef(u.defId).isWorker && (t === 'gatherGold' || t === 'gatherLumber' || t === 'returnResource');
+    });
     for (let i = 0; i < n; i++) {
       const a = alive[i];
       const defA = getUnitDef(a.defId);
       for (let j = i + 1; j < n; j++) {
         const b = alive[j];
+        if (harvesting[i] && harvesting[j]) continue;
         const defB = getUnitDef(b.defId);
         if (!!defA.isFlying !== !!defB.isFlying) continue;
         const minDist = defA.radius + defB.radius + 1;
@@ -2647,8 +2699,14 @@ export class RTSGame {
         if (d2 >= minDist * minDist) continue;
         const d = Math.sqrt(d2) || 0.01;
         const push = ((minDist - d) * 0.5) * Math.min(1, dt * 10);
-        const px = (dx / d) * push;
-        const py = (dy / d) * push;
+        let px = (dx / d) * push;
+        let py = (dy / d) * push;
+        // Head-on traffic: add a sideways slip so units walking into each other step around instead of deadlocking
+        const closing = (b.vx - a.vx) * dx + (b.vy - a.vy) * dy;
+        if (closing < 0 && (a.vx || a.vy) && (b.vx || b.vy)) {
+          px += (-dy / d) * push * 0.8;
+          py += (dx / d) * push * 0.8;
+        }
 
         const ax = Math.max(16, Math.min(this.worldWidth - 16, a.x - px));
         const ay = Math.max(16, Math.min(this.worldHeight - 16, a.y - py));
@@ -2899,7 +2957,7 @@ export class RTSGame {
       if (victim.team === 2) kt.stats.creepsKilled += 1;
       else kt.stats.enemiesKilled += 1;
 
-      // Gold Bounty (classic WC3: creeps & enemy kills grant gold)
+      // Gold Bounty (creeps & enemy kills grant gold)
       if (vDef.goldBounty > 0) {
         kt.gold += vDef.goldBounty;
         if (killerTeam === 0) {
@@ -2907,7 +2965,7 @@ export class RTSGame {
         }
       }
 
-      // Hero XP Distribution (classic WC3 shared XP radius)
+      // Hero XP Distribution (shared XP radius)
       const nearbyHeroes = this.units.filter(
         (h) => h.alive && h.team === killerTeam && h.isHero && !h.isIllusion && Math.hypot(h.x - victim.x, h.y - victim.y) <= 520
       );
@@ -2975,7 +3033,7 @@ export class RTSGame {
       }
     }
 
-    // Check if neutral creep camp is completely cleared -> drop WC3 treasure item!
+    // Check if neutral creep camp is completely cleared -> drop a treasure item!
     if (victim.team === 2 && victim.campId) {
       const remaining = this.units.some((u) => u.alive && u.team === 2 && u.campId === victim.campId);
       if (!remaining) {
@@ -3295,6 +3353,24 @@ export class RTSGame {
   // ==========================================
   // QUERIES & HELPERS
   // ==========================================
+
+  /** Path to the side of a building facing the unit (not to whichever open tile is nearest its centre). */
+  private pathToBuilding(u: UnitEntity, b: BuildingEntity, flying: boolean): Vec2[] {
+    const hw = (b.tileW * TILE_SIZE) / 2 + 14;
+    const hh = (b.tileH * TILE_SIZE) / 2 + 14;
+    const gx = Math.max(b.x - hw, Math.min(b.x + hw, u.x));
+    const gy = Math.max(b.y - hh, Math.min(b.y + hh, u.y));
+    // If the unit is level with the footprint, push the goal just outside the nearest face
+    let tx = gx;
+    let ty = gy;
+    if (Math.abs(gx - b.x) < hw && Math.abs(gy - b.y) < hh) {
+      const fx = hw - Math.abs(gx - b.x);
+      const fy = hh - Math.abs(gy - b.y);
+      if (fx < fy) tx = b.x + Math.sign(gx - b.x || 1) * hw;
+      else ty = b.y + Math.sign(gy - b.y || 1) * hh;
+    }
+    return this.grid.findPath(u.x, u.y, tx, ty, flying);
+  }
 
   private distToBuildingEdge(x: number, y: number, b: BuildingEntity): number {
     const hw = (b.tileW * TILE_SIZE) / 2;

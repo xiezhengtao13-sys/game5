@@ -224,7 +224,7 @@ export const NEUTRAL_CREEPS: Record<string, UnitDef> = {
 };
 
 // ==========================================
-// WC3 HERO ITEMS (SHOP + CREEP DROPS)
+// HERO ITEMS (SHOP + CREEP DROPS)
 // ==========================================
 
 export const ITEMS: Record<string, ItemDef> = {
@@ -277,7 +277,7 @@ export const ITEMS: Record<string, ItemDef> = {
     rarity: 'uncommon',
     category: 'consumable',
     icon: '🌀',
-    description: '经典魔兽3救命神物！瞬间将英雄与附近友军传送回己方主基地。',
+    description: '救命神物！瞬间将英雄与附近友军传送回己方主基地。',
     goldCost: 250,
     charges: 1,
     bonuses: {},

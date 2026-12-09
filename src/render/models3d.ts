@@ -337,23 +337,6 @@ function makeCurvedTube(points: [number, number, number][], radius: number, mat:
   return new THREE.Mesh(new THREE.TubeGeometry(curve, 12, radius, 8, false), mat);
 }
 
-function makeGabledRoof(width: number, height: number, depth: number, mat: THREE.Material): THREE.Mesh {
-  const s = new THREE.Shape();
-  s.moveTo(-width / 2, 0);
-  s.lineTo(width / 2, 0);
-  s.lineTo(0, height);
-  s.closePath();
-  const geo = new THREE.ExtrudeGeometry(s, {
-    depth,
-    bevelEnabled: true,
-    bevelThickness: 1.5,
-    bevelSize: 1.2,
-    bevelSegments: 2,
-  });
-  geo.translate(0, 0, -depth / 2);
-  return new THREE.Mesh(geo, mat);
-}
-
 // ==========================================
 // 3D ARTICULATED UNIT & HERO BUILDER (V2 SCULPTED)
 // ==========================================
@@ -853,7 +836,7 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       body.add(belt);
     }
 
-    // Iconic Warcraft III Layered Curved Shoulder Pauldrons!
+    // Layered curved shoulder pauldrons
     if (!isWorker) {
       const pauldronMat = isHero ? pal.gold : u.faction === 'orc' ? pal.darkIron : pal.steel;
       const pRad = isHero ? 5.0 : 3.7;
@@ -1198,9 +1181,6 @@ export function createBuildingRig3D(b: BuildingEntity): BuildingRig3D {
 
   const w = b.tileW * 32;
   const d = b.tileH * 32;
-  const isOrc = b.faction === 'orc';
-  const roofMat = pal.getRoofMat(b.team, isOrc);
-  const clothMat = pal.getTeamCloth(b.team);
 
   const ringRad = Math.max(w, d) * 0.58;
   const selectionRing = new THREE.Mesh(
@@ -1303,60 +1283,10 @@ export function createBuildingRig3D(b: BuildingEntity): BuildingRig3D {
     glbVersion: glbRegistry.getVersion(),
   };
 }
-function buildFlagPole(
-  x: number,
-  y: number,
-  z: number,
-  clothMat: THREE.Material,
-  finialMat: THREE.Material
-): THREE.Group {
-  const g = new THREE.Group();
-  g.position.set(x, y, z);
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.35, 26, 8), finialMat);
-  pole.position.y = 13;
-  const flag = new THREE.Mesh(new THREE.BoxGeometry(15, 9.5, 0.9), clothMat);
-  flag.position.set(8, 20, 0);
-  g.add(pole, flag);
-  return g;
-}
 
 // ==========================================
-// 3D FANTASY TREES & ENVIRONMENT PROPS
+// 3D ENVIRONMENT PROPS (trees are instanced in trees3d.ts)
 // ==========================================
-
-export function createTreeMesh3D(variant: number): THREE.Group {
-  const pal = getPalette();
-  const g = new THREE.Group();
-
-  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 5.2, 20, 8), pal.darkWood);
-  trunk.position.y = 10;
-  g.add(trunk);
-
-  if (variant === 0) {
-    for (let i = 0; i < 4; i++) {
-      const cone = new THREE.Mesh(
-        new THREE.ConeGeometry(17 - i * 3.2, 16, 8),
-        i >= 2 ? pal.foliagePineBright : pal.foliagePine
-      );
-      cone.position.y = 18 + i * 8.5;
-      cone.rotation.y = i * 0.7;
-      g.add(cone);
-    }
-  } else {
-    const c1 = new THREE.Mesh(new THREE.DodecahedronGeometry(13.5, 1), pal.foliageOak);
-    c1.position.set(0, 28, 0);
-    const c2 = new THREE.Mesh(new THREE.DodecahedronGeometry(10, 1), pal.foliagePineBright);
-    c2.position.set(-7.5, 23, 4.5);
-    const c3 = new THREE.Mesh(new THREE.DodecahedronGeometry(9.5, 1), pal.foliagePine);
-    c3.position.set(7.5, 24, -4);
-    const c4 = new THREE.Mesh(new THREE.DodecahedronGeometry(8.5, 1), pal.foliageBush);
-    c4.position.set(0, 34, 2);
-    g.add(c1, c2, c3, c4);
-  }
-
-  enableShadows(g);
-  return g;
-}
 
 export function createBoulderMesh3D(scale = 1): THREE.Group {
   const pal = getPalette();

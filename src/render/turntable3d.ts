@@ -237,7 +237,7 @@ export class Showcase3DViewer {
 }
 
 /**
- * Classic Warcraft III Live Animated 3D Portrait Camera for the Battle HUD!
+ * Live animated 3D portrait camera for the battle HUD.
  */
 export class Portrait3DViewer {
   private renderer: THREE.WebGLRenderer;

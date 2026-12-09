@@ -1877,6 +1877,6 @@ export const UPGRADES: Record<string, UpgradeDef> = {
 };
 
 export function getHeroXpToNext(level: number): number {
-  // Classic WC3-inspired curve: Lv1->2 needs 200 XP, scaling smoothly up to Lv10
+  // XP curve: Lv1->2 needs 200 XP, scaling smoothly up to Lv10
   return Math.round(180 + level * 110 + Math.pow(level - 1, 2) * 35);
 }
