@@ -2423,3 +2423,17 @@ button.ao-chip:hover { border-color: #fbbf24; }
 .sp-name { font-size: 11px; font-weight: 800; color: #fbbf24; letter-spacing: 0.5px; }
 .speech.foe .sp-name { color: #fca5a5; }
 .sp-text { font-size: 15px; font-weight: 700; color: #f8fafc; text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8); line-height: 1.35; }
+
+/* A resource you are short of shakes red in the top bar */
+.res-pill.res-short {
+  color: #fecaca !important;
+  border-color: #ef4444 !important;
+  background: rgba(127, 29, 29, 0.6) !important;
+  animation: res-shake 0.45s ease;
+}
+@keyframes res-shake {
+  20% { transform: translateX(-3px); }
+  40% { transform: translateX(3px); }
+  60% { transform: translateX(-2px); }
+  80% { transform: translateX(2px); }
+}

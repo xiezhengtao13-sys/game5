@@ -53,6 +53,8 @@ export class RTSBattleController {
   private renderer!: RTSRenderer3D;
   private portrait3d!: Portrait3DViewer;
   private voiceSel = new Set<string>();
+  private lastAlertSeen = -1;
+  private flashUntil = { gold: 0, lumber: 0, food: 0 };
   private speech!: SpeechDirector;
 
   private canvas3d!: HTMLCanvasElement;
@@ -1360,8 +1362,36 @@ export class RTSBattleController {
     if (gained) this.bark('select');
   }
 
+  /**
+   * When an order fails for lack of gold, lumber or supply, the matching resource in the top bar
+   * shakes red for a moment, so the reason is seen where the numbers are, not only read.
+   */
+  private resourceFlash(): { gold: boolean; lumber: boolean; food: boolean } {
+    const team = this.game.teams[0];
+    for (const a of this.game.alerts) {
+      if (a.id <= this.lastAlertSeen) continue;
+      this.lastAlertSeen = a.id;
+      const until = performance.now() + 1200;
+      const m = /资源不足：(\d+)金 (\d+)木/.exec(a.text);
+      if (m) {
+        if (team.gold < Number(m[1])) this.flashUntil.gold = until;
+        if (team.lumber < Number(m[2])) this.flashUntil.lumber = until;
+        this.game.playSfx('deny');
+      } else if (a.text.startsWith('金币不足')) {
+        this.flashUntil.gold = until;
+        this.game.playSfx('deny');
+      } else if (a.text.startsWith('人口已满')) {
+        this.flashUntil.food = until;
+        this.game.playSfx('deny');
+      }
+    }
+    const now = performance.now();
+    return { gold: now < this.flashUntil.gold, lumber: now < this.flashUntil.lumber, food: now < this.flashUntil.food };
+  }
+
   private refreshHUD(): void {
     this.watchSelectionVoice();
+    const flash = this.resourceFlash();
     this.speech?.update(this.storyIntroOpen, this.resultShown || this.game.matchEnded);
     const pTeam = this.game.teams[0];
     const mins = Math.floor(this.game.elapsedTime / 60);
@@ -1378,9 +1408,9 @@ export class RTSBattleController {
         <span class="stat-chip">⏱️ ${clock}</span>
       </div>
       <div class="res-strip">
-        <div class="res-pill gold" title="金币">🪙 ${Math.floor(pTeam.gold)}</div>
-        <div class="res-pill" style="color:#4ade80;border-color:rgba(74,222,128,0.45)" title="木材">🪵 ${Math.floor(pTeam.lumber)}</div>
-        <div class="res-pill" style="color:${foodColor};border-color:${foodColor}" title="人口：已用 / 上限">🍗 ${pTeam.foodUsed}/${pTeam.foodCap}</div>
+        <div class="res-pill gold ${flash.gold ? 'res-short' : ''}" title="金币">🪙 ${Math.floor(pTeam.gold)}</div>
+        <div class="res-pill ${flash.lumber ? 'res-short' : ''}" style="color:#4ade80;border-color:rgba(74,222,128,0.45)" title="木材">🪵 ${Math.floor(pTeam.lumber)}</div>
+        <div class="res-pill ${flash.food ? 'res-short' : ''}" style="color:${foodColor};border-color:${foodColor}" title="人口：已用 / 上限">🍗 ${pTeam.foodUsed}/${pTeam.foodCap}</div>
         <button class="btn btn-ghost btn-sm" id="btn-speed" title="游戏速度">${this.game.gameSpeed}x</button>
         <button class="btn btn-ghost btn-sm" id="btn-pause" title="暂停 / 继续">${this.game.paused ? '▶' : '⏸'}</button>
         <button class="btn btn-ghost btn-sm" id="btn-mute" title="静音">${this.callbacks.isMuted() ? '🔇' : '🔊'}</button>

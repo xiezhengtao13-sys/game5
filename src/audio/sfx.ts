@@ -215,7 +215,7 @@ export class SoundEngine {
     }
 
     // Rate-limit frequent combat sounds so big fights stay readable
-    const minGap: Record<string, number> = { hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4 };
+    const minGap: Record<string, number> = { deny: 0.35, hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4 };
     const gap = minGap[event];
     if (gap !== undefined) {
       if (now - (this.lastPlayed.get(event) ?? -1) < gap) return;
@@ -291,6 +291,11 @@ export class SoundEngine {
           this.noise(d + Math.random() * 0.04, 0.12, 0.05, 'bandpass', 900 + Math.random() * 900, 1.1, out);
         }
         this.bumpHeat(0.25);
+        break;
+      case 'deny':
+        // soft low "nuh-uh": two falling square blips through a lowpass
+        this.osc('square', 220, 200, 0, 0.07, 0.025, out);
+        this.osc('square', 175, 150, 0.09, 0.1, 0.025, out);
         break;
       case 'thunder':
         // distant crack, then a long rolling rumble

@@ -65,6 +65,7 @@ export type SfxCallback = (
     | 'defeat'
     | 'collapse'
     | 'thunder'
+    | 'deny'
     | 'voice',
   /** For 'voice': "<kind>:<faction>:<select|order>", e.g. "soldier:orc:order". */
   detail?: string
