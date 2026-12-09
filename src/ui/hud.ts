@@ -1226,7 +1226,13 @@ export class RTSBattleController {
       const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive);
       if (sb) this.portrait3d.renderPortrait(sb.defId, now / 1000, true);
     } else {
-      this.portrait3d.renderPortrait(this.game.protagonistClass, now / 1000, false);
+      // Nothing selected: show who leads this army (a hero, else the main hall)
+      const hero = this.game.units.find((u) => u.alive && u.team === 0 && u.isHero && !u.isIllusion);
+      if (hero) this.portrait3d.renderPortrait(hero.defId, now / 1000, false);
+      else {
+        const hall = this.game.buildings.find((b) => b.alive && b.team === 0 && this.game.getBuildingDef(b.defId).isTownHall);
+        if (hall) this.portrait3d.renderPortrait(hall.defId, now / 1000, true);
+      }
     }
 
     this.hudRefreshTimer -= rawDt;
