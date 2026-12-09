@@ -193,7 +193,7 @@ export class CitadelHubController {
       }
 
       if (this.activeTab === 'citadel' && this.citadel3d?.el.isConnected) {
-        this.citadel3d.render(this.save, this.selectedPlot, now / 1000, dt);
+        this.citadel3d.render(this.save, this.selectedPlot, now / 1000, dt, (id) => this.canAffordPlot(id));
       } else if (this.activeTab === 'citadel' && this.canvas) {
         const rect = this.canvas.parentElement?.getBoundingClientRect();
         if (rect && rect.width > 40 && rect.height > 40) {
@@ -233,6 +233,7 @@ export class CitadelHubController {
   private render(): void {
     const power = computeCitadelPower(this.save);
     const pendingTax = computePendingTax(this.save);
+    const badges = this.actionBadges();
 
     this.container.innerHTML = `
       <div class="citadel-shell${this.entered ? '' : ' entering'}">
@@ -261,10 +262,10 @@ export class CitadelHubController {
         <div class="citadel-nav">
           <div class="nav-tabs">
             <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 出征</button>
-            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel">🏰 领地</button>
-            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英雄</button>
-            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 锻造</button>
-            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 研究</button>
+            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel">🏰 领地${badges.citadel && this.activeTab !== 'citadel' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英雄${badges.heroes && this.activeTab !== 'heroes' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 锻造${badges.forge && this.activeTab !== 'forge' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 研究${badges.academy && this.activeTab !== 'academy' ? '<i class="tab-dot"></i>' : ''}</button>
           </div>
 
           <div class="faction-toggle">
@@ -464,6 +465,47 @@ export class CitadelHubController {
   // ==========================================
   // TAB 1: 2.5D INTERACTIVE SANCTUARY CITADEL
   // ==========================================
+
+  /** Can this plot be built or upgraded right now (resources and keep level)? */
+  private canAffordPlot(id: CitadelBuildingId): boolean {
+    const sv = this.save;
+    const def = CITADEL_BUILDINGS[id];
+    const st = sv.buildings[id] ?? { built: false, level: 0 };
+    if (st.built && st.level >= def.maxLevel) return false;
+    const nextLv = st.built ? st.level + 1 : 1;
+    const gold = st.built ? def.upgradeCostGold[st.level] : def.buildCostGold;
+    const stone = st.built ? def.upgradeCostStone[st.level] : def.buildCostStone;
+    const keepLv = sv.buildings.keep?.level ?? 1;
+    return sv.crownGold >= gold && sv.stone >= stone && keepLv >= (def.requireKeepLevel[nextLv - 1] ?? 1);
+  }
+
+  /** Tabs with something affordable to do right now get a red dot. */
+  private actionBadges(): { citadel: boolean; heroes: boolean; forge: boolean; academy: boolean } {
+    const sv = this.save;
+    const citadel = CITADEL_BUILDING_LIST.some((id) => this.canAffordPlot(id));
+    const hallLv = sv.buildings.hero_hall?.built ? sv.buildings.hero_hall.level : 1;
+    const rankUp = Object.values(sv.heroes).some(
+      (h) => h.rank < Math.min(5, hallLv) && sv.crownGold >= h.rank * 220 && sv.starEssence >= h.rank * 55
+    );
+    const lead = sv.protagonistClass;
+    const freeGear = sv.gearBag.some(
+      (g) => !g.equippedByHeroId && !sv.gearBag.some((o) => o.equippedByHeroId === lead && o.slot === g.slot)
+    );
+    const forgeLv = sv.buildings.forge?.built ? sv.buildings.forge.level : 0;
+    const craft = getForgeCraftCost(Math.max(1, forgeLv));
+    const forge = forgeLv > 0 && sv.crownGold >= craft.gold && sv.starEssence >= craft.essence;
+    const acadLv = sv.buildings.academy?.built ? sv.buildings.academy.level : 0;
+    const academy = CITADEL_TALENTS.some((t) => {
+      const cur = sv.talents[t.id] ?? 0;
+      return (
+        cur < t.maxLevel &&
+        acadLv >= t.requireAcademyLevel &&
+        sv.crownGold >= t.costGold[cur] &&
+        sv.starEssence >= t.costEssence[cur]
+      );
+    });
+    return { citadel, heroes: rankUp || freeGear, forge, academy };
+  }
 
   private renderCitadelTab(body: HTMLElement): void {
     const def = CITADEL_BUILDINGS[this.selectedPlot];
@@ -999,6 +1041,7 @@ export class CitadelHubController {
   // ==========================================
 
   private renderCampaignTab(body: HTMLElement): void {
+    const nextExp = EXPEDITION_MAPS.find((m) => !this.save.completedExpeditions[m.id]);
     const power = computeCitadelPower(this.save);
     const caps = computeMetaCaps(this.save);
     const fName = FACTION_META[this.save.selectedFaction].name;
@@ -1030,13 +1073,14 @@ export class CitadelHubController {
           <div class="grid-2" style="display:grid;gap:12px;margin-top:10px">
             ${EXPEDITION_MAPS.map((m) => {
               const rec = this.save.completedExpeditions[m.id];
+              const isNext = m === nextExp;
               const rew = m.rewards!;
               const readyColor = power >= (m.recommendedPower ?? 100) ? '#4ade80' : '#fbbf24';
               return `
-                <div class="panel-card exp-card ${m.isStoryTutorial || rec ? 'gold-border' : ''}" title="${m.description}">
+                <div class="panel-card exp-card ${isNext || rec ? 'gold-border' : ''} ${isNext ? 'exp-next' : ''}" title="${m.description}">
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
                     <span style="font-weight:800;font-size:14.5px;color:#fde68a">${m.name}</span>
-                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : m.isStoryTutorial ? '⭐ 推荐首战' : '未通关'}</span>
+                    <span style="color:#fbbf24">${rec ? '★'.repeat(rec.stars) + '☆'.repeat(3 - rec.stars) : isNext ? (m.isStoryTutorial ? '⭐ 推荐首战' : '⭐ 下一章') : '未通关'}</span>
                   </div>
                   <div class="exp-body">
                   <canvas class="map-thumb" data-map-preview="${m.id}" title="蓝：你 · 红：敌军 · 黄：金矿"></canvas>
@@ -1059,7 +1103,7 @@ export class CitadelHubController {
                   </div>
                   </div>
                   </div>
-                  <button class="btn ${m.isStoryTutorial ? 'btn-primary' : ''} ${m.isStoryTutorial && !rec ? 'pulse-cta' : ''}" style="width:100%" data-launch-exp="${m.id}">
+                  <button class="btn ${isNext ? 'btn-primary pulse-cta' : ''}" style="width:100%" data-launch-exp="${m.id}">
                     ${PROTAGONIST_CLASSES[pickedCls].badge} 出征
                   </button>
                 </div>

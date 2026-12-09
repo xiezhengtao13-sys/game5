@@ -492,7 +492,13 @@ export class Citadel3DView {
     return (hits[0]?.object.userData.plot as CitadelBuildingId | undefined) ?? null;
   }
 
-  render(save: CitadelSaveState, selected: CitadelBuildingId, t: number, dt: number): void {
+  render(
+    save: CitadelSaveState,
+    selected: CitadelBuildingId,
+    t: number,
+    dt: number,
+    affordable: (id: CitadelBuildingId) => boolean = () => false
+  ): void {
     const host = this.el.parentElement;
     if (!host) return;
     const w = Math.max(40, Math.floor(host.clientWidth));
@@ -548,10 +554,15 @@ export class Citadel3DView {
     }
 
     this.webgl.render(this.scene, this.camera);
-    this.drawLabels(save, selected);
+    this.drawLabels(save, selected, t, affordable);
   }
 
-  private drawLabels(save: CitadelSaveState, selected: CitadelBuildingId): void {
+  private drawLabels(
+    save: CitadelSaveState,
+    selected: CitadelBuildingId,
+    t: number,
+    affordable: (id: CitadelBuildingId) => boolean
+  ): void {
     const ctx = this.overlay.getContext('2d');
     if (!ctx) return;
     const dpr = this.overlay.width / this.w;
@@ -570,15 +581,23 @@ export class Citadel3DView {
       const y = (-v.y * 0.5 + 0.5) * this.h - 12;
       const isSel = p.id === selected;
       const isHov = p.id === this.hovered;
-      const label = st?.built ? `${def.name} Lv.${st.level}` : `＋ ${def.name}`;
+      // Something you can build or upgrade right now gets a gold arrow
+      const can = affordable(p.id);
+      const label = `${can ? (st?.built ? '⬆ ' : '＋ ') : st?.built ? '' : '＋ '}${def.name}${st?.built ? ` Lv.${st.level}` : ''}`;
       const tw = ctx.measureText(label).width + 16;
+      if (can && !isSel) {
+        const pulse = 0.5 + 0.5 * Math.sin(t * 4 + p.pos.x);
+        ctx.fillStyle = `rgba(251, 191, 36, ${0.18 + pulse * 0.22})`;
+        roundRect(ctx, x - tw / 2 - 4, y - 14, tw + 8, 28, 14);
+        ctx.fill();
+      }
       ctx.fillStyle = isSel ? 'rgba(250, 204, 21, 0.95)' : isHov ? 'rgba(30, 41, 59, 0.95)' : 'rgba(15, 23, 42, 0.78)';
       roundRect(ctx, x - tw / 2, y - 10, tw, 20, 10);
       ctx.fill();
-      ctx.strokeStyle = isSel ? '#fef08a' : st?.built ? 'rgba(251, 191, 36, 0.45)' : 'rgba(148, 163, 184, 0.45)';
+      ctx.strokeStyle = isSel ? '#fef08a' : can ? '#fbbf24' : st?.built ? 'rgba(251, 191, 36, 0.45)' : 'rgba(148, 163, 184, 0.45)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.fillStyle = isSel ? '#0f172a' : st?.built ? '#f8fafc' : '#cbd5e1';
+      ctx.fillStyle = isSel ? '#0f172a' : can ? '#fde68a' : st?.built ? '#f8fafc' : '#cbd5e1';
       ctx.fillText(label, x, y + 0.5);
     }
   }
