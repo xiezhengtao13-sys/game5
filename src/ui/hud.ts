@@ -671,6 +671,14 @@ export class RTSBattleController {
 
     // LEFT MOUSE DOWN
     if (e.button === 0) {
+      // Clicking an off-screen threat arrow jumps the camera to that fight
+      if (this.mode.kind === 'normal') {
+        const hit = this.renderer.threatHits.find((h) => Math.hypot(h.sx - sx, h.sy - sy) < 26);
+        if (hit) {
+          this.centerCameraOn(hit.x, hit.y);
+          return;
+        }
+      }
       if (this.mode.kind === 'placeBuilding') {
         const def = BUILDINGS[this.mode.defId];
         if (def) {
@@ -1274,6 +1282,12 @@ export class RTSBattleController {
     let cls = '';
     if (this.mode.kind === 'targetAbility' || this.mode.kind === 'targetCommand') {
       cls = this.mode.kind === 'targetAbility' ? 'cursor-attack' : 'cursor-target';
+    } else if (
+      onCanvas &&
+      this.mode.kind === 'normal' &&
+      this.renderer.threatHits.some((h) => Math.hypot(h.sx - this.mouseScreen.x, h.sy - this.mouseScreen.y) < 26)
+    ) {
+      cls = 'cursor-jump';
     } else if (onCanvas && this.mode.kind !== 'placeBuilding') {
       const wx = this.mouseWorld.x;
       const wy = this.mouseWorld.y;

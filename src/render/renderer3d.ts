@@ -53,6 +53,8 @@ const CONSOLE_H = 214;
 const TOPBAR_H = 44;
 
 export class RTSRenderer3D {
+  /** Screen positions of the threat arrows drawn last frame, so a click on one can jump there */
+  threatHits: Array<{ sx: number; sy: number; x: number; y: number }> = [];
   /** When each own worker went idle (game time), for the dozing "z" marker */
   private idleSince = new Map<string, number>();
   private webgl: THREE.WebGLRenderer;
@@ -1101,6 +1103,7 @@ export class RTSRenderer3D {
     const right = fullW - 30;
     const shown: Array<{ x: number; y: number }> = [];
     const t = performance.now() / 1000;
+    this.threatHits = [];
     for (let i = game.alerts.length - 1; i >= 0 && shown.length < 2; i--) {
       const a = game.alerts[i];
       if (a.x === undefined || a.y === undefined) continue;
@@ -1127,6 +1130,7 @@ export class RTSRenderer3D {
       const k = Math.min(Math.abs(sx), Math.abs(sy));
       const ax = cx + dx * k;
       const ay = cy + dy * k;
+      this.threatHits.push({ sx: ax - dx * 12, sy: ay - dy * 12, x: a.x, y: a.y });
       const fade = age > 5 ? 6 - age : 1;
       const nudge = Math.sin(t * 7) * 3;
       ctx.save();
