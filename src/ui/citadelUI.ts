@@ -22,6 +22,7 @@ import { ABILITIES, FACTION_META, UNITS } from '../data/factions';
 import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../data/maps';
 import { hitTestCitadelPlot, renderCitadelCanvas } from '../render/citadelRenderer';
 import { Citadel3DView } from '../render/citadel3d';
+import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
 import { resetCitadelSave, saveCitadelState } from '../save/storage';
@@ -64,6 +65,7 @@ export class CitadelHubController {
   private isMuted: () => boolean;
   private settings: GameSettings;
   private onSettingsChange: (patch: Partial<GameSettings>) => void;
+  private onSfx?: SfxCallback;
 
   private activeTab: CitadelTab = 'campaign';
   /** The first render fades in from black (coming back from a battle); later re-renders don't. */
@@ -99,6 +101,7 @@ export class CitadelHubController {
       isMuted: () => boolean;
       settings: GameSettings;
       onSettingsChange: (patch: Partial<GameSettings>) => void;
+      onSfx?: SfxCallback;
     }
   ) {
     this.container = container;
@@ -108,6 +111,7 @@ export class CitadelHubController {
     this.isMuted = callbacks.isMuted;
     this.settings = callbacks.settings;
     this.onSettingsChange = callbacks.onSettingsChange;
+    this.onSfx = callbacks.onSfx;
     this.skirmishEnemyFaction = save.selectedFaction === 'human' ? 'orc' : 'human';
     // First-timers start on Easy until they win a skirmish
     this.skirmishDiff = save.skirmishWins > 0 ? 'normal' : 'easy';
@@ -155,6 +159,12 @@ export class CitadelHubController {
     this.showcaseViewer = null;
     this.citadel3d?.dispose();
     this.citadel3d = null;
+  }
+
+  private sfx(event: Parameters<SfxCallback>[0], delayMs = 0): void {
+    if (!this.onSfx) return;
+    if (delayMs > 0) window.setTimeout(() => this.onSfx?.(event), delayMs);
+    else this.onSfx(event);
   }
 
   private showToast(msg: string): void {
@@ -271,6 +281,7 @@ export class CitadelHubController {
     // Bind top/nav buttons
     this.container.querySelectorAll<HTMLElement>('[data-tab]').forEach((el) => {
       el.addEventListener('click', () => {
+        if (this.activeTab !== el.dataset.tab) this.sfx('select');
         this.activeTab = el.dataset.tab as CitadelTab;
         this.render();
       });
@@ -295,6 +306,7 @@ export class CitadelHubController {
       this.save.starEssence += tax.essence;
       this.save.lastClaimTime = Date.now();
       saveCitadelState(this.save);
+      this.sfx('gold');
       this.showToast(`征收成功！+${tax.gold} 王冠金币，+${tax.stone} 城建石材${tax.essence > 0 ? `，+${tax.essence} 星辉精粹` : ''}`);
     });
 
@@ -524,6 +536,7 @@ export class CitadelHubController {
     if (!this.citadel3d && !this.citadel3dFailed) {
       try {
         this.citadel3d = new Citadel3DView((id) => {
+          if (id !== this.selectedPlot) this.sfx('select');
           this.selectedPlot = id;
           this.render();
         });
@@ -567,6 +580,8 @@ export class CitadelHubController {
       this.save.stone -= stoneCost;
       this.save.buildings[this.selectedPlot] = { built: true, level: nextLv };
       saveCitadelState(this.save);
+      this.sfx('build');
+      this.sfx('complete', 520);
       this.showToast(`${def.name} 已${st.built ? `升级至 Lv.${nextLv}` : '建造完成'}！`);
     });
   }
@@ -711,6 +726,7 @@ export class CitadelHubController {
       this.save.starEssence -= rankEssence;
       heroMeta.rank += 1;
       saveCitadelState(this.save);
+      this.sfx('levelup');
       this.showToast(`⭐ ${heroDef.name} 成功突破至 ${heroMeta.rank}★！`);
     });
 
@@ -820,6 +836,8 @@ export class CitadelHubController {
       const gear = rollForgeGear(rarity);
       this.save.gearBag.unshift(gear);
       saveCitadelState(this.save);
+      this.sfx('build');
+      this.sfx('complete', 300);
       this.showToast(`🔥 锻造成功！获得 [${RARITY_LABELS[gear.rarity]}] ${gear.name}！`);
     });
 
@@ -833,6 +851,7 @@ export class CitadelHubController {
         this.save.starEssence -= c.essence;
         g.enhanceLevel += 1;
         saveCitadelState(this.save);
+        this.sfx('spell');
         this.showToast(`✨ ${g.name} 强化成功至 +${g.enhanceLevel}！`);
       });
     });
@@ -845,6 +864,7 @@ export class CitadelHubController {
         const essence = getGearSalvageEssence(removed);
         this.save.starEssence += essence;
         saveCitadelState(this.save);
+        this.sfx('gold');
         this.showToast(`♻️ 分解 ${removed.name}，获得 +${essence} 星辉精粹`);
       });
     });
@@ -918,6 +938,7 @@ export class CitadelHubController {
         this.save.starEssence -= eCost;
         this.save.talents[t.id] = cur + 1;
         saveCitadelState(this.save);
+        this.sfx('levelup');
         this.showToast(`📘 科技【${t.name}】提升至 Lv.${cur + 1}！`);
       });
     });

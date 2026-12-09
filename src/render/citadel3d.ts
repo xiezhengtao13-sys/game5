@@ -123,6 +123,10 @@ export class Citadel3DView {
   private raycaster = new THREE.Raycaster();
   private pointer = new THREE.Vector2();
   private hovered: CitadelBuildingId | null = null;
+  /** The first sync places everything as-is; later model changes are builds/upgrades and get a rise + dust. */
+  private synced = false;
+  private dust: { sprite: THREE.Sprite; vel: THREE.Vector3; life: number }[] = [];
+  private dustTex: THREE.CanvasTexture | null = null;
   private w = 0;
   private h = 0;
 
@@ -416,7 +420,8 @@ export class Citadel3DView {
           this.scene.add(rig.root);
           p.top = new THREE.Box3().setFromObject(rig.root).max.y + 8;
           p.rig = rig;
-          p.rise = 0;
+          p.rise = this.synced ? 0 : 1;
+          if (this.synced) this.puffDust(p.pos);
         }
       }
       p.foundation.visible = !built;
@@ -431,6 +436,48 @@ export class Citadel3DView {
         const e = 1 - Math.pow(1 - p.rise, 3);
         p.rig.structure.scale.y = 0.05 + 0.95 * e;
       }
+    }
+  }
+
+  private puffDust(at: THREE.Vector3): void {
+    if (!this.dustTex) {
+      const c = document.createElement('canvas');
+      c.width = c.height = 64;
+      const ctx = c.getContext('2d')!;
+      const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      g.addColorStop(0, 'rgba(235,225,205,0.9)');
+      g.addColorStop(1, 'rgba(235,225,205,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 64, 64);
+      this.dustTex = new THREE.CanvasTexture(c);
+    }
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + Math.random() * 0.3;
+      const sprite = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: this.dustTex, transparent: true, depthWrite: false, opacity: 0.85 })
+      );
+      sprite.position.set(at.x + Math.cos(a) * 50, 10 + Math.random() * 10, at.z + Math.sin(a) * 50);
+      sprite.scale.setScalar(30 + Math.random() * 16);
+      this.scene.add(sprite);
+      const speed = 45 + Math.random() * 40;
+      this.dust.push({ sprite, vel: new THREE.Vector3(Math.cos(a) * speed, 16 + Math.random() * 20, Math.sin(a) * speed), life: 1 });
+    }
+  }
+
+  private updateDust(dt: number): void {
+    for (let i = this.dust.length - 1; i >= 0; i--) {
+      const d = this.dust[i];
+      d.life -= dt * 0.8;
+      if (d.life <= 0) {
+        this.scene.remove(d.sprite);
+        d.sprite.material.dispose();
+        this.dust.splice(i, 1);
+        continue;
+      }
+      d.sprite.position.addScaledVector(d.vel, dt);
+      d.vel.multiplyScalar(1 - dt * 2.2);
+      d.sprite.scale.multiplyScalar(1 + dt * 0.9);
+      d.sprite.material.opacity = 0.85 * d.life;
     }
   }
 
@@ -464,6 +511,8 @@ export class Citadel3DView {
     }
 
     this.syncPlots(save, dt);
+    this.synced = true;
+    this.updateDust(dt);
 
     // Slow drifting camera for a living diorama
     const sway = Math.sin(t * 0.08) * 60;
@@ -535,6 +584,7 @@ export class Citadel3DView {
   }
 
   dispose(): void {
+    this.dustTex?.dispose();
     this.webgl.dispose();
     this.el.remove();
   }

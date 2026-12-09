@@ -57,6 +57,7 @@ export class CrownfallApp {
       isMuted: this.isMuted,
       settings: this.settings,
       onSettingsChange: this.updateSettings,
+      onSfx: this.sfx.play,
     });
   }
 
