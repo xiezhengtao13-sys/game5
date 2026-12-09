@@ -130,7 +130,7 @@ export class SoundEngine {
     const now = ctx.currentTime;
 
     // Rate-limit frequent combat sounds so big fights stay readable
-    const minGap: Record<string, number> = { hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12 };
+    const minGap: Record<string, number> = { hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3 };
     const gap = minGap[event];
     if (gap !== undefined) {
       if (now - (this.lastPlayed.get(event) ?? -1) < gap) return;
@@ -197,6 +197,15 @@ export class SoundEngine {
         this.osc('sine', 120, 45, 0, 0.3, 0.09, out);
         this.noise(0, 0.28, 0.05, 'lowpass', 500, 0.8, out);
         this.bumpHeat(0.08);
+        break;
+      case 'collapse':
+        // deep rumble, then masonry crumbling in a few uneven bursts
+        this.osc('sine', 78, 32, 0, 0.95, 0.16, out);
+        this.noise(0, 0.9, 0.12, 'lowpass', 380, 0.7, out);
+        for (const d of [0.05, 0.19, 0.3, 0.46]) {
+          this.noise(d + Math.random() * 0.04, 0.12, 0.05, 'bandpass', 900 + Math.random() * 900, 1.1, out);
+        }
+        this.bumpHeat(0.25);
         break;
       case 'alert':
         // war horn

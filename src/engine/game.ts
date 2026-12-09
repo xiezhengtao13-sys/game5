@@ -63,6 +63,7 @@ export type SfxCallback = (
     | 'alert'
     | 'victory'
     | 'defeat'
+    | 'collapse'
 ) => void;
 
 export interface RTSGameOptions {
@@ -117,6 +118,8 @@ export class RTSGame {
   protagonistId: string | null = null;
   outpostCaptured = false;
   storyBannerText: string | null = null;
+  /** Heavy impacts (buildings collapsing) for the view to shake the camera; the view drains it. */
+  impacts: { x: number; y: number; power: number }[] = [];
   private capWarningShown = false;
   private lowHpWarningTime = -20;
 
@@ -3131,6 +3134,10 @@ export class RTSGame {
     this.grid.markBuildingFootprint(b.tileX, b.tileY, b.tileW, b.tileH, false);
     if (this.selectedBuildingId === b.id) this.selectedBuildingId = null;
     this.spawnVfx({ kind: 'explosion', x: b.x, y: b.y, color: '#f97316', size: 68, maxAge: 0.85 });
+    this.spawnVfx({ kind: 'smoke', x: b.x, y: b.y, color: '#78716c', size: 64, maxAge: 1.4 });
+    this.onSfx?.('collapse');
+    this.impacts.push({ x: b.x, y: b.y, power: b.tileW >= 4 ? 1 : 0.65 });
+    if (this.impacts.length > 8) this.impacts.shift();
 
     // Story Chapter 1: Capturing the Bandit Outpost establishes Player's FIRST BASE + Gold Mine!
     if (this.map.isStoryTutorial && bDef.isCapturableOutpost && !this.outpostCaptured) {

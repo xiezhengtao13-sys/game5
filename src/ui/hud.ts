@@ -111,6 +111,9 @@ export class RTSBattleController {
   private titleCardShown = false;
   private titleCardTimer: number | null = null;
   private briefCardFrames = 0;
+  /** Camera shake energy from nearby collapses (0..1), decays quickly. */
+  private shake = 0;
+  private readonly reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   /** Seconds left of the slow opening camera push-in. */
   private introZoomSlow = 0;
   private questCollapsed = true;
@@ -279,6 +282,26 @@ export class RTSBattleController {
     `;
     // Started from the loop once the first frames are on screen (shader warm-up can take seconds).
     this.briefCardFrames = 3;
+  }
+
+  /** Drains the game's impact events into a short, distance-scaled camera shake. */
+  private shakenCamera(dt: number, now: number): typeof this.cam {
+    for (const imp of this.game.impacts) {
+      const d = Math.hypot(imp.x - this.cam.targetX, imp.y - this.cam.targetY);
+      this.shake = Math.max(this.shake, imp.power * Math.max(0, 1 - d / 950));
+    }
+    this.game.impacts.length = 0;
+    if (this.shake <= 0.01 || this.reducedMotion || this.game.paused) {
+      this.shake = Math.max(0, this.shake - dt * 2.5);
+      return this.cam;
+    }
+    const amp = this.shake * this.shake * 9;
+    this.shake = Math.max(0, this.shake - dt * 2.5);
+    return {
+      ...this.cam,
+      targetX: this.cam.targetX + Math.sin(now * 0.071) * amp,
+      targetY: this.cam.targetY + Math.cos(now * 0.059) * amp * 0.8,
+    };
   }
 
   private startBriefCard(): void {
@@ -1058,7 +1081,7 @@ export class RTSBattleController {
     const guideOn = !this.storyIntroOpen && !this.resultShown && (!!this.game.map.isStoryTutorial || this.callbacks.settings.showTips);
     this.guide = guideOn ? computeGuide(this.game, { mode: this.mode.kind, tipId: this.advisor.current?.id ?? null }) : {};
 
-    this.renderer.renderFrame(this.game, this.cam, this.overlayCtx, this.cam.viewW, this.cam.viewH, {
+    this.renderer.renderFrame(this.game, this.shakenCamera(rawDt, now), this.overlayCtx, this.cam.viewW, this.cam.viewH, {
       leftDragBox,
       rightDragBox,
       buildGhost,

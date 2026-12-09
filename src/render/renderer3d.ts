@@ -69,6 +69,23 @@ export class RTSRenderer3D {
   private projectileMeshes = new Map<string, THREE.Mesh>();
   private areaMeshes = new Map<string, THREE.Group>();
   private envPropsGroup = new THREE.Group();
+  /** Drifting pollen / dust motes around the view: cheap ambient life. */
+  private motes: THREE.Points;
+  private moteSeeds: Float32Array;
+  private lastCamX = 0;
+  private lastCamY = 0;
+  /** Dead units topple and sink, destroyed buildings crumble into the ground, before removal. */
+  private fallers: {
+    root: THREE.Object3D;
+    t: number;
+    dur: number;
+    building: boolean;
+    x0: number;
+    y0: number;
+    ground: number;
+    tilt: number;
+    drop: number;
+  }[] = [];
 
   private buildGhostMesh: THREE.Mesh;
   private spellRingMesh: THREE.Mesh;
@@ -81,6 +98,7 @@ export class RTSRenderer3D {
   private raycaster = new THREE.Raycaster();
   private tmpVec2 = new THREE.Vector2();
   private tmpVec3 = new THREE.Vector3();
+  private tmpBox = new THREE.Box3();
 
   constructor(canvas: HTMLCanvasElement) {
     this.webgl = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
@@ -176,6 +194,55 @@ export class RTSRenderer3D {
     this.rallyFlag.add(rfPole, rfBanner);
     this.rallyFlag.visible = false;
     this.scene.add(this.rallyFlag);
+
+    const MOTES = 150;
+    this.moteSeeds = new Float32Array(MOTES * 4);
+    for (let i = 0; i < this.moteSeeds.length; i++) this.moteSeeds[i] = Math.random();
+    const moteGeo = new THREE.BufferGeometry();
+    moteGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MOTES * 3), 3));
+    moteGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(MOTES * 3), 3));
+    this.motes = new THREE.Points(
+      moteGeo,
+      new THREE.PointsMaterial({
+        size: 9,
+        map: makeMoteTexture(),
+        vertexColors: true,
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        sizeAttenuation: true,
+      })
+    );
+    this.motes.frustumCulled = false;
+    this.motes.renderOrder = 5;
+    patchObjectFow(this.motes);
+    this.scene.add(this.motes);
+  }
+
+  /** Motes live in a box that follows the camera; each drifts with the breeze and twinkles. */
+  private updateMotes(t: number): void {
+    const W = 1500;
+    const D = 1100;
+    const cx = this.lastCamX - W / 2;
+    const cz = this.lastCamY - D / 2;
+    const pos = this.motes.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const col = this.motes.geometry.getAttribute('color') as THREE.BufferAttribute;
+    const n = pos.count;
+    for (let i = 0; i < n; i++) {
+      const a = this.moteSeeds[i * 4];
+      const b = this.moteSeeds[i * 4 + 1];
+      const h = this.moteSeeds[i * 4 + 2];
+      const ph = this.moteSeeds[i * 4 + 3] * Math.PI * 2;
+      const speed = 6 + h * 10;
+      const wx = cx + mod(a * W - cx + t * speed + Math.sin(t * 0.4 + ph) * 18, W);
+      const wz = cz + mod(b * D - cz + t * speed * 0.35 + Math.cos(t * 0.33 + ph) * 14, D);
+      const wy = this.groundY(wx, wz) + 14 + h * 80 + Math.sin(t * 0.9 + ph) * 7;
+      pos.setXYZ(i, wx, wy, wz);
+      const tw = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(t * (1.1 + h) + ph * 3), 2);
+      col.setXYZ(i, 1.0 * tw * 0.55, 0.92 * tw * 0.55, 0.62 * tw * 0.55);
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
   }
 
   dispose(): void {
@@ -189,6 +256,8 @@ export class RTSRenderer3D {
   }
 
   updateCamera(cam: Camera3DState): void {
+    this.lastCamX = cam.targetX;
+    this.lastCamY = cam.targetY;
     const dist = 600 / cam.zoom;
     // Zoomed out = steeper strategic view, zoomed in = lower cinematic angle
     const zt = THREE.MathUtils.clamp((cam.zoom - 0.5) / 1.1, 0, 1);
@@ -340,6 +409,8 @@ export class RTSRenderer3D {
     this.syncProjectiles(game);
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
+    this.updateFallers(dt);
+    this.updateMotes(now / 1000);
 
     // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)
     fowUniforms.uFowEnabled.value = 1;
@@ -405,7 +476,8 @@ export class RTSRenderer3D {
 
     for (const [id, entry] of this.buildingRigs.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(entry.rig.root);
+        entry.rig.selectionRing.visible = false;
+        this.retire(entry.rig.root, true);
         this.buildingRigs.delete(id);
       }
     }
@@ -490,8 +562,60 @@ export class RTSRenderer3D {
 
     for (const [id, rig] of this.unitRigs.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(rig.root);
+        const dead = game.units.find((u) => u.id === id);
+        // Expired summons/illusions vanish in their puff of smoke instead of falling
+        if (dead && dead.summonLifetime !== undefined && dead.summonLifetime <= 0) this.scene.remove(rig.root);
+        else {
+          rig.selectionRing.visible = false;
+          if (rig.heroHalo) rig.heroHalo.visible = false;
+          this.retire(rig.root, false);
+        }
         this.unitRigs.delete(id);
+      }
+    }
+  }
+
+  private retire(root: THREE.Object3D, building: boolean): void {
+    if (!root.visible) {
+      this.scene.remove(root);
+      return;
+    }
+    root.rotation.order = 'YXZ';
+    this.fallers.push({
+      root,
+      t: 0,
+      dur: building ? 1.5 : 1.25,
+      building,
+      x0: root.position.x,
+      y0: root.position.y,
+      ground: this.groundY(root.position.x, root.position.z),
+      tilt: Math.random() < 0.5 ? -1 : 1,
+      drop: building ? Math.max(60, this.tmpBox.setFromObject(root).max.y - root.position.y) : 14,
+    });
+    if (this.fallers.length > 48) this.scene.remove(this.fallers.shift()!.root);
+  }
+
+  private updateFallers(dt: number): void {
+    for (let i = this.fallers.length - 1; i >= 0; i--) {
+      const f = this.fallers[i];
+      f.t += dt;
+      const k = Math.min(1, f.t / f.dur);
+      if (f.building) {
+        // Shudder, lean, then crumble down into the dust cloud
+        const e = k * k;
+        f.root.position.y = f.y0 - f.drop * e;
+        f.root.position.x = f.x0 + Math.sin(f.t * 55) * 1.6 * (1 - k);
+        f.root.rotation.z = f.tilt * 0.1 * Math.sin(k * Math.PI * 0.5);
+      } else {
+        // Topple over along the facing, drop out of the sky if flying, then sink away
+        const fall = Math.min(1, f.t / 0.34);
+        f.root.rotation.x = f.tilt * (Math.PI / 2) * (1 - (1 - fall) * (1 - fall));
+        const sink = Math.max(0, (f.t - 0.7) / (f.dur - 0.7));
+        f.root.position.y = f.ground + (f.y0 - f.ground) * (1 - fall * fall) - f.drop * sink;
+      }
+      if (k >= 1) {
+        this.scene.remove(f.root);
+        this.fallers.splice(i, 1);
       }
     }
   }
@@ -963,6 +1087,36 @@ export class RTSRenderer3D {
         ctx.beginPath();
         ctx.arc(p1.x, p1.y, v.size * (0.7 + t * 0.4), -0.9, 1.2);
         ctx.stroke();
+      } else if (v.kind === 'explosion' && v.size >= 50) {
+        // Fireball: hot core fading to the vfx colour, swelling and lifting
+        const r = Math.min(v.size, 80) * (0.35 + t * 0.75);
+        const cy = p1.y - t * 22;
+        const g = ctx.createRadialGradient(p1.x, cy, 0, p1.x, cy, r);
+        g.addColorStop(0, `rgba(255,247,214,${0.95 * alpha})`);
+        g.addColorStop(0.35, v.color);
+        g.addColorStop(1, 'rgba(120,53,15,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p1.x, cy, r, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (v.kind === 'smoke') {
+        // A few soft puffs that billow outward and rise
+        const n = v.size >= 50 ? 5 : 3;
+        for (let k = 0; k < n; k++) {
+          const ang = (k / n) * Math.PI * 2 + v.x * 0.01;
+          const spread = v.size * 0.45 * (0.3 + t);
+          const px = p1.x + Math.cos(ang) * spread;
+          const py = p1.y - t * v.size * 0.9 + Math.sin(ang) * spread * 0.45;
+          const r = v.size * (0.22 + t * 0.4);
+          const g = ctx.createRadialGradient(px, py, 0, px, py, r);
+          g.addColorStop(0, v.color);
+          g.addColorStop(1, 'rgba(120,113,108,0)');
+          ctx.globalAlpha = alpha * 0.6;
+          ctx.fillStyle = g;
+          ctx.beginPath();
+          ctx.arc(px, py, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
       } else if (v.kind === 'explosion' || v.kind === 'ice' || v.kind === 'heal') {
         ctx.fillStyle = v.color;
         ctx.beginPath();
@@ -1272,4 +1426,22 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
+}
+
+function mod(v: number, m: number): number {
+  return ((v % m) + m) % m;
+}
+
+/** Soft round glow sprite for the ambient motes. */
+function makeMoteTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  return new THREE.CanvasTexture(c);
 }
