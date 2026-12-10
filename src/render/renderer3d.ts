@@ -829,9 +829,16 @@ export class RTSRenderer3D {
       const walkCycle = Math.sin(u.animTimer * 1.6);
       // Workers swing their tool while chopping or building: slow lift, fast strike
       const ot = u.order.type;
-      const working = !moving && ((ot === 'gatherLumber' && u.harvestTimer > 0) || ot === 'build' || ot === 'repair');
+      const working = !moving && (((ot === 'gatherLumber' || ot === 'gatherGold') && u.harvestTimer > 0) || ot === 'build' || ot === 'repair');
       const seed = u.x * 0.013 + u.y * 0.007;
       let workSwing: number | null = null;
+      let mineAt: { x: number; y: number } | undefined;
+      if (working && u.order.type === 'gatherGold') {
+        // Face the rock face while mining
+        const mid = u.order.targetEntityId;
+        mineAt = game.buildings.find((bb) => bb.id === mid);
+        if (mineAt) rig.body.rotation.y = Math.PI / 2 - Math.atan2(mineAt.y - u.y, mineAt.x - u.x);
+      }
       if (working) {
         const phase = (((t + seed) / 0.85) % 1 + 1) % 1;
         if (phase < 0.62) {
@@ -843,7 +850,18 @@ export class RTSRenderer3D {
         const prev = this.workPhase.get(u.id) ?? phase;
         this.workPhase.set(u.id, phase);
         // The tool lands: chips from the trunk, sawdust at the scaffold
-        if (prev < 0.84 && phase >= 0.84 && this.frameDt > 0) {
+        if (prev < 0.84 && phase >= 0.84 && this.frameDt > 0 && mineAt) {
+          const a0 = Math.atan2(mineAt.y - u.y, mineAt.x - u.x);
+          const sx = u.x + Math.cos(a0) * 22;
+          const sz = u.y + Math.sin(a0) * 22;
+          const sy = rig.root.position.y + 8;
+          for (let k = 0; k < 4; k++) {
+            const a = a0 + Math.PI + (Math.random() - 0.5) * 2.4;
+            const sp = 40 + Math.random() * 50;
+            this.particles.glow.spawn({ x: sx, y: sy, z: sz, vx: Math.cos(a) * sp, vy: 40 + Math.random() * 50, vz: Math.sin(a) * sp, life: 0.3 + Math.random() * 0.2, size: 2.4, size1: 0.8, color: 0xfff3c4, color1: 0xf59e0b, gravity: 260 });
+          }
+          this.particles.smoke.spawn({ x: sx, y: sy, z: sz, vy: 8, life: 0.5, size: 5, size1: 11, color: 0xa8a29e, alpha: 0.35 });
+        } else if (prev < 0.84 && phase >= 0.84 && this.frameDt > 0) {
           const order = u.order;
           const tree = order.type === 'gatherLumber' ? game.trees.find((tr) => tr.id === order.targetTreeId) : undefined;
           const reach = tree ? Math.max(10, Math.hypot(tree.x - u.x, tree.y - u.y) - 10) : 18;
