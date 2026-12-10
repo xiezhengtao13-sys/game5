@@ -110,7 +110,7 @@ class ParticlePool {
     s[o] = p.vx ?? 0;
     s[o + 1] = p.vy ?? 0;
     s[o + 2] = p.vz ?? 0;
-    s[o + 3] = 0; // age
+    s[o + 3] = -1; // age; negative = born this frame (not aged until its first draw)
     s[o + 4] = Math.max(0.01, p.life);
     s[o + 5] = p.size;
     s[o + 6] = p.size1 ?? p.size;
@@ -141,7 +141,8 @@ class ParticlePool {
     const s = this.st;
     for (let i = 0; i < this.count; ) {
       const o = i * 16;
-      s[o + 3] += dt;
+      if (s[o + 3] < 0) s[o + 3] = 0;
+      else s[o + 3] += dt;
       const t = s[o + 3] / s[o + 4];
       if (t >= 1) {
         this.kill(i);
@@ -158,8 +159,8 @@ class ParticlePool {
       this.col[pi] = s[o + 7] + (s[o + 10] - s[o + 7]) * t;
       this.col[pi + 1] = s[o + 8] + (s[o + 11] - s[o + 8]) * t;
       this.col[pi + 2] = s[o + 9] + (s[o + 12] - s[o + 9]) * t;
-      // Quick fade-in, then ease out
-      const fade = Math.min(1, t * 10) * (1 - t * t);
+      // Quick fade-in (skipped for flickers that live a frame or two), then ease out
+      const fade = (s[o + 4] > 0.3 ? Math.min(1, t * 10) : 1) * (1 - t * t);
       this.alpha[i] = s[o + 13] * fade;
       this.size[i] = s[o + 5] + (s[o + 6] - s[o + 5]) * t;
       i++;
@@ -196,7 +197,7 @@ export class BattleParticles {
   density = 1;
 
   constructor() {
-    this.glow = new ParticlePool(2400, true);
+    this.glow = new ParticlePool(4000, true);
     this.smoke = new ParticlePool(1600, false);
     this.group.add(this.smoke.points, this.glow.points);
   }
@@ -369,6 +370,101 @@ export class BattleParticles {
       const r = rand(0, radius * 0.5);
       const sp = rand(10, 30) * (radius / 30);
       this.smoke.spawn({ x: x + Math.cos(a) * r, y: y + rand(2, 8), z: z + Math.sin(a) * r, vx: Math.cos(a) * sp, vy: rand(8, 24), vz: Math.sin(a) * sp, life: rand(0.7, 1.3), size: radius * rand(0.25, 0.4), size1: radius * rand(0.7, 1.0), color, alpha: 0.45, drag: 0.35 });
+    }
+  }
+
+  /** A forked electric arc between two points; call every frame while the bolt lives (it re-jags each time). */
+  bolt(x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, fade: number, dt: number): void {
+    // Re-spawned every frame: each spark lives just past the next frame so the arc never blinks out
+    const life = Math.max(0.012, dt * 1.1);
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dz = z2 - z1;
+    const len = Math.hypot(dx, dy, dz);
+    if (len < 1) return;
+    // Perpendicular on the ground plane plus straight up, for the zig-zag offsets
+    const px = -dz / len;
+    const pz = dx / len;
+    const segs = Math.max(4, Math.round(len / 18));
+    const pts: number[] = [];
+    for (let k = 0; k <= segs; k++) {
+      const t = k / segs;
+      const taper = Math.sin(t * Math.PI);
+      const side = (Math.random() - 0.5) * Math.min(40, len * 0.11) * taper;
+      const up = (Math.random() - 0.5) * Math.min(26, len * 0.07) * taper;
+      pts.push(x1 + dx * t + px * side, y1 + dy * t + up, z1 + dz * t + pz * side);
+    }
+    const a = 0.95 * fade;
+    for (let k = 0; k < segs; k++) {
+      const ax = pts[k * 3], ay = pts[k * 3 + 1], az = pts[k * 3 + 2];
+      const bx = pts[k * 3 + 3], by = pts[k * 3 + 4], bz = pts[k * 3 + 5];
+      const sl = Math.hypot(bx - ax, by - ay, bz - az);
+      const steps = Math.max(1, Math.ceil(sl / 2));
+      for (let j = 0; j < steps; j++) {
+        const t = j / steps;
+        const x = ax + (bx - ax) * t;
+        const y = ay + (by - ay) * t;
+        const z = az + (bz - az) * t;
+        this.glow.spawn({ x, y, z, life, size: 3.6, size1: 2.4, color: 0xffffff, color1: 0x93c5fd, alpha: a });
+        if (j % 3 === 0) this.glow.spawn({ x, y, z, life, size: 11, size1: 8, color: 0x3b82f6, alpha: a * 0.22 });
+      }
+      // Occasional short fork
+      if (Math.random() < 0.18) {
+        const fx = bx + (Math.random() - 0.5) * 24;
+        const fy = by + (Math.random() - 0.3) * 16;
+        const fz = bz + (Math.random() - 0.5) * 24;
+        for (let j = 1; j <= 4; j++) {
+          const t = j / 5;
+          this.glow.spawn({ x: bx + (fx - bx) * t, y: by + (fy - by) * t, z: bz + (fz - bz) * t, life, size: 2.6, color: 0xdbeafe, color1: 0x3b82f6, alpha: a * 0.8 });
+        }
+      }
+    }
+    this.glow.spawn({ x: x2, y: y2, z: z2, life, size: 18, size1: 8, color: 0xbfdbfe, alpha: 0.55 * fade });
+  }
+
+  /** Continuous emitters for lingering ground spells. */
+  areaTick(kind: string, x: number, y: number, z: number, radius: number, dt: number): void {
+    const inDisc = () => {
+      const a = rand(0, Math.PI * 2);
+      const r = Math.sqrt(Math.random()) * radius;
+      return [x + Math.cos(a) * r, z + Math.sin(a) * r];
+    };
+    if (kind === 'blizzard') {
+      for (let k = this.n(dt * Math.min(260, radius * 1.4)); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.glow.spawn({ x: px + 14, y: y + rand(80, 120), z: pz - 7, vx: -28, vy: rand(-170, -125), vz: 14, life: rand(0.55, 0.72), size: rand(4, 7), size1: 2.5, color: 0xffffff, color1: 0x93c5fd, alpha: 0.95 });
+      }
+      // Shards shattering on the ground
+      for (let k = this.n(dt * Math.min(60, radius * 0.35)); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.glow.spawn({ x: px, y: y + 3, z: pz, vx: rand(-30, 30), vy: rand(30, 60), vz: rand(-30, 30), life: rand(0.25, 0.4), size: rand(2.5, 4), size1: 0.8, color: 0xf0f9ff, color1: 0x38bdf8, gravity: 240 });
+      }
+      for (let k = this.n(dt * 7); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.smoke.spawn({ x: px, y: y + 4, z: pz, vx: rand(-8, 8), vy: rand(2, 6), vz: rand(-8, 8), life: rand(1.0, 1.5), size: radius * 0.25, size1: radius * 0.45, color: 0xe0f2fe, alpha: 0.22, drag: 0.5 });
+      }
+    } else if (kind === 'earthquake') {
+      for (let k = this.n(dt * 12); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.smoke.spawn({ x: px, y: y + 3, z: pz, vx: rand(-10, 10), vy: rand(10, 22), vz: rand(-10, 10), life: rand(0.8, 1.2), size: rand(10, 16), size1: rand(26, 36), color: 0x8a7254, alpha: 0.4, drag: 0.4 });
+      }
+      for (let k = this.n(dt * 18); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.smoke.spawn({ x: px, y: y + 2, z: pz, vx: rand(-20, 20), vy: rand(60, 120), vz: rand(-20, 20), life: rand(0.4, 0.7), size: rand(2.5, 4), color: 0x57534e, alpha: 0.95, gravity: 320 });
+      }
+    } else if (kind === 'healing_ward') {
+      for (let k = this.n(dt * 18); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.glow.spawn({ x: px, y: y + rand(2, 8), z: pz, vy: rand(16, 34), life: rand(0.8, 1.3), size: rand(2.5, 4.5), size1: 0.5, color: 0xdcfce7, color1: 0x22c55e, alpha: 0.85, drag: 0.6 });
+      }
+      if (Math.random() < dt * 6 * this.density)
+        this.glow.spawn({ x, y: y + 34, z, life: 0.5, size: 16, size1: 22, color: 0x86efac, alpha: 0.45 });
+    } else if (kind === 'farsight') {
+      for (let k = this.n(dt * 14); k > 0; k--) {
+        const a = rand(0, Math.PI * 2);
+        const r = rand(0, 14);
+        this.glow.spawn({ x: x + Math.cos(a) * r, y: y + rand(0, 20), z: z + Math.sin(a) * r, vy: rand(40, 80), life: rand(0.8, 1.2), size: rand(3, 5), size1: 0.8, color: 0xe0f2fe, color1: 0x60a5fa, alpha: 0.8 });
+      }
     }
   }
 

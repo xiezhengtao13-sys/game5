@@ -680,10 +680,12 @@ export class RTSRenderer3D {
     this.syncLoot(game);
     this.syncProjectiles(game, dt);
     this.syncVfxParticles(game);
+    this.syncAreaEffects(game, dt);
+    this.updateBolts(game, dt);
+    // Step particles after every emitter so this frame's spawns are drawn right away
     this.particles.density = this.quality === 0 ? 0.5 : 1;
     this.particles.setViewport(this.webgl.domElement.height, this.camera.fov, 1);
     this.particles.update(dt);
-    this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
     this.updateFallers(dt);
     this.updateRubble(dt);
@@ -1088,6 +1090,17 @@ export class RTSRenderer3D {
     }
   }
 
+  /** Live chain-lightning arcs: re-jagged every frame so they crackle. */
+  private updateBolts(game: RTSGame, dt: number): void {
+    if (dt <= 0) return;
+    for (const v of game.vfx) {
+      if (v.kind !== 'bolt' || v.x2 === undefined || v.y2 === undefined || v.age >= v.maxAge) continue;
+      if (!game.fog.isWorldVisible(v.x, v.y) && !game.fog.isWorldVisible(v.x2, v.y2)) continue;
+      const fade = 1 - v.age / v.maxAge;
+      this.particles.bolt(v.x, this.groundY(v.x, v.y) + 18, v.y, v.x2, this.groundY(v.x2, v.y2) + 16, v.y2, fade, dt);
+    }
+  }
+
   /** Turn new gameplay VFX events into 3D particle bursts (fire, dust, sparkles, ice). */
   private syncVfxParticles(game: RTSGame): void {
     for (const v of game.vfx) {
@@ -1121,44 +1134,38 @@ export class RTSRenderer3D {
     }
   }
 
-  private syncAreaEffects(game: RTSGame): void {
+  private syncAreaEffects(game: RTSGame, dt: number): void {
     const aliveIds = new Set<string>();
     for (const ae of game.areaEffects) {
       aliveIds.add(ae.id);
       let g = this.areaMeshes.get(ae.id);
       if (!g) {
-        g = new THREE.Group();
-        const col =
-          ae.kind === 'blizzard'
-            ? 0x38bdf8
-            : ae.kind === 'earthquake'
-              ? 0xd97706
-              : ae.kind === 'healing_ward'
-                ? 0x4ade80
-                : 0x93c5fd;
-        const disc = new THREE.Mesh(
-          new THREE.CircleGeometry(ae.radius, 36),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.22, side: THREE.DoubleSide })
-        );
-        disc.rotation.x = -Math.PI / 2;
-        disc.position.y = 2.0;
-        const rim = new THREE.Mesh(
-          new THREE.RingGeometry(ae.radius - 3, ae.radius, 36),
-          new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.72, side: THREE.DoubleSide })
-        );
-        rim.rotation.x = -Math.PI / 2;
-        rim.position.y = 2.2;
-        g.add(disc, rim);
+        g = buildAreaEffectMesh(ae.kind, ae.radius);
         patchObjectFow(g);
         this.scene.add(g);
         this.areaMeshes.set(ae.id, g);
       }
-      g.position.set(ae.x, this.groundY(ae.x, ae.y), ae.y);
-      g.rotation.y = game.elapsedTime * 1.2;
+      const gy = this.groundY(ae.x, ae.y);
+      g.position.set(ae.x, gy, ae.y);
+      const spin = g.getObjectByName('spin');
+      if (spin && ae.kind !== 'earthquake') spin.rotation.y = game.elapsedTime * 1.2;
+      const pulse = g.getObjectByName('pulse');
+      if (pulse) {
+        const k = 0.92 + Math.sin(game.elapsedTime * 5) * 0.08;
+        pulse.scale.set(k, k, 1);
+      }
+      if (dt > 0 && game.fog.isWorldVisible(ae.x, ae.y)) this.particles.areaTick(ae.kind, ae.x, gy, ae.y, ae.radius, dt);
     }
     for (const [id, g] of this.areaMeshes.entries()) {
       if (!aliveIds.has(id)) {
         this.scene.remove(g);
+        g.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (m.isMesh) {
+            m.geometry.dispose();
+            (m.material as THREE.Material).dispose();
+          }
+        });
         this.areaMeshes.delete(id);
       }
     }
@@ -1659,15 +1666,8 @@ export class RTSRenderer3D {
       ctx.save();
       ctx.globalAlpha = alpha;
 
-      if (v.kind === 'bolt' && v.x2 !== undefined && v.y2 !== undefined) {
-        const p2 = this.worldToScreen(v.x2, v.y2, 16, fullW, fullH);
-        ctx.strokeStyle = v.color;
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(p1.x, p1.y);
-        ctx.lineTo((p1.x + p2.x) / 2 + (Math.random() - 0.5) * 18, (p1.y + p2.y) / 2 + (Math.random() - 0.5) * 18);
-        ctx.lineTo(p2.x, p2.y);
-        ctx.stroke();
+      if (v.kind === 'bolt') {
+        // drawn as a 3D arc (updateBolts)
       } else if (v.kind === 'move_ping' || v.kind === 'attack_ping' || v.kind === 'target_lock' || v.kind === 'ring' || v.kind === 'levelup') {
         const rad =
           v.kind === 'move_ping' || v.kind === 'attack_ping'
@@ -2079,4 +2079,84 @@ function makeScorchTexture(): THREE.Texture {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
+}
+
+/** Ground decal + props for a lingering spell area. Children named 'spin' rotate, 'pulse' breathe. */
+function buildAreaEffectMesh(kind: string, radius: number): THREE.Group {
+  const g = new THREE.Group();
+  const col = kind === 'blizzard' ? 0x7dd3fc : kind === 'earthquake' ? 0x92400e : kind === 'healing_ward' ? 0x4ade80 : 0x93c5fd;
+  const flat = (geo: THREE.BufferGeometry, color: number, opacity: number, y: number, additive = false) => {
+    const m = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, side: THREE.DoubleSide, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending })
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = y;
+    return m;
+  };
+  const spin = new THREE.Group();
+  spin.name = 'spin';
+  g.add(spin);
+  if (kind === 'earthquake') {
+    // Dark churned ground with radiating cracks
+    g.add(flat(new THREE.CircleGeometry(radius, 40), 0x3f2a16, 0.38, 1.8));
+    // Jagged fissures: chains of short tapering segments wandering outward from the centre
+    const crackMat = new THREE.MeshBasicMaterial({ color: 0x140b04, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
+    const glowMat = new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending });
+    let seed = Math.floor(radius * 13) + 7;
+    const rnd = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let k = 0; k < 8; k++) {
+      let a = (k / 8) * Math.PI * 2 + rnd() * 0.5;
+      let x = Math.cos(a) * radius * 0.08;
+      let z = Math.sin(a) * radius * 0.08;
+      const segs = 6 + Math.floor(rnd() * 3);
+      const segLen = (radius * (0.7 + rnd() * 0.25)) / segs;
+      for (let sgi = 0; sgi < segs; sgi++) {
+        a += (rnd() - 0.5) * 0.9;
+        const nx = x + Math.cos(a) * segLen;
+        const nz = z + Math.sin(a) * segLen;
+        const w = 3.4 * (1 - sgi / segs) + 0.6;
+        for (const [mat, ww, y] of [[glowMat, w * 2.2, 2.0], [crackMat, w, 2.15]] as const) {
+          const seg = new THREE.Mesh(new THREE.PlaneGeometry(ww, segLen * 1.08), mat);
+          seg.rotation.x = -Math.PI / 2;
+          seg.rotation.z = Math.atan2(nx - x, nz - z);
+          seg.position.set((x + nx) / 2, y, (z + nz) / 2);
+          spin.add(seg);
+        }
+        x = nx;
+        z = nz;
+      }
+    }
+    spin.add(flat(new THREE.RingGeometry(radius - 4, radius, 40), 0xf59e0b, 0.5, 2.3));
+  } else {
+    g.add(flat(new THREE.CircleGeometry(radius, 40), col, kind === 'blizzard' ? 0.2 : 0.14, 1.8));
+    const rim = flat(new THREE.RingGeometry(radius - 3, radius, 48), col, 0.75, 2.2, true);
+    rim.name = 'pulse';
+    g.add(rim);
+    // Rune ticks around the rim
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const tick = flat(new THREE.PlaneGeometry(3, 9), col, 0.6, 2.3, true);
+      tick.rotation.z = -a;
+      tick.position.set(Math.cos(a) * (radius - 10), 2.3, Math.sin(a) * (radius - 10));
+      spin.add(tick);
+    }
+    spin.add(flat(new THREE.RingGeometry(radius * 0.55, radius * 0.55 + 2, 40), col, 0.45, 2.25, true));
+  }
+  if (kind === 'healing_ward') {
+    // A small carved totem with a glowing green crystal
+    const wood = new THREE.MeshLambertMaterial({ color: 0x7c4a24 });
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.4, 26, 7), wood);
+    pole.position.y = 13;
+    const cap = new THREE.Mesh(new THREE.ConeGeometry(4, 5, 6), new THREE.MeshLambertMaterial({ color: 0x3f6212 }));
+    cap.position.y = 26;
+    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(3.4, 0), new THREE.MeshBasicMaterial({ color: 0x86efac }));
+    gem.position.y = 33;
+    spin.add(gem);
+    g.add(pole, cap);
+  }
+  return g;
 }
