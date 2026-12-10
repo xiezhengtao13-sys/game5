@@ -224,6 +224,11 @@ export class BattleParticles {
     this.smoke.dispose();
   }
 
+  /** Integer spawn count for an expected (possibly fractional) number, scaled by density. */
+  rate(k: number): number {
+    return this.n(k);
+  }
+
   private n(k: number): number {
     const v = k * this.density;
     return Math.floor(v) + (Math.random() < v - Math.floor(v) ? 1 : 0);

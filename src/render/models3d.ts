@@ -1886,23 +1886,13 @@ export function createBuildingRig3D(b: BuildingEntity): BuildingRig3D {
   enableShadows(scaffold);
   root.add(scaffold);
 
-  // Damage fire: a small cluster of flames + smoke puffs on the roof line
+  // Damage fire: the renderer's particle system burns flames and smoke at these roof-line points
   const fireGlow = new THREE.Mesh();
-  const flameGeo = new THREE.ConeGeometry(5, 14, 7);
-  const smokeMat = new THREE.MeshStandardMaterial({ color: 0x3a3a3a, transparent: true, opacity: 0.55, roughness: 1 });
-  for (const [fx, fz, fs] of [
-    [-w * 0.18, d * 0.1, 1.1],
-    [w * 0.16, -d * 0.12, 0.85],
-    [0, d * 0.22, 0.7],
-  ]) {
-    const f = new THREE.Mesh(flameGeo, pal.fireGlow);
-    f.position.set(fx, model.height * 0.55, fz);
-    f.scale.setScalar(fs);
-    fireGlow.add(f);
-    const smoke = new THREE.Mesh(new THREE.IcosahedronGeometry(6 * fs, 0), smokeMat);
-    smoke.position.set(fx + 3, model.height * 0.55 + 16 * fs, fz);
-    fireGlow.add(smoke);
-  }
+  fireGlow.userData.firePoints = [
+    [-w * 0.18, model.height * 0.6, d * 0.1, 1.1],
+    [w * 0.16, model.height * 0.55, -d * 0.12, 0.85],
+    [0, model.height * 0.5, d * 0.22, 0.7],
+  ];
   fireGlow.visible = false;
   root.add(fireGlow);
 

@@ -78,6 +78,8 @@ export class RTSRenderer3D {
   private projectileVis = new Map<string, { obj: THREE.Object3D; type: string; h0: number; h1: number; spin: number; lastX: number; lastY: number }>();
   private particles = new BattleParticles();
   private seenVfx = new WeakSet<object>();
+  /** Real-time seconds since the previous frame (for emitters that run inside sync passes). */
+  private frameDt = 0;
   private areaMeshes = new Map<string, THREE.Group>();
   private envPropsGroup = new THREE.Group();
   /** Drifting pollen / dust motes around the view: cheap ambient life. */
@@ -669,6 +671,7 @@ export class RTSRenderer3D {
     const now = performance.now();
     const dt = this.lastFrameMs ? Math.min(0.1, (now - this.lastFrameMs) / 1000) : 0.016;
     this.lastFrameMs = now;
+    this.frameDt = dt;
 
     this.ensureMapBuilt(game);
     this.updateCamera(cam);
@@ -747,6 +750,31 @@ export class RTSRenderer3D {
           rig.fireGlow.scale.setScalar(0.85 + Math.sin(game.elapsedTime * 14 + b.x) * 0.25);
         }
       }
+      // Battle damage: smoke that thickens as the building weakens, then roof fires with embers
+      const dmgFrac = b.completed && b.maxHp > 0 ? 1 - b.hp / b.maxHp : 0;
+      if (dmgFrac > 0.35 && this.frameDt > 0 && (b.team === 0 || game.fog.isWorldVisible(b.x, b.y))) {
+        const pts = (rig.fireGlow?.userData.firePoints as number[][] | undefined) ?? [[0, 40, 0, 1]];
+        const base = rig.root.position;
+        const burning = dmgFrac > 0.5;
+        for (let pi = 0; pi < pts.length; pi++) {
+          // More fire points ignite as damage grows
+          if (pi > 0 && dmgFrac < 0.5 + pi * 0.12) break;
+          const [px, py, pz, ps] = pts[pi];
+          const fx = base.x + px;
+          const fy = base.y + py;
+          const fz = base.z + pz;
+          for (let k = this.particles.rate(this.frameDt * (dmgFrac - 0.25) * 9 * ps); k > 0; k--) {
+            this.particles.smoke.spawn({ x: fx + (Math.random() - 0.5) * 8, y: fy + (burning ? 12 : 4), z: fz + (Math.random() - 0.5) * 8, vx: 10, vy: 24 + Math.random() * 16, vz: -5, life: 2.4 + Math.random(), size: 12 * ps, size1: (36 + dmgFrac * 30) * ps, color: dmgFrac > 0.65 ? 0x1c1917 : 0x44403c, color1: 0x8a847e, alpha: 0.62, drag: 0.7 });
+          }
+          if (!burning) continue;
+          for (let k = this.particles.rate(this.frameDt * 30 * ps); k > 0; k--) {
+            this.particles.glow.spawn({ x: fx + (Math.random() - 0.5) * 9 * ps, y: fy, z: fz + (Math.random() - 0.5) * 9 * ps, vx: 3, vy: 22 + Math.random() * 22, life: 0.4 + Math.random() * 0.3, size: (9 + Math.random() * 7) * ps, size1: 2, color: 0xffb54d, color1: 0xb91c1c, alpha: 0.72 });
+          }
+          for (let k = this.particles.rate(this.frameDt * 4 * ps); k > 0; k--) {
+            this.particles.glow.spawn({ x: fx, y: fy + 6, z: fz, vx: (Math.random() - 0.5) * 30, vy: 40 + Math.random() * 40, vz: (Math.random() - 0.5) * 30, life: 0.9 + Math.random() * 0.6, size: 2, size1: 0.6, color: 0xfde68a, color1: 0xea580c, drag: 0.5 });
+          }
+        }
+      }
       if (rig.banner) {
         rig.banner.rotation.y = Math.sin(game.elapsedTime * 3.2 + b.x) * 0.22;
       }
@@ -797,6 +825,20 @@ export class RTSRenderer3D {
 
       const moving = Math.hypot(u.vx, u.vy) > 6;
       const walkCycle = Math.sin(u.animTimer * 1.6);
+      // Wood chips fly while a worker chops
+      if (!moving && u.order.type === 'gatherLumber' && u.harvestTimer > 0 && this.frameDt > 0 && Math.random() < this.frameDt * 3.2) {
+        const order = u.order;
+        const tree = game.trees.find((tr) => tr.id === order.targetTreeId);
+        const reach = tree ? Math.max(10, Math.hypot(tree.x - u.x, tree.y - u.y) - 10) : 15;
+        const cx = u.x + Math.cos(u.facing) * reach;
+        const cz = u.y + Math.sin(u.facing) * reach;
+        const cy = rig.root.position.y + 10;
+        for (let k = 0; k < 3; k++) {
+          const a = u.facing + Math.PI + (Math.random() - 0.5) * 2.2;
+          const sp = 30 + Math.random() * 40;
+          this.particles.smoke.spawn({ x: cx, y: cy, z: cz, vx: Math.cos(a) * sp, vy: 50 + Math.random() * 50, vz: Math.sin(a) * sp, life: 0.55 + Math.random() * 0.3, size: 3 + Math.random() * 1.6, color: Math.random() < 0.5 ? 0xd6b27a : 0xa47148, alpha: 1, gravity: 260 });
+        }
+      }
       if (rig.legL && rig.legR) {
         rig.legL.rotation.x = moving ? walkCycle * 0.65 : 0;
         rig.legR.rotation.x = moving ? -walkCycle * 0.65 : 0;
