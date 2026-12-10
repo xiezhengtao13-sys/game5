@@ -21,14 +21,15 @@ export function drawMapPreview(canvas: HTMLCanvasElement, map: MapDef): void {
 
   // Ground with a soft vignette
   const g = ctx.createRadialGradient(cssW / 2, cssH / 2, 4, cssW / 2, cssH / 2, cssW * 0.75);
-  g.addColorStop(0, '#5f8f43');
-  g.addColorStop(1, '#3a5f2c');
+  const winter = map.biome === 'winter';
+  g.addColorStop(0, winter ? '#e4ebf3' : '#5f8f43');
+  g.addColorStop(1, winter ? '#a9b8c8' : '#3a5f2c');
   ctx.fillStyle = g;
   ctx.fillRect(ox, oy, map.width * s, map.height * s);
 
   // Forests
   for (const f of map.forestClusters) {
-    ctx.fillStyle = `rgba(22, 64, 30, ${0.55 + f.density * 0.4})`;
+    ctx.fillStyle = winter ? `rgba(38, 74, 60, ${0.5 + f.density * 0.4})` : `rgba(22, 64, 30, ${0.55 + f.density * 0.4})`;
     ctx.beginPath();
     ctx.ellipse(X(f.tileX), Y(f.tileY), Math.max(1.5, f.rx * s), Math.max(1.5, f.ry * s), 0, 0, Math.PI * 2);
     ctx.fill();
@@ -37,7 +38,7 @@ export function drawMapPreview(canvas: HTMLCanvasElement, map: MapDef): void {
   // Rivers and bridges
   ctx.lineCap = 'round';
   for (const r of map.rivers) {
-    ctx.strokeStyle = '#3b82c4';
+    ctx.strokeStyle = winter ? '#5b8fb5' : '#3b82c4';
     ctx.lineWidth = Math.max(2, r.width * s * 1.6);
     ctx.beginPath();
     ctx.moveTo(X(r.x1), Y(r.y1));

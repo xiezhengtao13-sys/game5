@@ -27,13 +27,14 @@ function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return geo;
 }
 
-function buildVariants(): TreeVariant[] {
+function buildVariants(winter = false): TreeVariant[] {
   const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.92 });
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0x1f5e33, roughness: 0.86, flatShading: true });
-  const oakMat = new THREE.MeshStandardMaterial({ color: 0x347f3a, roughness: 0.86, flatShading: true });
+  const pineMat = new THREE.MeshStandardMaterial({ color: winter ? 0x27503d : 0x1f5e33, roughness: 0.86, flatShading: true });
+  const oakMat = new THREE.MeshStandardMaterial({ color: winter ? 0x3e5646 : 0x347f3a, roughness: 0.86, flatShading: true });
   const birchBark = new THREE.MeshStandardMaterial({ color: 0xd9d4c7, roughness: 0.8 });
-  const birchLeaf = new THREE.MeshStandardMaterial({ color: 0x6b9a35, roughness: 0.85, flatShading: true });
-  [trunkMat, pineMat, oakMat, birchBark, birchLeaf].forEach(patchMaterialFow);
+  const birchLeaf = new THREE.MeshStandardMaterial({ color: winter ? 0xa8935a : 0x6b9a35, roughness: 0.85, flatShading: true });
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.72, flatShading: true });
+  [trunkMat, pineMat, oakMat, birchBark, birchLeaf, snowMat].forEach(patchMaterialFow);
 
   // --- Pine: stacked, slightly twisted cones on a short trunk
   const pineTrunk = new THREE.CylinderGeometry(2.4, 4.4, 18, 7);
@@ -79,7 +80,7 @@ function buildVariants(): TreeVariant[] {
     return g;
   });
 
-  return [
+  const variants: TreeVariant[] = [
     {
       parts: [
         { geo: merged([pineTrunk]), mat: trunkMat, tinted: false },
@@ -99,6 +100,34 @@ function buildVariants(): TreeVariant[] {
       ],
     },
   ];
+  if (winter) {
+    // Snow resting on each pine tier, and soft caps on top of the leafy crowns
+    const pineSnow: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 4; i++) {
+      const r = 17 - i * 3.4;
+      const h = 17 - i * 1.2;
+      const k = 0.5;
+      const c = new THREE.ConeGeometry(r * k * 1.08, h * k, 8);
+      c.rotateY(i * 0.7);
+      c.translate(0, 19 + i * 8.6 + h / 2 + 0.6 - (h * k) / 2, 0);
+      pineSnow.push(c);
+    }
+    const capsOf = (lumpList: number[][], sy = 1) =>
+      lumpList.map(([x, y, z, r]) => {
+        const g = new THREE.IcosahedronGeometry(r * 0.86, 1);
+        g.scale(1, 0.42, 1);
+        g.translate(x, y + r * sy * 0.62, z);
+        return g;
+      });
+    variants[0].parts.push({ geo: merged(pineSnow), mat: snowMat, tinted: false });
+    variants[1].parts.push({ geo: merged(capsOf(lumps)), mat: snowMat, tinted: false });
+    variants[2].parts.push({
+      geo: merged(capsOf([[0, 33, 0, 10.5], [-4, 26, 3, 7.5], [4, 28, -3, 7.5]], 1.3)),
+      mat: snowMat,
+      tinted: false,
+    });
+  }
+  return variants;
 }
 
 let sharedVariants: TreeVariant[] | null = null;
@@ -138,7 +167,7 @@ export class TreeField {
   private readonly s = new THREE.Vector3();
 
   constructor(game: RTSGame, groundY: (x: number, y: number) => number) {
-    const variants = buildVariants();
+    const variants = buildVariants(game.map.biome === 'winter');
     const counts = [0, 0, 0];
     for (const t of game.trees) counts[t.variant % 3]++;
     this.meshes = variants.map((v, vi) =>

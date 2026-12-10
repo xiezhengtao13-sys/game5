@@ -150,6 +150,8 @@ export class Terrain3D {
   readonly worldH: number;
   readonly minimapCanvas: HTMLCanvasElement;
   readonly waterMaterial: THREE.ShaderMaterial;
+  /** Snow-covered palette (winter maps). */
+  readonly winter: boolean;
 
   private tilesW: number;
   private tilesH: number;
@@ -167,6 +169,7 @@ export class Terrain3D {
   private splatTex: THREE.DataTexture;
 
   constructor(game: RTSGame) {
+    this.winter = game.map.biome === 'winter';
     this.tilesW = game.grid.width;
     this.tilesH = game.grid.height;
     this.worldW = game.worldWidth;
@@ -292,7 +295,7 @@ export class Terrain3D {
 
     // ---------- 4. Scenic border forest + rocks, and grass tufts inside the map ----------
     this.buildBorderDecor();
-    this.buildGrassTufts(game);
+    if (!this.winter) this.buildGrassTufts(game);
 
     // ---------- 5. Minimap terrain image ----------
     this.minimapCanvas = this.buildMinimapCanvas();
@@ -403,6 +406,7 @@ varying vec3 vTerrWorld;
 varying vec3 vTerrN;
 uniform sampler2D uSplat;
 uniform vec2 uMapSize;
+const float SNOW = ${this.winter ? '1.0' : '0.0'};
 ${GLSL_NOISE}`
         )
         .replace(
@@ -456,6 +460,25 @@ ${GLSL_NOISE}`
   vec3 bank = mix( sl( vec3( 0.52, 0.47, 0.33 ) ), sl( vec3( 0.40, 0.35, 0.24 ) ), mid );
   vec3 bed = sl( vec3( 0.24, 0.27, 0.20 ) ) * ( 0.8 + 0.4 * fine );
 
+  if ( SNOW > 0.5 ) {
+    // Winter: wind-swept snow with blue hollows, frozen grass showing through, trampled slush roads
+    vec3 snowA = sl( vec3( 0.78, 0.83, 0.92 ) );
+    vec3 snowB = sl( vec3( 0.95, 0.96, 0.98 ) );
+    vec3 snow = mix( snowA, snowB, smoothstep( 0.25, 0.75, large ) ) * ( 0.94 + 0.06 * fine + 0.03 * micro );
+    // Wind ripples (sastrugi) and soft blue hollows
+    float ripple = sin( dot( xz, vec2( 0.13, 0.06 ) ) + tFbm( xz * 0.018 ) * 7.0 );
+    snow *= 0.965 + 0.035 * ripple;
+    snow = mix( snow, snowA * 0.9, smoothstep( 0.55, 0.85, mid ) * 0.4 );
+    snow = mix( snow, sl( vec3( 0.50, 0.54, 0.42 ) ), smoothstep( 0.72, 0.84, tFbm( xz * 0.011 + 5.0 ) ) * 0.4 );
+    snow += vec3( 0.22 ) * step( 0.986, tHash( floor( xz * 0.9 ) ) );
+    grass = snow;
+    forestFloor = mix( sl( vec3( 0.68, 0.73, 0.80 ) ), sl( vec3( 0.34, 0.37, 0.31 ) ), smoothstep( 0.6, 0.86, mid ) * 0.55 );
+    dirt = mix( sl( vec3( 0.48, 0.44, 0.41 ) ), sl( vec3( 0.73, 0.74, 0.77 ) ), smoothstep( 0.3, 0.8, mid ) ) * ( 0.9 + 0.12 * fine );
+    stoneCol = mix( stoneCol, snowB * 0.95, ( 1.0 - grout ) * 0.8 + smoothstep( 0.62, 0.86, mid ) * 0.35 );
+    bank = mix( sl( vec3( 0.70, 0.74, 0.79 ) ), sl( vec3( 0.50, 0.52, 0.54 ) ), mid );
+    bed = sl( vec3( 0.30, 0.37, 0.43 ) ) * ( 0.8 + 0.4 * fine );
+  }
+
   float wWater = sp.b;
   vec3 col = grass;
   col = mix( col, forestFloor, smoothstep( 0.12, 0.65, sp.a ) );
@@ -469,6 +492,7 @@ ${GLSL_NOISE}`
   float slope = 1.0 - tn.y;
   vec3 rock = mix( sl( vec3( 0.38, 0.36, 0.33 ) ), sl( vec3( 0.55, 0.53, 0.48 ) ), mid ) * ( 0.85 + 0.25 * fine );
   col = mix( col, rock, smoothstep( 0.22, 0.42, slope + ( mid - 0.5 ) * 0.18 ) );
+  if ( SNOW > 0.5 ) col = mix( col, sl( vec3( 0.9, 0.93, 0.97 ) ), ( 1.0 - smoothstep( 0.3, 0.6, slope + ( fine - 0.5 ) * 0.2 ) ) * 0.55 );
   col = mix( col, col * vec3( 0.86, 0.92, 1.02 ), smoothstep( 70.0, 200.0, vTerrWorld.y ) );
 
   // Cheap cavity darkening in hollows
@@ -480,7 +504,7 @@ ${GLSL_NOISE}`
         );
       injectFowShader(shader);
     };
-    mat.customProgramCacheKey = () => 'terrain-v2|fow1';
+    mat.customProgramCacheKey = () => `terrain-v2|fow1|${this.winter ? 'snow' : 'green'}`;
     return mat;
   }
 
@@ -515,6 +539,7 @@ uniform sampler2D uSplat;
 uniform vec2 uMapSize;
 uniform vec3 uSunDir;
 varying vec3 vWorld;
+const float SNOW = ${this.winter ? '1.0' : '0.0'};
 ${FOW_FRAGMENT_PARS}
 ${GLSL_NOISE}
 float waves( vec2 p ) {
@@ -525,8 +550,8 @@ void main() {
   vec2 xz = vWorld.xz;
   float w = texture2D( uSplat, clamp( xz / uMapSize, 0.0, 1.0 ) ).b;
   float depth = smoothstep( 0.38, 0.95, w );
-  vec3 shallow = sl( vec3( 0.24, 0.56, 0.52 ) );
-  vec3 deep = sl( vec3( 0.04, 0.20, 0.32 ) );
+  vec3 shallow = SNOW > 0.5 ? sl( vec3( 0.40, 0.60, 0.68 ) ) : sl( vec3( 0.24, 0.56, 0.52 ) );
+  vec3 deep = SNOW > 0.5 ? sl( vec3( 0.07, 0.21, 0.32 ) ) : sl( vec3( 0.04, 0.20, 0.32 ) );
   vec3 col = mix( shallow, deep, depth );
 
   vec2 p = xz * 0.045;
@@ -548,6 +573,15 @@ void main() {
   col = mix( col, vec3( 0.85, 0.92, 0.94 ), foam * 0.45 );
 
   float alpha = mix( 0.62, 0.9, depth ) + foam * 0.2;
+  if ( SNOW > 0.5 ) {
+    // Shelf ice along the banks, cracked into plates
+    float iceEdge = w + ( tNoise( xz * 0.035 ) - 0.5 ) * 0.28;
+    float ice = 1.0 - smoothstep( 0.6, 0.76, iceEdge );
+    vec2 cr = tVoronoi( xz / 14.0 );
+    vec3 iceCol = mix( sl( vec3( 0.62, 0.76, 0.84 ) ), sl( vec3( 0.86, 0.92, 0.96 ) ), cr.y ) * ( 0.85 + 0.15 * smoothstep( 0.02, 0.1, cr.x ) );
+    col = mix( col, iceCol + vec3( 1.0, 0.97, 0.9 ) * spec * 0.4, ice );
+    alpha = mix( alpha, 0.97, ice );
+  }
   gl_FragColor = vec4( col, clamp( alpha, 0.0, 1.0 ) );
   gl_FragColor.rgb = applyFow( gl_FragColor.rgb, vFowXZ );
   #include <tonemapping_fragment>
@@ -577,16 +611,26 @@ void main() {
       pineParts.push(cone);
     }
     const pineFoliage = mergeGeometries(pineParts)!;
+    const snowParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 3; i++) {
+      const r = 15 - i * 3.6;
+      const hs = 18 * 0.5;
+      const cap = new THREE.ConeGeometry(r * 0.5 * 1.08, hs, 7);
+      cap.translate(0, 18 + i * 9 + 9 + 0.6 - hs / 2, 0);
+      snowParts.push(cap);
+    }
+    const snowCaps = mergeGeometries(snowParts)!;
     const roundFoliage = new THREE.IcosahedronGeometry(13, 1);
     roundFoliage.translate(0, 26, 0);
     const rockGeo = new THREE.DodecahedronGeometry(14, 1);
     rockGeo.scale(1.3, 0.75, 1.1);
 
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a2f1a, roughness: 0.9 });
-    const pineMat = new THREE.MeshStandardMaterial({ color: 0x1d5a31, roughness: 0.85, flatShading: true });
+    const pineMat = new THREE.MeshStandardMaterial({ color: this.winter ? 0x24493a : 0x1d5a31, roughness: 0.85, flatShading: true });
     const oakMat = new THREE.MeshStandardMaterial({ color: 0x2f7a3b, roughness: 0.85, flatShading: true });
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x77736a, roughness: 0.95, flatShading: true });
-    [trunkMat, pineMat, oakMat, rockMat].forEach(patchMaterialFow);
+    const rockMat = new THREE.MeshStandardMaterial({ color: this.winter ? 0x8d939b : 0x77736a, roughness: 0.95, flatShading: true });
+    const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.75, flatShading: true });
+    [trunkMat, pineMat, oakMat, rockMat, snowMat].forEach(patchMaterialFow);
 
     const trees: { x: number; z: number; s: number; r: number; pine: boolean }[] = [];
     const rocks: { x: number; z: number; s: number; r: number }[] = [];
@@ -605,7 +649,7 @@ void main() {
         continue;
       }
       if (density < 0.42 && rand() < 0.6) continue;
-      trees.push({ x, z, s: 0.9 + rand() * 0.6 + Math.min(0.5, dOut / 900), r: rand() * Math.PI * 2, pine: rand() < 0.62 });
+      trees.push({ x, z, s: 0.9 + rand() * 0.6 + Math.min(0.5, dOut / 900), r: rand() * Math.PI * 2, pine: this.winter || rand() < 0.62 });
     }
 
     const pines = trees.filter((t) => t.pine);
@@ -614,6 +658,7 @@ void main() {
     const pineInst = new THREE.InstancedMesh(pineFoliage, pineMat, Math.max(1, pines.length));
     const oakInst = new THREE.InstancedMesh(roundFoliage, oakMat, Math.max(1, oaks.length));
     const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, rocks.length));
+    const snowInst = this.winter ? new THREE.InstancedMesh(snowCaps, snowMat, Math.max(1, pines.length)) : null;
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -627,6 +672,7 @@ void main() {
       trunkInst.setMatrixAt(ti++, m);
       const tint = 0.8 + ((t.x * 13.1 + t.z * 7.7) % 1 + 1) % 1 * 0.35;
       if (t.pine) {
+        snowInst?.setMatrixAt(pi, m);
         pineInst.setMatrixAt(pi, m);
         pineInst.setColorAt(pi++, tmpColor.setRGB(tint, tint, tint));
       } else {
@@ -642,7 +688,8 @@ void main() {
     pineInst.count = pi;
     oakInst.count = oi;
     rockInst.count = rocks.length;
-    for (const inst of [trunkInst, pineInst, oakInst, rockInst]) {
+    if (snowInst) snowInst.count = pi;
+    for (const inst of [trunkInst, pineInst, oakInst, rockInst, ...(snowInst ? [snowInst] : [])]) {
       inst.castShadow = false;
       inst.receiveShadow = false;
       inst.frustumCulled = false;
@@ -714,12 +761,13 @@ void main() {
         const i = fy * this.fw + fx;
         const wx = ((fx + 0.5) / SUB) * TILE_SIZE;
         const wz = ((fy + 0.5) / SUB) * TILE_SIZE;
-        let col = [72, 112, 44];
-        col = lerp(col, [46, 70, 30], smoothstep(0.12, 0.65, this.forestF[i]));
-        col = lerp(col, [150, 118, 78], smoothstep(0.22, 0.58, this.dirtF[i]));
+        const w = this.winter;
+        let col = w ? [214, 222, 234] : [72, 112, 44];
+        col = lerp(col, w ? [150, 160, 170] : [46, 70, 30], smoothstep(0.12, 0.65, this.forestF[i]));
+        col = lerp(col, w ? [150, 140, 132] : [150, 118, 78], smoothstep(0.22, 0.58, this.dirtF[i]));
         col = lerp(col, [150, 148, 140], smoothstep(0.32, 0.6, this.stoneF[i]));
-        col = lerp(col, [132, 120, 86], smoothstep(0.05, 0.26, this.waterF[i]));
-        col = lerp(col, [34, 104, 128], smoothstep(0.36, 0.5, this.waterF[i]));
+        col = lerp(col, w ? [176, 190, 204] : [132, 120, 86], smoothstep(0.05, 0.26, this.waterF[i]));
+        col = lerp(col, w ? [70, 120, 150] : [34, 104, 128], smoothstep(0.36, 0.5, this.waterF[i]));
         // Hillshade
         const dh = this.heightAt(wx + 6, wz + 6) - this.heightAt(wx - 6, wz - 6);
         const shade = Math.max(0.7, Math.min(1.25, 1 - dh * 0.035));

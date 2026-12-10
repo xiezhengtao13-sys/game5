@@ -123,6 +123,8 @@ export class RTSRenderer3D {
   private moodMotes = true;
   private rain: THREE.LineSegments | null = null;
   private rainSeeds = new Float32Array(0);
+  private snow: THREE.Points | null = null;
+  private snowSeeds = new Float32Array(0);
   private lightningTimer = 12;
   private lightningFlash = 0;
   /** Called at each lightning flash (the HUD plays thunder). */
@@ -437,6 +439,7 @@ export class RTSRenderer3D {
       dusk: { sky: 0x9e7f86, hemiSky: 0xf2c0aa, hemiGround: 0x3d2b2b, hemiI: 0.82, sun: 0xff9f66, sunI: 1.75, exp: 1.02, fogNear: 1300, env: 0.14 },
       holy: { sky: 0xbcd6ee, hemiSky: 0xf0f7ff, hemiGround: 0x55583a, hemiI: 1.05, sun: 0xfff5e2, sunI: 1.95, exp: 1.12, fogNear: 1600, env: 0.24 },
       storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000, env: 0.1 },
+      frost: { sky: 0xb9c6d3, hemiSky: 0xe2ecf7, hemiGround: 0x56606c, hemiI: 0.92, sun: 0xfff0dc, sunI: 1.55, exp: 0.98, fogNear: 1250, env: 0.2 },
     } as const;
     const p = presets[kind] ?? presets.day;
     (this.scene.background as THREE.Color).setHex(p.sky);
@@ -474,6 +477,57 @@ export class RTSRenderer3D {
       (this.rain.material as THREE.Material).dispose();
       this.rain = null;
     }
+  }
+
+  /** Drifting snowflakes for winter maps (replaces the fair-weather pollen motes). */
+  private setSnowfall(on: boolean): void {
+    if (on) {
+      this.moodMotes = false;
+      this.motes.visible = false;
+    }
+    if (on && !this.snow) {
+      const N = 1100;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(N * 3), 3));
+      this.snowSeeds = new Float32Array(N * 3);
+      for (let i = 0; i < this.snowSeeds.length; i++) this.snowSeeds[i] = Math.random();
+      this.snow = new THREE.Points(
+        geo,
+        new THREE.PointsMaterial({ map: makeFlakeTexture(), color: 0xffffff, size: 6, sizeAttenuation: true, transparent: true, opacity: 0.9, depthWrite: false })
+      );
+      this.snow.frustumCulled = false;
+      this.snow.renderOrder = 6;
+      patchObjectFow(this.snow);
+      this.scene.add(this.snow);
+    } else if (!on && this.snow) {
+      this.scene.remove(this.snow);
+      this.snow.geometry.dispose();
+      const mat = this.snow.material as THREE.PointsMaterial;
+      mat.map?.dispose();
+      mat.dispose();
+      this.snow = null;
+    }
+  }
+
+  private updateSnow(t: number): void {
+    if (!this.snow) return;
+    const W = 1500;
+    const D = 1100;
+    const H = 420;
+    const cx = this.lastCamX - W / 2;
+    const cz = this.lastCamY - D / 2;
+    const pos = this.snow.geometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      const a = this.snowSeeds[i * 3];
+      const b = this.snowSeeds[i * 3 + 1];
+      const c = this.snowSeeds[i * 3 + 2];
+      const fall = mod(c * H - t * (30 + c * 26), H);
+      const sway = Math.sin(t * (0.6 + a * 0.8) + b * 40) * 14;
+      const wx = cx + mod(a * W - cx + t * 16 + sway, W);
+      const wz = cz + mod(b * D - cz + Math.cos(t * 0.5 + a * 30) * 8, D);
+      pos.setXYZ(i, wx, this.groundY(wx, wz) + 2 + fall, wz);
+    }
+    pos.needsUpdate = true;
   }
 
   /** Slanted rain streaks in a box that follows the camera, plus the odd far-off lightning flash. */
@@ -520,6 +574,7 @@ export class RTSRenderer3D {
     this.builtMapId = game.map.id;
 
     this.applyAtmosphere(game.map.atmosphere ?? 'day');
+    this.setSnowfall(game.map.biome === 'winter');
     if (this.terrain) this.scene.remove(this.terrain.group);
     this.terrain = new Terrain3D(game);
     this.scene.add(this.terrain.group);
@@ -564,7 +619,7 @@ export class RTSRenderer3D {
       if (!nearFeature && pRand() < 0.7) continue;
       const wx = (tx + 0.2 + pRand() * 0.6) * TILE_SIZE;
       const wy = (ty + 0.2 + pRand() * 0.6) * TILE_SIZE;
-      const prop = pRand() < 0.45 ? createBoulderMesh3D(0.55 + pRand() * 0.6) : createBushMesh3D(0.7 + pRand() * 0.5);
+      const prop = this.terrain.winter || pRand() < 0.45 ? createBoulderMesh3D(0.55 + pRand() * 0.6) : createBushMesh3D(0.7 + pRand() * 0.5);
       prop.position.set(wx, this.terrain.heightAt(wx, wy) - 1, wy);
       prop.rotation.y = pRand() * Math.PI * 2;
       this.envPropsGroup.add(prop);
@@ -618,6 +673,7 @@ export class RTSRenderer3D {
     this.updateRubble(dt);
     this.updateMotes(now / 1000);
     this.updateRain(now / 1000, dt);
+    this.updateSnow(now / 1000);
     this.updateFlock(dt, now / 1000);
 
     // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)
@@ -1930,6 +1986,21 @@ function makeMoteTexture(): THREE.CanvasTexture {
 }
 
 /** Soft, ragged soot stain for building rubble (drawn once, shared). */
+function makeFlakeTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.75)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function makeScorchTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 128;

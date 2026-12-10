@@ -141,6 +141,7 @@ export const SKIRMISH_MAPS: MapDef[] = [
     }),
   },
   sunsetCrossing(),
+  frozenLake(),
 ];
 
 /**
@@ -210,6 +211,67 @@ function sunsetCrossing(): MapDef {
     ...half,
     // The centre bridge sits on the mirror point, so it is listed once rather than mirrored
     bridges: [...half.bridges, { tileX: 33, tileY: 33, w: 6, h: 6 }],
+  };
+}
+
+/**
+ * 冰封湖畔: north-vs-south starts with a frozen lake filling the middle and no bridge across it.
+ * Armies walk around by the west or east shore, each pinched by a pine wood into a 12-tile pass,
+ * so the rush distance is long and scouting which shore the enemy takes matters.
+ */
+function frozenLake(): MapDef {
+  const half = mirrorHalf(72, {
+    start: { tileX: 34, tileY: 5 },
+    goldMines: [
+      { tileX: 40, tileY: 1, gold: 12500 }, // main
+      { tileX: 12, tileY: 10, gold: 10000, campId: 'fl_nw' }, // west natural
+      { tileX: 58, tileY: 24, gold: 9000, campId: 'fl_ne' }, // east forward gold
+    ],
+    shops: [{ tileX: 22, tileY: 24 }],
+    creepCamps: [
+      { id: 'fl_green_n', mirrorId: 'fl_green_s', tier: 'easy', tileX: 25, tileY: 10, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
+      { id: 'fl_nw', mirrorId: 'fl_se', tier: 'medium', tileX: 16, tileY: 14, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
+      { id: 'fl_ne', mirrorId: 'fl_sw', tier: 'medium', tileX: 55, tileY: 27, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
+      {
+        id: 'fl_red_n',
+        mirrorId: 'fl_red_s',
+        tier: 'hard',
+        tileX: 35,
+        tileY: 27,
+        units: ['granite_golem', 'ogre_warrior', 'gnoll_poacher'],
+        mirrorUnits: ['forest_drake', 'centaur_raider', 'gnoll_poacher'],
+        dropRarity: 'legendary',
+      },
+    ],
+    // One fat segment ending on the mirror point: its copy completes an oval lake
+    rivers: [{ x1: 29, y1: 35.5, x2: 35.5, y2: 35.5, width: 4.2 }],
+    bridges: [],
+    forestClusters: [
+      { tileX: 24, tileY: 2, rx: 6, ry: 2, density: 0.72 },
+      { tileX: 48, tileY: 8, rx: 4, ry: 4, density: 0.7 },
+      { tileX: 63, tileY: 37, rx: 5, ry: 4, density: 0.75 },
+      { tileX: 64, tileY: 18, rx: 3, ry: 4, density: 0.7 },
+      { tileX: 16, tileY: 22, rx: 2, ry: 3, density: 0.6 },
+      { tileX: 44, tileY: 28, rx: 3, ry: 2, density: 0.6 },
+    ],
+  });
+  return {
+    id: 'frozen_lake',
+    atmosphere: 'frost',
+    biome: 'winter',
+    name: '冰封湖畔',
+    subtitle: 'Frozen Lake · 绕湖双路',
+    description: '冰湖横亘中央、无桥可渡，大军只能沿东西两岸绕行：路程更长，适合稳扎稳打，也要提防敌人从另一侧偷袭分矿。',
+    width: 72,
+    height: 72,
+    mode: 'skirmish',
+    enemyFaction: 'human',
+    defaultDifficulty: 'normal',
+    fountains: [
+      { tileX: 52, tileY: 30 },
+      { tileX: 17, tileY: 39 },
+    ],
+    ...half,
   };
 }
 

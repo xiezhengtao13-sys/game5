@@ -28,7 +28,7 @@ export class SoundEngine {
   private ambience: { src: AudioBufferSourceNode; gain: GainNode; lfos: OscillatorNode[] } | null = null;
   private birdTimer = 0;
   private nightTimer = 0;
-  private weather: 'fair' | 'rain' = 'fair';
+  private weather: 'fair' | 'rain' | 'snow' = 'fair';
 
   get muted(): boolean {
     return this._muted;
@@ -53,8 +53,8 @@ export class SoundEngine {
     if (ctx && !this.music?.running) this.startMusic();
   }
 
-  /** Weather for the battle ambience: wind and birds, or steady rain. */
-  setWeather(w: 'fair' | 'rain'): void {
+  /** Weather for the battle ambience: wind and birds, steady rain, or a thin whistling winter wind. */
+  setWeather(w: 'fair' | 'rain' | 'snow'): void {
     if (w === this.weather) return;
     this.weather = w;
     if (this.ambience) {
@@ -103,14 +103,15 @@ export class SoundEngine {
     src.loop = true;
     // Wind: band-limited noise whose colour and loudness swell slowly
     const rain = this.weather === 'rain';
+    const snow = this.weather === 'snow';
     const bp = ctx.createBiquadFilter();
     // Rain is a bright steady hiss; wind is a low, breathing band
     bp.type = rain ? 'highpass' : 'bandpass';
-    bp.frequency.value = rain ? 1500 : 420;
-    bp.Q.value = rain ? 0.4 : 0.55;
+    bp.frequency.value = rain ? 1500 : snow ? 680 : 420;
+    bp.Q.value = rain ? 0.4 : snow ? 1.4 : 0.55;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    gain.gain.setTargetAtTime(rain ? 0.05 : 0.03, ctx.currentTime, 2.5);
+    gain.gain.setTargetAtTime(rain ? 0.05 : snow ? 0.038 : 0.03, ctx.currentTime, 2.5);
     const lfoA = ctx.createOscillator();
     lfoA.frequency.value = 0.071;
     const lfoAGain = ctx.createGain();
@@ -119,14 +120,14 @@ export class SoundEngine {
     const lfoB = ctx.createOscillator();
     lfoB.frequency.value = 0.043;
     const lfoBGain = ctx.createGain();
-    lfoBGain.gain.value = 180;
+    lfoBGain.gain.value = snow ? 320 : 180;
     lfoB.connect(lfoBGain).connect(bp.frequency);
     src.connect(bp).connect(gain).connect(this.sfxBus);
     src.start();
     lfoA.start();
     lfoB.start();
     this.ambience = { src, gain, lfos: [lfoA, lfoB] };
-    if (!rain) this.scheduleBird();
+    if (!rain && !snow) this.scheduleBird();
   }
 
   private stopAmbience(): void {
