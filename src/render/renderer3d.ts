@@ -95,6 +95,9 @@ export class RTSRenderer3D {
     tilt: number;
     drop: number;
   }[] = [];
+  /** Scorched rubble left where a building fell; lingers, then sinks away. */
+  private rubble: { group: THREE.Group; t: number; disc: THREE.MeshBasicMaterial }[] = [];
+  private rubbleGeo: { stone: THREE.BufferGeometry; plank: THREE.BufferGeometry; mats: THREE.Material[]; scorch: THREE.Texture } | null = null;
 
   private buildGhostMesh: THREE.Mesh;
   /** Translucent model of the building being placed, tinted green (valid) or red (blocked). */
@@ -612,6 +615,7 @@ export class RTSRenderer3D {
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
     this.updateFallers(dt);
+    this.updateRubble(dt);
     this.updateMotes(now / 1000);
     this.updateRain(now / 1000, dt);
     this.updateFlock(dt, now / 1000);
@@ -789,6 +793,11 @@ export class RTSRenderer3D {
       return;
     }
     root.rotation.order = 'YXZ';
+    if (building) {
+      this.tmpBox.setFromObject(root);
+      const r = Math.max(18, Math.min(90, (this.tmpBox.max.x - this.tmpBox.min.x + this.tmpBox.max.z - this.tmpBox.min.z) / 4));
+      this.spawnRubble(root.position.x, root.position.z, r);
+    }
     this.fallers.push({
       root,
       t: 0,
@@ -801,6 +810,72 @@ export class RTSRenderer3D {
       drop: building ? Math.max(60, this.tmpBox.setFromObject(root).max.y - root.position.y) : 14,
     });
     if (this.fallers.length > 48) this.scene.remove(this.fallers.shift()!.root);
+  }
+
+  private spawnRubble(x: number, z: number, radius: number): void {
+    if (!this.rubbleGeo) {
+      const std = (color: number) => new THREE.MeshStandardMaterial({ color, roughness: 0.95, flatShading: true });
+      this.rubbleGeo = {
+        stone: new THREE.DodecahedronGeometry(1, 0),
+        plank: new THREE.BoxGeometry(1, 1, 1),
+        mats: [std(0x6b6358), std(0x575049), std(0x8a7d6c), std(0x3b2f25), std(0x5a4330)],
+        scorch: makeScorchTexture(),
+      };
+    }
+    const geo = this.rubbleGeo;
+    const group = new THREE.Group();
+    group.position.set(x, this.groundY(x, z), z);
+    const disc = new THREE.MeshBasicMaterial({ map: geo.scorch, transparent: true, opacity: 0.9, depthWrite: false });
+    const scorch = new THREE.Mesh(new THREE.PlaneGeometry(radius * 2.6, radius * 2.6), disc);
+    scorch.rotation.x = -Math.PI / 2;
+    scorch.rotation.z = Math.random() * Math.PI * 2;
+    scorch.position.y = 0.8;
+    scorch.renderOrder = 1;
+    group.add(scorch);
+    const n = 10 + Math.floor(radius / 8);
+    for (let i = 0; i < n; i++) {
+      const plank = i % 4 === 3;
+      const m = new THREE.Mesh(plank ? geo.plank : geo.stone, geo.mats[plank ? 3 + (i % 2) : i % 3]);
+      const a = Math.random() * Math.PI * 2;
+      const d = Math.sqrt(Math.random()) * radius * 0.8;
+      const sz = radius * (i < 3 ? 0.16 + Math.random() * 0.08 : 0.07 + Math.random() * 0.09);
+      if (plank) m.scale.set(radius * (0.35 + Math.random() * 0.3), sz * 0.35, sz * 0.6);
+      else m.scale.set(sz, sz * 0.65, sz);
+      m.position.set(Math.cos(a) * d, sz * 0.3, Math.sin(a) * d);
+      m.rotation.set(Math.random() * 0.6, Math.random() * Math.PI * 2, Math.random() * 0.6);
+      m.castShadow = true;
+      group.add(m);
+    }
+    patchObjectFow(group);
+    this.scene.add(group);
+    this.rubble.push({ group, t: 0, disc });
+    if (this.rubble.length > 24) this.disposeRubble(this.rubble.shift()!);
+  }
+
+  private disposeRubble(r: { group: THREE.Group; disc: THREE.MeshBasicMaterial }): void {
+    this.scene.remove(r.group);
+    r.disc.dispose();
+    (r.group.children[0] as THREE.Mesh).geometry.dispose();
+  }
+
+  private updateRubble(dt: number): void {
+    const LIFE = 70;
+    for (let i = this.rubble.length - 1; i >= 0; i--) {
+      const r = this.rubble[i];
+      r.t += dt;
+      // Rises out of the dust as the building finishes falling
+      if (r.t < 1.4) r.group.scale.setScalar(0.35 + 0.65 * (r.t / 1.4));
+      else if (r.group.scale.x !== 1) r.group.scale.setScalar(1);
+      const fade = (r.t - (LIFE - 6)) / 6;
+      if (fade > 0) {
+        r.disc.opacity = 0.9 * Math.max(0, 1 - fade);
+        for (let c = 1; c < r.group.children.length; c++) r.group.children[c].position.y -= dt * 3;
+      }
+      if (r.t >= LIFE) {
+        this.disposeRubble(r);
+        this.rubble.splice(i, 1);
+      }
+    }
   }
 
   private updateFallers(dt: number): void {
@@ -1852,4 +1927,35 @@ function makeMoteTexture(): THREE.CanvasTexture {
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 32, 32);
   return new THREE.CanvasTexture(c);
+}
+
+/** Soft, ragged soot stain for building rubble (drawn once, shared). */
+function makeScorchTexture(): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const blob = (x: number, y: number, r: number, a: number) => {
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+    g.addColorStop(0, `rgba(22,15,10,${a})`);
+    g.addColorStop(0.6, `rgba(30,21,14,${a * 0.6})`);
+    g.addColorStop(1, 'rgba(30,21,14,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  };
+  blob(64, 64, 50, 0.75);
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * Math.PI * 2 + Math.sin(i * 7.3) * 0.4;
+    const d = 22 + ((i * 37) % 17);
+    blob(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 14 + ((i * 13) % 11), 0.45);
+  }
+  // Ash speckles
+  for (let i = 0; i < 160; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = Math.sqrt(Math.random()) * 44;
+    ctx.fillStyle = Math.random() < 0.5 ? 'rgba(10,8,6,0.55)' : 'rgba(120,110,96,0.35)';
+    ctx.fillRect(64 + Math.cos(a) * d, 64 + Math.sin(a) * d, 1.5, 1.5);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
