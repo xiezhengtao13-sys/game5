@@ -241,7 +241,7 @@ export class SoundEngine {
     }
 
     // Rate-limit frequent combat sounds so big fights stay readable
-    const minGap: Record<string, number> = { deny: 0.35, hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4 };
+    const minGap: Record<string, number> = { deny: 0.35, hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4, gunshot: 0.08, catapult: 0.25, boom: 0.18, zap: 0.12, magic: 0.1 };
     const gap = minGap[event];
     if (gap !== undefined) {
       if (now - (this.lastPlayed.get(event) ?? -1) < gap) return;
@@ -276,6 +276,40 @@ export class SoundEngine {
         this.noiseSweep(0, 0.16, 0.045, 4200, 1500, 2, out);
         this.osc('triangle', 260, 140, 0.13, 0.05, 0.03, out);
         this.bumpHeat(0.05);
+        break;
+      case 'gunshot':
+        // sharp powder crack with a short low body and a little room tail
+        this.noise(0, 0.05, 0.11, 'highpass', 1800, 0.8, out);
+        this.noise(0, 0.16, 0.07, 'lowpass', 700, 0.9, out);
+        this.osc('square', 120, 55, 0, 0.07, 0.035, out, 0.25);
+        this.bumpHeat(0.05);
+        break;
+      case 'catapult':
+        // wooden arm thunk, rope creak, then the rock whooshing away
+        this.osc('sine', 150, 70, 0, 0.14, 0.09, out);
+        this.noise(0, 0.07, 0.06, 'bandpass', 600, 1.4, out);
+        this.osc('sawtooth', 420, 300, 0.03, 0.09, 0.012, out);
+        this.noiseSweep(0.08, 0.5, 0.04, 500, 1800, 1.8, out);
+        this.bumpHeat(0.06);
+        break;
+      case 'boom':
+        // heavy impact: low thump, dirt spray, debris patter
+        this.osc('sine', 95, 38, 0, 0.55, 0.15, out, 0.3);
+        this.noise(0, 0.45, 0.1, 'lowpass', 520, 0.8, out);
+        for (const d of [0.06, 0.13, 0.22]) this.noise(d + Math.random() * 0.03, 0.08, 0.035, 'bandpass', 1400 + Math.random() * 800, 1.2, out);
+        this.bumpHeat(0.12);
+        break;
+      case 'zap':
+        // crackling electric arc: buzzy square sweep under bright noise ticks
+        this.osc('square', 1400, 260, 0, 0.18, 0.025, out);
+        this.osc('sawtooth', 90, 70, 0, 0.2, 0.02, out);
+        for (let i = 0; i < 4; i++) this.noise(i * 0.035, 0.03, 0.05, 'highpass', 3500, 0.9, out);
+        this.bumpHeat(0.07);
+        break;
+      case 'magic':
+        // soft rising whoosh with a glassy shimmer
+        this.noiseSweep(0, 0.3, 0.035, 700, 3200, 2.2, out, 0.4);
+        this.osc('sine', 880, 1320, 0, 0.22, 0.02, out, 0.5);
         break;
       case 'spell':
         [0, 4, 7, 11, 14].forEach((st, i) => {

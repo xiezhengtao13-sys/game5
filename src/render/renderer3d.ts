@@ -1170,6 +1170,15 @@ export class RTSRenderer3D {
         case 'slash':
           this.particles.sparkle(v.x, gy + 14, v.y, 0xfffbeb, 0xf59e0b, 3, 4);
           break;
+        case 'levelup':
+          // Golden pillar of motes spiralling up around the hero
+          for (let k = 0; k < 3; k++) this.particles.sparkle(v.x, gy + 6 + k * 14, v.y, 0xfffbeb, 0xfacc15, 12, 16);
+          this.particles.glow.spawn({ x: v.x, y: gy + 20, z: v.y, life: 0.5, size: 50, size1: 70, color: 0xfde68a, alpha: 0.35 });
+          break;
+        case 'gold':
+          // Coin glints on gold drop-off (lumber drop-offs use the green colour and get no glint)
+          if (v.color === '#fbbf24') this.particles.sparkle(v.x, gy + 26, v.y, 0xfffbeb, 0xf59e0b, 4, 6);
+          break;
         default:
           break;
       }

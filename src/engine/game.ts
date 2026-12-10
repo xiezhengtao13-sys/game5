@@ -66,6 +66,11 @@ export type SfxCallback = (
     | 'collapse'
     | 'thunder'
     | 'deny'
+    | 'gunshot'
+    | 'catapult'
+    | 'boom'
+    | 'zap'
+    | 'magic'
     | 'voice',
   /** For 'voice': "<kind>:<faction>:<select|order>", e.g. "soldier:orc:order". */
   detail?: string
@@ -2945,7 +2950,8 @@ export class RTSGame {
         alive: true,
       });
       if (attacker.team === 0 && this.fog.isWorldVisible(attacker.x, attacker.y)) {
-        this.onSfx?.('arrow');
+        const pt = def.projectileType;
+        this.onSfx?.(pt === 'bullet' ? 'gunshot' : pt === 'boulder' ? 'catapult' : pt === 'lightning' ? 'zap' : pt === 'fireball' || pt === 'frostbolt' || pt === 'holy' || pt === 'venom' ? 'magic' : 'arrow');
       }
     } else {
       const { damage, isCrit, isBackstab } = calculateAttackDamage(
@@ -3334,6 +3340,7 @@ export class RTSGame {
 
         if (p.splashRadius > 0) {
           this.spawnVfx({ kind: 'explosion', x: p.targetX, y: p.targetY, color: p.type === 'boulder' ? '#f59e0b' : '#38bdf8', size: p.splashRadius, maxAge: 0.45 });
+          if (p.type === 'boulder' && this.fog.isWorldVisible(p.targetX, p.targetY)) this.onSfx?.('boom');
           for (const e of this.units) {
             if (!e.alive || e.team === p.team || e.team === 3) continue;
             const d = Math.hypot(e.x - p.targetX, e.y - p.targetY);
