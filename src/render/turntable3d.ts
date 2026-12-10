@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyStudioEnvironment } from './envMap';
 import type { BuildingEntity, UnitEntity } from '../types';
 import { createBuildingRig3D, createUnitRig3D, type UnitRig3D } from './models3d';
 
@@ -94,17 +95,22 @@ export class Showcase3DViewer {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.32;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0b1222);
+    applyStudioEnvironment(this.renderer, this.scene, 0.42);
 
     this.camera = new THREE.PerspectiveCamera(36, Math.max(1, canvas.width) / Math.max(1, canvas.height), 5, 1000);
 
     // Studio 3-point medieval dramatic lighting
-    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x1e293b, 0.9);
-    const key = new THREE.DirectionalLight(0xfff1d0, 1.8);
+    const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x334155, 1.15);
+    const key = new THREE.DirectionalLight(0xfff1d0, 2.2);
     key.position.set(60, 110, 90);
+    // Soft frontal fill so faces and armour read even when the model turns away from the key light
+    const front = new THREE.DirectionalLight(0xf8fafc, 0.7);
+    front.position.set(0, 40, 120);
+    this.scene.add(front);
     key.castShadow = true;
     const rim = new THREE.DirectionalLight(0x38bdf8, 1.1);
     rim.position.set(-70, 60, -80);
@@ -262,6 +268,7 @@ export class Portrait3DViewer {
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x090f1d);
+    applyStudioEnvironment(this.renderer, this.scene, 0.25);
 
     this.camera = new THREE.PerspectiveCamera(34, 1, 2, 400);
     this.camera.position.set(0, 32, 42);

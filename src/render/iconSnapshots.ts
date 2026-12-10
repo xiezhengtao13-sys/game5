@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyStudioEnvironment } from './envMap';
 import { BUILDINGS } from '../data/factions';
 import { getUnitDef } from '../engine/combat';
 import { createBuildingRig3D, createUnitRig3D } from './models3d';
@@ -38,6 +39,7 @@ function setup(): boolean {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     scene = new THREE.Scene();
+    applyStudioEnvironment(renderer, scene, 0.4);
     camera = new THREE.PerspectiveCamera(30, 1, 1, 2000);
     const hemi = new THREE.HemisphereLight(0xe0f2fe, 0x334155, 1.1);
     const key = new THREE.DirectionalLight(0xfff1d6, 2.1);
