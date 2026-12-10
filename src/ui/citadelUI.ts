@@ -31,7 +31,7 @@ import { CAMP_H, CAMP_NODES, CAMP_W, campaignFogHtml, campaignMapSvg } from './c
 import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
-import { resetCitadelSave, saveCitadelState } from '../save/storage';
+import { DIFFICULTY_REWARD_MULT, resetCitadelSave, saveCitadelState } from '../save/storage';
 import type {
   CitadelBuildingId,
   CitadelSaveState,
@@ -176,8 +176,8 @@ export class CitadelHubController {
       this.skirmishDiff = lastSkirmish.difficulty;
       this.skirmishEnemyFaction = lastSkirmish.enemy;
     }
-    // The player's own 轻松/标准 pick sticks across battles; before any pick, 轻松 until chapter 2 is won
-    this.expeditionRelaxed = this.settings.campaignRelaxed ?? !save.completedExpeditions[EXPEDITION_MAPS[1].id];
+    // 轻松 until the player opts into 标准 themselves; the pick then sticks across battles
+    this.expeditionRelaxed = this.settings.campaignRelaxed ?? true;
     try {
       this.backdrop = new HubBackdrop();
       document.body.prepend(this.backdrop.el);
@@ -1255,6 +1255,7 @@ export class CitadelHubController {
     const rew = m.rewards!;
     const recPow = m.recommendedPower ?? 100;
     const ready = power >= recPow;
+    const rewMult = DIFFICULTY_REWARD_MULT[this.expeditionDifficulty(m)];
     const colon = m.name.indexOf('：');
     const kicker = colon >= 0 ? m.name.slice(0, colon) : '';
     const title = (colon >= 0 ? m.name.slice(colon + 1) : m.name).split('·').pop()!.trim();
@@ -1300,9 +1301,9 @@ export class CitadelHubController {
           ${hint ? `<div class="exp-hint">${hint}</div>` : ''}
           <div class="cd-lore">${m.description}</div>
           <div class="cd-loot">
-            <span class="stat-chip">👑 ${rew.crownGold}</span>
-            <span class="stat-chip">🪨 ${rew.stone}</span>
-            <span class="stat-chip">✨ ${rew.starEssence}</span>
+            <span class="stat-chip" data-rew-base="${rew.crownGold}">👑 ${Math.round(rew.crownGold * rewMult)}</span>
+            <span class="stat-chip" data-rew-base="${rew.stone}">🪨 ${Math.round(rew.stone * rewMult)}</span>
+            <span class="stat-chip" data-rew-base="${rew.starEssence}">✨ ${Math.round(rew.starEssence * rewMult)}</span>
             <span class="stat-chip" style="color:${RARITY_COLORS[rew.guaranteedRarity]}" title="首胜必得">🎁 ${RARITY_LABELS[rew.guaranteedRarity]}</span>
           </div>
           <button class="btn ${m === nextExp ? 'btn-primary pulse-cta' : ''} cd-go" data-launch-exp="${m.id}">
@@ -1490,7 +1491,13 @@ export class CitadelHubController {
         );
         body.querySelectorAll<HTMLElement>('[data-exp-diff]').forEach((label) => {
           const m = EXPEDITION_MAPS.find((x) => x.id === label.dataset.expDiff);
-          if (m) label.textContent = DIFF_LABELS[this.expeditionDifficulty(m)];
+          if (!m) return;
+          label.textContent = DIFF_LABELS[this.expeditionDifficulty(m)];
+          const mult = DIFFICULTY_REWARD_MULT[this.expeditionDifficulty(m)];
+          label.closest('.camp-detail')?.querySelectorAll<HTMLElement>('[data-rew-base]').forEach((chip) => {
+            const icon = chip.textContent!.trim().split(' ')[0];
+            chip.textContent = `${icon} ${Math.round(Number(chip.dataset.rewBase) * mult)}`;
+          });
         });
       });
     });

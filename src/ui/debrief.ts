@@ -11,6 +11,8 @@ export interface DebriefInput {
   you: Stats;
   foe: Stats;
   defeatReason?: 'hero_died' | 'base_destroyed';
+  /** Expeditions played on 轻松 (enemy AI one level below the chapter's own). */
+  relaxed?: boolean;
   /** Expeditions: the citadel supply cap the player ran into, if they did. */
   citadelSupplyCap?: number;
 }
@@ -66,6 +68,8 @@ export function debriefTips(d: DebriefInput): string[] {
             ? '干得漂亮！「困难」难度的敌人 2 分半就会来袭——准备好早期防守了吗？'
             : '你已战胜最高难度的对手。试试更快获胜，或换一个阵营挑战自己。'
       );
+    } else if (d.relaxed && you.unitsLost * 2 <= you.enemiesKilled) {
+      tips.push('游刃有余！出征面板可切到「⚔️ 标准」：敌人更强，奖励多约三成。');
     } else {
       tips.push('回领地用战利品升级建筑与英雄，下一章的敌人更强。');
     }

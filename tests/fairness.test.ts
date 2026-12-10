@@ -75,4 +75,11 @@ describe('Match debrief', () => {
     });
     expect(tips.some((t) => t.includes('领主堡') && t.includes('38'))).toBe(true);
   });
+  it('invites a player who won an expedition on 轻松 with ease to try 标准', () => {
+    const tips = debriefTips({
+      victory: true, mode: 'expedition', isStory: false, difficulty: 'easy', durationSec: 700,
+      you: { ...base, unitsLost: 4, enemiesKilled: 30 }, foe: base, relaxed: true,
+    });
+    expect(tips[0]).toContain('标准');
+  });
 });

@@ -48,14 +48,16 @@ export function resetCitadelSave(): CitadelSaveState {
   return fresh;
 }
 
+/** Reward multiplier by enemy AI level (expedition wins and skirmish honours). */
+export const DIFFICULTY_REWARD_MULT: Record<Difficulty, number> = { easy: 1.0, normal: 1.35, hard: 1.8 };
+
 export function applyMatchResultToCitadel(
   state: CitadelSaveState,
   result: MatchResult
 ): MatchResult {
   state.totalMatches += 1;
   const map = getMapById(result.mapId);
-  const diffMult: Record<Difficulty, number> = { easy: 1.0, normal: 1.35, hard: 1.8 };
-  const mult = diffMult[result.difficulty];
+  const mult = DIFFICULTY_REWARD_MULT[result.difficulty];
 
   if (result.mode === 'skirmish') {
     if (result.victory) {
