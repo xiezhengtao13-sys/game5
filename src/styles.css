@@ -327,6 +327,12 @@ button {
   border-color: #f87171;
 }
 
+.btn-danger-soft {
+  background: linear-gradient(180deg, #7f1d1d, #581c1c);
+  border-color: #f87171;
+  color: #fee2e2;
+}
+
 .btn-sm {
   padding: 5px 10px;
   font-size: 12px;

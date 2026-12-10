@@ -2602,6 +2602,10 @@ export class RTSBattleController {
     // After a defeat, offer the same battle one AI level lower
     const easier: Difficulty | null =
       this.game.victory || this.game.map.isStoryTutorial ? null : this.game.difficulty === 'hard' ? 'normal' : this.game.difficulty === 'normal' ? 'easy' : null;
+    // After a skirmish win, offer the next step up
+    const harder: Difficulty | null =
+      this.game.victory && this.game.mode === 'skirmish' ? (this.game.difficulty === 'easy' ? 'normal' : this.game.difficulty === 'normal' ? 'hard' : null) : null;
+    const diffName = { easy: '简单', normal: '普通', hard: '困难' } as const;
     const pTeam = this.game.teams[0];
     const foeTeam = this.game.teams[1];
     const isStory = !!this.game.map.isStoryTutorial;
@@ -2748,7 +2752,8 @@ export class RTSBattleController {
 
           <div style="display:flex;justify-content:center;gap:12px">
             <button class="btn ${win ? '' : 'btn-primary'}" id="btn-retry-match">🔄 再战一次</button>
-            ${easier ? `<button class="btn" id="btn-retry-easier" title="敌军 AI 降为「${{ easy: '简单', normal: '普通', hard: '困难' }[easier]}」">🌱 降低难度再战</button>` : ''}
+            ${easier ? `<button class="btn" id="btn-retry-easier" title="敌军 AI 降为「${diffName[easier]}」">🌱 降低难度再战</button>` : ''}
+            ${harder ? `<button class="btn btn-danger-soft" id="btn-retry-harder" title="同一张地图，敌军 AI 升为「${diffName[harder]}」">⚔️ 挑战${diffName[harder]}</button>` : ''}
             <button class="btn ${win ? 'btn-primary pulse-cta' : ''}" id="btn-back-citadel">🏰 返回领地</button>
           </div>
         </div>
@@ -2760,6 +2765,9 @@ export class RTSBattleController {
     });
     this.modalEl.querySelector('#btn-retry-easier')?.addEventListener('click', () => {
       if (easier) this.callbacks.onRestartMatch(easier);
+    });
+    this.modalEl.querySelector('#btn-retry-harder')?.addEventListener('click', () => {
+      if (harder) this.callbacks.onRestartMatch(harder);
     });
     this.modalEl.querySelector('#btn-back-citadel')?.addEventListener('click', () => {
       this.callbacks.onExitToCitadel();
