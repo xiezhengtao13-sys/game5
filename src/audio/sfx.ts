@@ -27,6 +27,7 @@ export class SoundEngine {
   /** Battlefield ambience: wind bed + occasional birdsong (battle mood only). */
   private ambience: { src: AudioBufferSourceNode; gain: GainNode; lfos: OscillatorNode[] } | null = null;
   private birdTimer = 0;
+  private nightTimer = 0;
   private weather: 'fair' | 'rain' = 'fair';
 
   get muted(): boolean {
@@ -68,6 +69,30 @@ export class SoundEngine {
     this.music?.setMood(mood);
     if (mood === 'battle') this.startAmbience();
     else this.stopAmbience();
+    if (mood === 'hub') this.scheduleNight();
+    else window.clearTimeout(this.nightTimer);
+  }
+
+  /** Hub night: crickets in the grass and, now and then, a distant owl (matches the moonlit backdrop). */
+  private scheduleNight(): void {
+    window.clearTimeout(this.nightTimer);
+    this.nightTimer = window.setTimeout(() => {
+      if (this.mood !== 'hub') return;
+      if (this.ctx && this.sfxBus && !this._muted && this.ctx.state === 'running') {
+        if (Math.random() < 0.08) {
+          // Owl: two soft falling hoots, far away (mostly reverb)
+          const f = 330 + Math.random() * 40;
+          this.osc('sine', f * 1.05, f, 0, 0.32, 0.018, this.sfxBus, 0.8);
+          this.osc('sine', f, f * 0.94, 0.46, 0.5, 0.016, this.sfxBus, 0.8);
+        } else {
+          // Cricket: a quick train of high pulses
+          const f = 4300 + Math.random() * 500;
+          const n = 3 + Math.floor(Math.random() * 3);
+          for (let i = 0; i < n; i++) this.osc('sine', f, f * 0.98, i * 0.055, 0.03, 0.006, this.sfxBus, 0.2);
+        }
+      }
+      this.scheduleNight();
+    }, 700 + Math.random() * 1900);
   }
 
   private startAmbience(): void {
