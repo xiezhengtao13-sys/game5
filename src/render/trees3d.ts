@@ -162,6 +162,8 @@ interface Slot {
   rot: number;
   phase: number;
   baseScale: number;
+  /** Already felled when the field was built (a resumed match): just a stump, no fall. */
+  preDead?: boolean;
   /** Felling animation: start time, fall direction, scale when it broke off. */
   fall?: { t0: number; dx: number; dz: number; scale: number; landed: boolean };
   /** Felled and gone (the stump is placed). */
@@ -228,6 +230,7 @@ export class TreeField {
         rot: h * Math.PI * 2,
         phase: h * 40,
         baseScale: 0.9 + h * 0.28,
+        preDead: !t.alive,
       };
       this.slots.set(t.id, slot);
       const k = 0.82 + ((h * 13.7) % 1) * 0.3;
@@ -294,7 +297,7 @@ export class TreeField {
         if (game.fog.isWorldExplored(t.x, t.y)) scale = slot.baseScale * (0.62 + 0.38 * (t.lumber / t.maxLumber));
       } else if (!slot.fall) {
         this.addStump(slot);
-        if (game.fog.isWorldVisible(t.x, t.y)) {
+        if (!slot.preDead && game.fog.isWorldVisible(t.x, t.y)) {
           // Topple away from the nearest woodcutter (or a hashed direction if none is close)
           let dir = slot.phase;
           let best = 90;

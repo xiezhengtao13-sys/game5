@@ -143,6 +143,10 @@ export class CitadelHubController {
   private heroStageFailed = false;
   private showcaseModelKey = 'unit:paladin';
   private toastMessage = '';
+  private savedMatch: { mapName: string; elapsedSec: number; savedAt: number } | null = null;
+  private onResumeMatch?: () => void;
+  private onDiscardMatch?: () => void;
+  private discardArmed = false;
   private toastTimer = 0;
 
   constructor(
@@ -157,9 +161,16 @@ export class CitadelHubController {
       onSfx?: SfxCallback;
       /** Resources the last battle brought home: counted up in the top bar on arrival */
       gains?: { crownGold: number; stone: number; starEssence: number };
+      /** An unfinished battle saved for later */
+      savedMatch?: { mapName: string; elapsedSec: number; savedAt: number };
+      onResumeMatch?: () => void;
+      onDiscardMatch?: () => void;
     }
   ) {
     this.container = container;
+    this.savedMatch = callbacks.savedMatch ?? null;
+    this.onResumeMatch = callbacks.onResumeMatch;
+    this.onDiscardMatch = callbacks.onDiscardMatch;
     this.save = save;
     this.onLaunchBattle = callbacks.onLaunchBattle;
     this.onToggleMute = callbacks.onToggleMute;
@@ -427,10 +438,27 @@ export class CitadelHubController {
         </div>
 
         <div class="citadel-main" id="citadel-body"></div>
+        ${this.resumeCardHtml()}
       </div>
     `;
 
     this.entered = true;
+
+    this.container.querySelector('[data-resume-match]')?.addEventListener('click', () => {
+      this.sfx('select');
+      this.onResumeMatch?.();
+    });
+    this.container.querySelector('[data-discard-match]')?.addEventListener('click', () => {
+      if (!this.discardArmed) {
+        this.discardArmed = true;
+        this.render();
+        return;
+      }
+      this.onDiscardMatch?.();
+      this.savedMatch = null;
+      this.discardArmed = false;
+      this.render();
+    });
 
     // Bind top/nav buttons
     this.container.querySelectorAll<HTMLElement>('[data-tab]').forEach((el) => {
@@ -627,6 +655,22 @@ export class CitadelHubController {
   }
 
   /** Tabs with something affordable to do right now get a red dot. */
+  /** "Continue the unfinished battle" card, bottom centre of the hub. */
+  private resumeCardHtml(): string {
+    const m = this.savedMatch;
+    if (!m) return '';
+    const mm = Math.floor(m.elapsedSec / 60);
+    const ss = String(Math.floor(m.elapsedSec % 60)).padStart(2, '0');
+    const name = m.mapName.split('·')[0].trim();
+    return `
+      <div class="resume-card" title="开始新的战斗会替换这局存档">
+        <span class="rc-icon">⏸</span>
+        <div class="rc-text"><small>未完成的对局</small><b>${name}</b><span>⏱️ ${mm}:${ss}</span></div>
+        <button class="btn btn-primary pulse-cta" data-resume-match>▶ 继续对局</button>
+        <button class="btn btn-ghost btn-sm ${this.discardArmed ? 'rc-armed' : ''}" data-discard-match title="放弃这局存档">${this.discardArmed ? '确定放弃？' : '✕'}</button>
+      </div>`;
+  }
+
   private actionBadges(): { citadel: boolean; heroes: boolean; forge: boolean; academy: boolean } {
     const sv = this.save;
     const citadel = CITADEL_BUILDING_LIST.some((id) => this.canAffordPlot(id));

@@ -10,6 +10,7 @@ import { Portrait3DViewer } from '../render/turntable3d';
 import { portraitIcon, prewarmPortraits } from '../render/iconSnapshots';
 import type { Difficulty, MatchResult, UnitEntity } from '../types';
 import type { GameSettings } from '../save/settings';
+import { canSaveMatch, clearSavedMatch, saveMatch } from '../save/matchSave';
 import { Advisor } from './advisor';
 import { debriefRows, debriefTips } from './debrief';
 import { computeGuide, type Guide } from './guide';
@@ -25,6 +26,8 @@ export interface BattleViewCallbacks {
   isMuted: () => boolean;
   settings: GameSettings;
   onSettingsChange: (patch: Partial<GameSettings>) => GameSettings;
+  /** Resuming a saved match: where the camera was; the battle opens paused on the menu. */
+  resumeCamera?: { x: number; y: number };
 }
 
 type MenuPage = 'main' | 'settings' | 'confirm-restart' | 'confirm-quit';
@@ -129,6 +132,9 @@ export class RTSBattleController {
   private endBannerTimer = 0;
   private showHelpModal = false;
   private storyIntroOpen = false;
+  /** Opened from a saved match: the pause menu says so once. */
+  private resumedNote = false;
+  private nextAutoSave = 60;
   private titleCardShown = false;
   private titleCardTimer: number | null = null;
   private briefCardFrames = 0;
@@ -187,7 +193,26 @@ export class RTSBattleController {
     this.bindEvents();
     this.lastFrameTime = performance.now();
     this.loop(this.lastFrameTime);
+    if (callbacks.resumeCamera) {
+      this.centerCameraOn(callbacks.resumeCamera.x, callbacks.resumeCamera.y);
+      this.resumedNote = true;
+      this.openMenu();
+    }
   }
+
+  /** Snapshot the battle for "continue later" (page hidden/closed, every minute, or from the menu). */
+  private autoSave(): boolean {
+    if (this.resultShown || !canSaveMatch(this.game)) return false;
+    return saveMatch(this.game, { x: this.cam.targetX, y: this.cam.targetY });
+  }
+
+  private onPageHide = (): void => {
+    this.autoSave();
+  };
+
+  private onVisibility = (): void => {
+    if (document.visibilityState === 'hidden') this.autoSave();
+  };
 
   private mountDOM(): void {
     this.container.innerHTML = `
@@ -478,6 +503,8 @@ export class RTSBattleController {
     window.addEventListener('pointercancel', this.onHudPointerUp);
     document.documentElement.addEventListener('mouseleave', this.onWindowMouseOut);
     window.addEventListener('blur', this.onWindowBlur);
+    window.addEventListener('pagehide', this.onPageHide);
+    document.addEventListener('visibilitychange', this.onVisibility);
   }
 
   /** Stop edge-scrolling / key-panning when the pointer leaves the window or focus is lost. */
@@ -510,6 +537,8 @@ export class RTSBattleController {
     window.removeEventListener('pointercancel', this.onHudPointerUp);
     document.documentElement.removeEventListener('mouseleave', this.onWindowMouseOut);
     window.removeEventListener('blur', this.onWindowBlur);
+    window.removeEventListener('pagehide', this.onPageHide);
+    document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
   private onKeyDown = (e: KeyboardEvent): void => {
@@ -1187,6 +1216,10 @@ export class RTSBattleController {
     this.updateCameraPan(rawDt);
     this.game.heroAutoCast = this.callbacks.settings.heroAutoCast;
     this.game.step(rawDt);
+    if (this.game.elapsedTime >= this.nextAutoSave) {
+      this.nextAutoSave = this.game.elapsedTime + 60;
+      this.autoSave();
+    }
 
     let buildGhost = null;
     if (this.mode.kind === 'placeBuilding') {
@@ -1297,6 +1330,7 @@ export class RTSBattleController {
 
     if (this.game.matchEnded && !this.resultShown) {
       this.resultShown = true;
+      clearSavedMatch();
       if (this.menuOpen) this.closeMenu();
       this.showEndBanner();
       // Victory finale: glide to the last ruin and set off fireworks over it before the score sheet
@@ -2553,6 +2587,7 @@ export class RTSBattleController {
   private closeMenu(): void {
     if (!this.menuOpen) return;
     this.menuOpen = false;
+    this.resumedNote = false;
     this.game.paused = this.storyIntroOpen ? true : this.pausedBeforeMenu;
     this.menuEl.innerHTML = '';
     this.refreshHUD();
@@ -2571,6 +2606,7 @@ export class RTSBattleController {
         <button class="menu-btn primary" data-menu="resume">▶ 继续游戏 <kbd>Esc</kbd></button>
         <button class="menu-btn" data-menu="settings">⚙️ 设置</button>
         <button class="menu-btn" data-menu="help">🎮 操作指南</button>
+        ${canSaveMatch(g) ? '<button class="menu-btn" data-menu="save-exit" title="下次在领地点「继续对局」接着打">💾 保存并返回领地</button>' : ''}
         <button class="menu-btn" data-menu="restart">🔄 重新开始本局</button>
         <button class="menu-btn danger" data-menu="quit">🏳️ 放弃本局</button>`;
     } else if (page === 'settings') {
@@ -2590,7 +2626,7 @@ export class RTSBattleController {
     this.menuEl.innerHTML = `
       <div class="modal-backdrop menu-backdrop">
         <div class="game-menu">
-          <div class="menu-title">${page === 'settings' ? '⚙️ 设置' : '⏸ 游戏已暂停'}</div>
+          <div class="menu-title">${page === 'settings' ? '⚙️ 设置' : this.resumedNote && page === 'main' ? '▶ 已恢复上次对局' : '⏸ 游戏已暂停'}</div>
           <div class="menu-sub">${g.map.name} · ${diffLabel} · ⏱️ ${mins}:${secs}</div>
           ${body}
         </div>
@@ -2607,8 +2643,19 @@ export class RTSBattleController {
           this.renderHelpModal();
         } else if (act === 'restart') this.renderMenu('confirm-restart');
         else if (act === 'quit') this.renderMenu('confirm-quit');
-        else if (act === 'do-restart') this.callbacks.onRestartMatch();
-        else if (act === 'do-quit') this.callbacks.onExitToCitadel();
+        else if (act === 'save-exit') {
+          if (this.autoSave()) {
+            this.resultShown = true; // no further saves from this battle on its way out
+            this.callbacks.onExitToCitadel();
+          }
+        } else if (act === 'do-restart') {
+          clearSavedMatch();
+          this.callbacks.onRestartMatch();
+        } else if (act === 'do-quit') {
+          clearSavedMatch();
+          this.resultShown = true;
+          this.callbacks.onExitToCitadel();
+        }
       });
     });
     bindSettingsPanel(this.menuEl, this.callbacks.onSettingsChange, () => this.renderMenu('settings'));

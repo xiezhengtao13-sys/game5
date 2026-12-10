@@ -3,6 +3,8 @@ import { computeExpeditionBonuses } from '../data/citadel';
 import { RTSGame } from '../engine/game';
 import { applyMatchResultToCitadel, loadCitadelSave, saveCitadelState } from '../save/storage';
 import { loadSettings, saveSettings, type GameSettings } from '../save/settings';
+import { clearSavedMatch, loadSavedMatch, restoreMatch, type MatchSnapshot } from '../save/matchSave';
+import { getMapById } from '../data/maps';
 import type { CitadelSaveState } from '../types';
 import { CitadelHubController, rememberSkirmish, type LaunchBattleConfig } from './citadelUI';
 import { RTSBattleController } from './hud';
@@ -104,8 +106,14 @@ export class CrownfallApp {
           starEssence: this.save.starEssence - before.starEssence,
         }
       : undefined;
+    const saved = loadSavedMatch();
     this.citadelHub = new CitadelHubController(this.root, this.save, {
       gains,
+      savedMatch: saved
+        ? { mapName: getMapById(saved.cfg.mapId).name, elapsedSec: Number(saved.state.elapsedTime) || 0, savedAt: saved.savedAt }
+        : undefined,
+      onResumeMatch: () => this.resumeSavedMatch(),
+      onDiscardMatch: () => clearSavedMatch(),
       onLaunchBattle: (cfg) => this.startBattle(cfg),
       onToggleMute: this.toggleMute,
       isMuted: this.isMuted,
@@ -119,7 +127,21 @@ export class CrownfallApp {
    * Building a battle (terrain, models, shaders) takes a moment; cover it with a veil that shows
    * the map and a tip instead of a frozen screen, then fade into the battle.
    */
-  private startBattle(cfg: LaunchBattleConfig): void {
+  private resumeSavedMatch(): void {
+    const snap = loadSavedMatch();
+    if (!snap) return;
+    const cfg: LaunchBattleConfig = {
+      mode: snap.cfg.mode,
+      map: getMapById(snap.cfg.mapId),
+      playerFaction: snap.cfg.playerFaction,
+      enemyFaction: snap.cfg.enemyFaction,
+      protagonistClass: snap.cfg.protagonistClass,
+      difficulty: snap.cfg.difficulty,
+    };
+    this.startBattle(cfg, snap);
+  }
+
+  private startBattle(cfg: LaunchBattleConfig, resume?: MatchSnapshot): void {
     rememberSkirmish(cfg);
     if (this.launching) return;
     this.launching = true;
@@ -128,7 +150,7 @@ export class CrownfallApp {
     requestAnimationFrame(() =>
       requestAnimationFrame(() => {
         try {
-          this.buildBattle(cfg);
+          this.buildBattle(cfg, resume);
         } finally {
           this.launching = false;
           // Let the battle draw a couple of frames (shader compilation) before lifting the veil
@@ -170,7 +192,7 @@ export class CrownfallApp {
     return veil;
   }
 
-  private buildBattle(cfg: LaunchBattleConfig): void {
+  private buildBattle(cfg: LaunchBattleConfig, resume?: MatchSnapshot): void {
     this.resBefore = { crownGold: this.save.crownGold, stone: this.save.stone, starEssence: this.save.starEssence };
     this.citadelHub?.destroy();
     this.citadelHub = null;
@@ -179,7 +201,19 @@ export class CrownfallApp {
     this.sfx.setWeather(cfg.map.atmosphere === 'storm' ? 'rain' : cfg.map.biome === 'winter' ? 'snow' : cfg.map.biome === 'autumn' ? 'autumn' : 'fair');
     this.sfx.setMood('battle');
     const metaBonuses = cfg.mode === 'expedition' ? computeExpeditionBonuses(this.save) : undefined;
-    const game = new RTSGame({
+    let game: RTSGame | null = null;
+    if (resume) {
+      try {
+        game = restoreMatch(resume, this.sfx.play);
+      } catch {
+        // A save from an older build or a damaged one: drop it and start this battle afresh
+        clearSavedMatch();
+      }
+    } else {
+      // One "continue later" slot: a new battle replaces the old one
+      clearSavedMatch();
+    }
+    game ??= new RTSGame({
       map: cfg.map,
       mode: cfg.mode,
       playerFaction: cfg.playerFaction,
@@ -198,6 +232,7 @@ export class CrownfallApp {
       isMuted: this.isMuted,
       settings: this.settings,
       onSettingsChange: this.updateSettings,
+      resumeCamera: resume && game.elapsedTime > 0 ? (resume.camera ?? { x: game.worldWidth / 2, y: game.worldHeight / 2 }) : undefined,
     });
   }
 }
