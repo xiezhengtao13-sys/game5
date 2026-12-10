@@ -8,6 +8,8 @@ import type { RTSGame } from '../engine/game';
 import { FowField, fowUniforms, patchObjectFow } from './fow3d';
 import { glbRegistry } from './gltfRegistry';
 import { snowCover } from './buildings3d';
+import { BattleParticles } from './particles3d';
+import { projectileTemplate } from './projectiles3d';
 import { TreeField } from './trees3d';
 import { makeDummyBuilding } from './turntable3d';
 import { Terrain3D } from './terrain3d';
@@ -73,7 +75,9 @@ export class RTSRenderer3D {
   private treeField: TreeField | null = null;
   private treeGame: RTSGame | null = null;
   private lootMeshes = new Map<string, THREE.Group>();
-  private projectileMeshes = new Map<string, THREE.Mesh>();
+  private projectileVis = new Map<string, { obj: THREE.Object3D; type: string; h0: number; h1: number; spin: number; lastX: number; lastY: number }>();
+  private particles = new BattleParticles();
+  private seenVfx = new WeakSet<object>();
   private areaMeshes = new Map<string, THREE.Group>();
   private envPropsGroup = new THREE.Group();
   /** Drifting pollen / dust motes around the view: cheap ambient life. */
@@ -253,6 +257,7 @@ export class RTSRenderer3D {
     this.motes.renderOrder = 5;
     patchObjectFow(this.motes);
     this.scene.add(this.motes);
+    this.scene.add(this.particles.group);
   }
 
   private updateFlock(dt: number, t: number): void {
@@ -340,6 +345,7 @@ export class RTSRenderer3D {
 
   dispose(): void {
     snowCover.value = 0;
+    this.particles.dispose();
     this.webgl.dispose();
   }
 
@@ -574,6 +580,9 @@ export class RTSRenderer3D {
   private ensureMapBuilt(game: RTSGame): void {
     if (this.builtMapId === game.map.id && this.terrain) return;
     this.builtMapId = game.map.id;
+    this.particles.clear();
+    for (const vis of this.projectileVis.values()) this.scene.remove(vis.obj);
+    this.projectileVis.clear();
 
     this.applyAtmosphere(game.map.atmosphere ?? 'day');
     this.setSnowfall(game.map.biome === 'winter');
@@ -669,7 +678,11 @@ export class RTSRenderer3D {
     this.syncBuildings(game);
     this.syncUnits(game);
     this.syncLoot(game);
-    this.syncProjectiles(game);
+    this.syncProjectiles(game, dt);
+    this.syncVfxParticles(game);
+    this.particles.density = this.quality === 0 ? 0.5 : 1;
+    this.particles.setViewport(this.webgl.domElement.height, this.camera.fov, 1);
+    this.particles.update(dt);
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
     this.updateFallers(dt);
@@ -791,19 +804,23 @@ export class RTSRenderer3D {
       if (rig.armL) {
         rig.armL.rotation.x = moving ? -walkCycle * 0.45 : 0;
       }
+      const ranged = !!getUnitDef(u.defId).projectileType;
       if (rig.armR && u.defId === 'demolisher') {
         // Catapult: one heave up and over the front per shot, arm at rest otherwise
         const p = u.attackAnimTimer > 0 ? 1 - u.attackAnimTimer / 0.25 : 0;
         rig.armR.rotation.x = -2.4 * Math.sin(p * Math.PI);
       } else if (rig.armR) {
-        if (u.attackAnimTimer > 0) {
+        if (u.attackAnimTimer > 0 && ranged) {
+          // Shooters and casters level their weapon at the target and kick back on release
+          rig.armR.rotation.x = -1.25 + (u.attackAnimTimer / 0.25) * 0.4;
+        } else if (u.attackAnimTimer > 0) {
           rig.armR.rotation.x = -1.6 + Math.sin(u.attackAnimTimer * 24) * 1.4;
         } else {
           rig.armR.rotation.x = moving ? walkCycle * 0.45 : -0.12;
         }
       }
       if (rig.slashArc) {
-        rig.slashArc.visible = u.attackAnimTimer > 0;
+        rig.slashArc.visible = u.attackAnimTimer > 0 && !ranged;
         if (u.attackAnimTimer > 0) {
           rig.slashArc.rotation.z = (0.25 - u.attackAnimTimer) * 14;
         }
@@ -1008,40 +1025,98 @@ export class RTSRenderer3D {
     }
   }
 
-  private syncProjectiles(game: RTSGame): void {
+  private syncProjectiles(game: RTSGame, dt: number): void {
     const aliveIds = new Set<string>();
     for (const p of game.projectiles) {
       if (!p.alive) continue;
       aliveIds.add(p.id);
-      let m = this.projectileMeshes.get(p.id);
-      if (!m) {
-        const col =
-          p.type === 'fireball'
-            ? 0xf97316
-            : p.type === 'frostbolt' || p.type === 'lightning'
-              ? 0x38bdf8
-              : p.type === 'holy'
-                ? 0xfef08a
-                : p.type === 'venom'
-                  ? 0x4ade80
-                  : p.type === 'boulder'
-                    ? 0xa8a29e
-                    : 0xfde68a;
-        const rad = p.type === 'boulder' ? 5 : 3;
-        m = new THREE.Mesh(
-          new THREE.SphereGeometry(rad, 8, 8),
-          new THREE.MeshBasicMaterial({ color: col })
-        );
-        this.scene.add(m);
-        this.projectileMeshes.set(p.id, m);
+      let vis = this.projectileVis.get(p.id);
+      const t = Math.min(1, p.progress);
+      if (!vis) {
+        // Launch height: tower tops and flyers fire from up high, everyone else from the chest
+        const srcB = game.buildings.find((b) => b.id === p.sourceId);
+        const srcU = srcB ? null : game.units.find((u) => u.id === p.sourceId);
+        const h0 = srcB ? 46 : srcU && getUnitDef(srcU.defId).isFlying ? 42 : 15;
+        const tgt = p.targetId ? game.units.find((u) => u.id === p.targetId) : null;
+        const h1 = p.type === 'boulder' ? 5 : tgt && getUnitDef(tgt.defId).isFlying ? 40 : 12;
+        const obj = projectileTemplate(p.type).clone();
+        obj.position.set(p.startX, this.groundY(p.startX, p.startY) + h0, p.startY);
+        this.scene.add(obj);
+        vis = { obj, type: p.type, h0, h1, spin: 0, lastX: p.startX, lastY: p.startY };
+        this.projectileVis.set(p.id, vis);
+        if (p.type === 'bullet' && game.fog.isWorldVisible(p.startX, p.startY)) {
+          const dx = p.targetX - p.startX;
+          const dz = p.targetY - p.startY;
+          const d = Math.hypot(dx, dz) || 1;
+          this.particles.muzzle(p.startX + (dx / d) * 8, obj.position.y, p.startY + (dz / d) * 8, dx / d, dz / d);
+        }
       }
-      const arc = Math.sin(Math.min(1, p.progress) * Math.PI) * (p.arcHeight + 16);
-      m.position.set(p.x, this.groundY(p.x, p.y) + 14 + arc, p.y);
+      const flat = p.type === 'bullet' || p.type === 'lightning';
+      const arc = Math.sin(t * Math.PI) * (flat ? 4 : p.arcHeight + 16);
+      const h = vis.h0 + (vis.h1 - vis.h0) * t + arc;
+      const prev = vis.obj.position;
+      const nx = p.x;
+      const ny = this.groundY(p.x, p.y) + h;
+      const nz = p.y;
+      const dx = nx - prev.x;
+      const dy = ny - prev.y;
+      const dz = nz - prev.z;
+      if (dx * dx + dy * dy + dz * dz > 0.0004) {
+        this.tmpVec3.set(nx + dx, ny + dy, nz + dz);
+        vis.obj.position.set(nx, ny, nz);
+        vis.obj.lookAt(this.tmpVec3);
+      }
+      vis.lastX = p.x;
+      vis.lastY = p.y;
+      // Tumbling rocks and axes
+      if (p.type === 'boulder' || p.type === 'axe') {
+        vis.spin += dt * (p.type === 'axe' ? 22 : 5);
+        vis.obj.rotateX(vis.spin);
+      }
+      const seen = game.fog.isWorldVisible(p.x, p.y);
+      vis.obj.visible = seen;
+      if (seen && dt > 0) this.particles.trail(p.type, nx, ny, nz, dt);
     }
-    for (const [id, m] of this.projectileMeshes.entries()) {
-      if (!aliveIds.has(id)) {
-        this.scene.remove(m);
-        this.projectileMeshes.delete(id);
+    for (const [id, vis] of this.projectileVis.entries()) {
+      if (aliveIds.has(id)) continue;
+      this.scene.remove(vis.obj);
+      this.projectileVis.delete(id);
+      if (!game.fog.isWorldVisible(vis.lastX, vis.lastY)) continue;
+      const gy = this.groundY(vis.lastX, vis.lastY);
+      const y = vis.type === 'boulder' ? gy + 4 : Math.max(gy + 4, vis.obj.position.y);
+      this.particles.impact(vis.type, vis.lastX, y, vis.lastY);
+    }
+  }
+
+  /** Turn new gameplay VFX events into 3D particle bursts (fire, dust, sparkles, ice). */
+  private syncVfxParticles(game: RTSGame): void {
+    for (const v of game.vfx) {
+      if (this.seenVfx.has(v)) continue;
+      this.seenVfx.add(v);
+      if (v.age > 0.25 || !game.fog.isWorldVisible(v.x, v.y)) continue;
+      const gy = this.groundY(v.x, v.y);
+      const col = parseInt(v.color.slice(1, 7), 16) || 0xffffff;
+      switch (v.kind) {
+        case 'explosion':
+          // Catapult splash already bursts from the projectile impact
+          if (v.color === '#f59e0b') break;
+          if (v.color === '#38bdf8') this.particles.impact('lightning', v.x, gy + 10, v.y);
+          else this.particles.fireBurst(v.x, gy + 6, v.y, Math.min(1.8, Math.max(0.5, v.size / 70)));
+          break;
+        case 'smoke':
+          this.particles.dust(v.x, gy, v.y, v.size, col === 0xe2e8f0 ? 0xe2e8f0 : col === 0xfb923c ? 0xfdba74 : 0x9a948d, v.size >= 50 ? 14 : 6);
+          break;
+        case 'heal':
+          this.particles.sparkle(v.x, gy + 10, v.y, 0xffffff, col, Math.min(26, 6 + v.size * 0.35), Math.min(60, v.size * 0.5));
+          break;
+        case 'ice':
+          this.particles.frost(v.x, gy, v.y, v.size);
+          break;
+        case 'slash':
+          this.particles.sparkle(v.x, gy + 14, v.y, 0xfffbeb, 0xf59e0b, 3, 4);
+          break;
+        default:
+          break;
       }
     }
   }
@@ -1611,42 +1686,8 @@ export class RTSRenderer3D {
         ctx.beginPath();
         ctx.arc(p1.x, p1.y, v.size * (0.7 + t * 0.4), -0.9, 1.2);
         ctx.stroke();
-      } else if (v.kind === 'explosion' && v.size >= 50) {
-        // Fireball: hot core fading to the vfx colour, swelling and lifting
-        const r = Math.min(v.size, 80) * (0.35 + t * 0.75);
-        const cy = p1.y - t * 22;
-        const g = ctx.createRadialGradient(p1.x, cy, 0, p1.x, cy, r);
-        g.addColorStop(0, `rgba(255,247,214,${0.95 * alpha})`);
-        g.addColorStop(0.35, v.color);
-        g.addColorStop(1, 'rgba(120,53,15,0)');
-        ctx.fillStyle = g;
-        ctx.beginPath();
-        ctx.arc(p1.x, cy, r, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (v.kind === 'smoke') {
-        // A few soft puffs that billow outward and rise
-        const n = v.size >= 50 ? 5 : 3;
-        for (let k = 0; k < n; k++) {
-          const ang = (k / n) * Math.PI * 2 + v.x * 0.01;
-          const spread = v.size * 0.45 * (0.3 + t);
-          const px = p1.x + Math.cos(ang) * spread;
-          const py = p1.y - t * v.size * 0.9 + Math.sin(ang) * spread * 0.45;
-          const r = v.size * (0.22 + t * 0.4);
-          const g = ctx.createRadialGradient(px, py, 0, px, py, r);
-          g.addColorStop(0, v.color);
-          g.addColorStop(1, 'rgba(120,113,108,0)');
-          ctx.globalAlpha = alpha * 0.6;
-          ctx.fillStyle = g;
-          ctx.beginPath();
-          ctx.arc(px, py, r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (v.kind === 'explosion' || v.kind === 'ice' || v.kind === 'heal') {
-        ctx.fillStyle = v.color;
-        ctx.beginPath();
-        ctx.arc(p1.x, p1.y - t * 14, Math.max(3, v.size * 0.35 * (0.4 + t * 0.6)), 0, Math.PI * 2);
-        ctx.fill();
       }
+      // explosion / smoke / ice / heal are drawn as 3D particles (BattleParticles)
 
       if (v.text) {
         ctx.font = `bold ${Math.min(30, Math.max(12, v.size))}px sans-serif`;

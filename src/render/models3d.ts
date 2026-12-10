@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingEntity, TeamId, UnitEntity } from '../types';
 import { buildBuildingModel } from './buildings3d';
+import { getUnitDef } from '../engine/combat';
 import { glbRegistry } from './gltfRegistry';
 import {
   createClothBannerTexture,
@@ -653,7 +654,8 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
   slashArc.rotation.x = -Math.PI / 2;
   slashArc.position.set(0, 18, 6);
   slashArc.visible = false;
-  body.add(slashArc);
+  // Only melee fighters sweep a blade arc; shooters and casters show their projectile instead
+  if (!getUnitDef(u.defId).projectileType) body.add(slashArc);
 
   // Check if user imported a custom .GLB model for this unit!
   const customGlb = glbRegistry.cloneModel(u.defId);
@@ -662,7 +664,7 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     return {
       root,
       body,
-      slashArc,
+      slashArc: slashArc.parent ? slashArc : undefined,
       selectionRing,
       heroHalo,
       isFlying,
@@ -1787,7 +1789,7 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     wingL,
     wingR,
     orb,
-    slashArc,
+    slashArc: slashArc.parent ? slashArc : undefined,
     selectionRing,
     heroHalo,
     carryGold,
