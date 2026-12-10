@@ -275,6 +275,7 @@ class ArchMaterials {
     this.leaf = new THREE.MeshStandardMaterial({ color: 0x3f7d36, roughness: 0.9, flatShading: true });
     this.meat = new THREE.MeshStandardMaterial({ color: 0x9a3328, roughness: 0.55 });
     this.steel = new THREE.MeshStandardMaterial({ color: 0xb4bcc6, roughness: 0.32, metalness: 0.7 });
+    for (const m of [this.stone, this.stoneDark, this.plaster, this.timber, this.plank, this.thatch, this.hide, this.bone, this.iron, this.earth, this.rope, this.hay, this.rock, this.leaf]) addSnowCover(m);
   }
 
   roof(team: TeamId, kind: 'slate' | 'tile' = 'slate'): THREE.MeshStandardMaterial {
@@ -286,6 +287,7 @@ class ArchMaterials {
       t.map.repeat.set(1, 1);
       t.bumpMap.repeat.set(1, 1);
       m = new THREE.MeshStandardMaterial({ map: t.map, bumpMap: t.bumpMap, bumpScale: 2, roughness: 0.75 });
+      addSnowCover(m);
       this.roofs.set(key, m);
     }
     return m;
@@ -316,6 +318,36 @@ class ArchMaterials {
     }
     return m;
   }
+}
+
+/**
+ * Snow lying on upward-facing surfaces (roofs, ledges, plinths) for winter maps. One shared uniform,
+ * so every building material keeps a single shader program; the battle renderer switches it on.
+ */
+export const snowCover = { value: 0 };
+
+function addSnowCover(mat: THREE.MeshStandardMaterial): void {
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev.call(mat, shader, renderer);
+    shader.uniforms.uSnowCover = snowCover;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nuniform float uSnowCover;')
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+if ( uSnowCover > 0.0 ) {
+  vec3 upView = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
+  // Full cover on flat ledges, a light dusting on pitched roofs so team colours still read
+  float snowAmt = smoothstep( 0.62, 0.95, dot( normal, upView ) ) * uSnowCover;
+  diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.9, 0.93, 0.97 ), snowAmt * 0.8 );
+  roughnessFactor = mix( roughnessFactor, 0.72, snowAmt );
+  metalnessFactor = mix( metalnessFactor, 0.0, snowAmt );
+}`
+      );
+  };
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${prevKey()}|snow1`;
 }
 
 let mats: ArchMaterials | null = null;

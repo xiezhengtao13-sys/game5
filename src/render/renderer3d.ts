@@ -7,6 +7,7 @@ import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
 import { FowField, fowUniforms, patchObjectFow } from './fow3d';
 import { glbRegistry } from './gltfRegistry';
+import { snowCover } from './buildings3d';
 import { TreeField } from './trees3d';
 import { makeDummyBuilding } from './turntable3d';
 import { Terrain3D } from './terrain3d';
@@ -338,6 +339,7 @@ export class RTSRenderer3D {
   }
 
   dispose(): void {
+    snowCover.value = 0;
     this.webgl.dispose();
   }
 
@@ -575,6 +577,7 @@ export class RTSRenderer3D {
 
     this.applyAtmosphere(game.map.atmosphere ?? 'day');
     this.setSnowfall(game.map.biome === 'winter');
+    snowCover.value = game.map.biome === 'winter' ? 1 : 0;
     if (this.terrain) this.scene.remove(this.terrain.group);
     this.terrain = new Terrain3D(game);
     this.scene.add(this.terrain.group);

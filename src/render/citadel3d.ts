@@ -3,6 +3,7 @@ import { CITADEL_BUILDINGS, CITADEL_BUILDING_LIST } from '../data/citadel';
 import { BUILDINGS } from '../data/factions';
 import type { CitadelBuildingId, CitadelSaveState } from '../types';
 import { createBuildingRig3D, createUnitRig3D, type BuildingRig3D, type UnitRig3D } from './models3d';
+import { snowCover } from './buildings3d';
 import { createTreeGroup } from './trees3d';
 import { makeDummyBuilding, makeDummyUnit } from './turntable3d';
 
@@ -131,6 +132,7 @@ export class Citadel3DView {
   private h = 0;
 
   constructor(private readonly onPick: (id: CitadelBuildingId) => void) {
+    snowCover.value = 0;
     this.el = document.createElement('div');
     this.el.className = 'citadel-3d';
     this.canvas = document.createElement('canvas');
