@@ -4,8 +4,8 @@ import type { RTSGame } from '../engine/game';
 import { portraitIcon } from '../render/iconSnapshots';
 
 /**
- * One-line story dialogue with the speaker's portrait: chapter openers, prologue milestones and
- * taunts when an enemy hero or boss first comes into view. Lines queue, show for a few seconds
+ * One-line story dialogue with the speaker's portrait: chapter openers, prologue milestones, own
+ * heroes arriving, and taunts when an enemy hero or boss first comes into view. Lines queue, show for a few seconds
  * above the command console and never block input.
  */
 
@@ -42,6 +42,14 @@ const TAUNTS: Record<string, string> = {
   farseer: '先祖之灵在注视着你。',
 };
 
+/** Own heroes announcing themselves when summoned */
+const ARRIVALS: Record<string, string> = {
+  paladin: '圣光与我同在——出发！',
+  archmage: '奥术之力，听候调遣。',
+  blademaster: '刀已出鞘。敌人在哪？',
+  farseer: '先祖指引，我已到来。',
+};
+
 const BOSSES = new Set(['warlord_boss', 'bandit_chief']);
 
 export class SpeechDirector {
@@ -50,6 +58,7 @@ export class SpeechDirector {
   private spoken = new Set<string>();
   private questsSeen = new Set<string>();
   private questsPrimed = false;
+  private arrivalsPrimed = false;
   private current: { line: SpeechLine; until: number } | null = null;
   private hideTimer = 0;
 
@@ -75,11 +84,22 @@ export class SpeechDirector {
     const g = this.game;
     const leadId = this.leadHeroId();
 
-    // Chapter opener, a beat after the title card clears
+    // Chapter opener, a beat after the title card clears; before any hero is summoned the
+    // chosen protagonist speaks
     const opener = OPENERS[g.map.id];
-    if (opener && leadId && g.elapsedTime > (g.map.isStoryTutorial ? 1.2 : 4.5)) {
-      this.say({ key: 'open', who: leadId, name: UNITS[leadId]?.name ?? '主角', text: opener, foe: false, faction: g.teams[0].faction });
+    const speaker = leadId ?? g.protagonistClass;
+    if (opener && g.elapsedTime > (g.map.isStoryTutorial ? 1.2 : 4.5)) {
+      this.say({ key: 'open', who: speaker, name: UNITS[speaker]?.name ?? '主角', text: opener, foe: false, faction: g.teams[0].faction });
     }
+
+    // A newly summoned hero announces itself (heroes already on the field at the start stay quiet)
+    for (const u of g.units) {
+      if (!u.alive || u.team !== 0 || !u.isHero || u.isIllusion) continue;
+      const key = `arrive:${u.defId}`;
+      if (!this.arrivalsPrimed || g.elapsedTime < 3) this.spoken.add(key);
+      else if (ARRIVALS[u.defId]) this.say({ key, who: u.defId, name: UNITS[u.defId]?.name ?? '英雄', text: ARRIVALS[u.defId], foe: false, faction: g.teams[0].faction });
+    }
+    this.arrivalsPrimed = true;
 
     // Prologue milestones
     const quests = g.getCampaignQuests();
