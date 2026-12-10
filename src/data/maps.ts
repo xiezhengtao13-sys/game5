@@ -140,7 +140,78 @@ export const SKIRMISH_MAPS: MapDef[] = [
       ],
     }),
   },
+  sunsetCrossing(),
 ];
+
+/**
+ * 落日渡口: west-vs-east starts split by one long river. Three bridges are the only ways across:
+ * the short, contested centre bridge, or a north/south lane that flanks the enemy's expansions.
+ */
+function sunsetCrossing(): MapDef {
+  const half = mirrorHalf(72, {
+    start: { tileX: 60, tileY: 34 },
+    goldMines: [
+      { tileX: 66, tileY: 29, gold: 12500 }, // main
+      { tileX: 57, tileY: 9, gold: 10000, campId: 'sc_ne' }, // north natural
+      { tileX: 56, tileY: 58, gold: 9000, campId: 'sc_se' }, // south expansion
+    ],
+    shops: [{ tileX: 44, tileY: 22 }],
+    creepCamps: [
+      { id: 'sc_green_e', mirrorId: 'sc_green_w', tier: 'easy', tileX: 50, tileY: 28, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
+      { id: 'sc_ne', mirrorId: 'sc_sw', tier: 'medium', tileX: 54, tileY: 13, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
+      {
+        id: 'sc_se',
+        mirrorId: 'sc_nw',
+        tier: 'medium',
+        tileX: 53,
+        tileY: 56,
+        units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'],
+        mirrorUnits: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'],
+        dropRarity: 'rare',
+      },
+      {
+        id: 'sc_red_n',
+        mirrorId: 'sc_red_s',
+        tier: 'hard',
+        tileX: 42,
+        tileY: 7,
+        units: ['forest_drake', 'ogre_warrior', 'gnoll_poacher'],
+        mirrorUnits: ['granite_golem', 'centaur_raider', 'gnoll_poacher'],
+        dropRarity: 'legendary',
+      },
+    ],
+    // The river runs along x = 35.5 (the exact mirror line), so both halves join seamlessly
+    rivers: [{ x1: 35.5, y1: -1, x2: 35.5, y2: 36.5, width: 2.1 }],
+    bridges: [{ tileX: 33, tileY: 12, w: 6, h: 5 }],
+    forestClusters: [
+      { tileX: 69, tileY: 44, rx: 2, ry: 6, density: 0.72 },
+      { tileX: 63, tileY: 21, rx: 4, ry: 3, density: 0.7 },
+      { tileX: 49, tileY: 41, rx: 4, ry: 4, density: 0.62 },
+      { tileX: 47, tileY: 66, rx: 7, ry: 3, density: 0.7 },
+      { tileX: 50, tileY: 2, rx: 6, ry: 2, density: 0.7 },
+      { tileX: 41, tileY: 30, rx: 2, ry: 3, density: 0.6 },
+    ],
+  });
+  return {
+    id: 'sunset_crossing',
+    atmosphere: 'dusk',
+    name: '落日渡口',
+    subtitle: 'Sunset Crossing · 三桥对峙',
+    description: '大河纵贯战场，南、北、中三座桥是唯一通路：死守中桥正面决战，或绕道侧翼突袭敌方分矿。',
+    width: 72,
+    height: 72,
+    mode: 'skirmish',
+    enemyFaction: 'orc',
+    defaultDifficulty: 'normal',
+    fountains: [
+      { tileX: 44, tileY: 46 },
+      { tileX: 25, tileY: 23 },
+    ],
+    ...half,
+    // The centre bridge sits on the mirror point, so it is listed once rather than mirrored
+    bridges: [...half.bridges, { tileX: 33, tileY: 33, w: 6, h: 6 }],
+  };
+}
 
 // ==========================================
 // 5 PROGRESSIVE EXPEDITION CAMPAIGN MISSIONS
