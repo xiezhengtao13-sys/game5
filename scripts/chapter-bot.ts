@@ -21,8 +21,21 @@ for (let k = 0; k < N; k++) {
   const game = new RTSGame({ map, mode: 'expedition', playerFaction: pf, enemyFaction: map.enemyFaction, difficulty: diff,
     protagonistClass: pf === 'orc' ? 'blademaster' : 'paladin', metaBonuses: bonuses });
   const ai0 = new RTSAI(0, 'normal');
-  for (let i = 0; i < 20 * 60 * 25 && !game.matchEnded; i++) { game.step(0.05); ai0.update(game, 0.05); }
+  let lead = 0;
+  for (let i = 0; i < 20 * 60 * 25 && !game.matchEnded; i++) {
+    game.step(0.05);
+    ai0.update(game, 0.05);
+    // Hero-start chapters: until a town hall is won, march the band on the next rescue zone
+    if (map.rules?.heroStart && (lead -= 0.05) <= 0) {
+      lead = 3;
+      const hasHall = game.buildings.some((b) => b.alive && b.team === 0);
+      const next = (map.storyZones ?? []).find((z) => z.rescue && !game.isZoneCleared(z.id));
+      const army = game.units.filter((u) => u.alive && u.team === 0 && !u.carryType && u.order.type !== 'gatherGold' && u.order.type !== 'gatherLumber' && u.order.type !== 'build' && u.order.type !== 'returnResource' && !['peasant', 'peon'].includes(u.defId));
+      if (next && (!hasHall || army.length >= 10)) game.issueAttackMove(army.filter((u) => u.order.type === 'idle' || u.order.type === 'move' || !hasHall).map((u) => u.id), (next.tileX + 0.5) * 32, (next.tileY + 0.5) * 32);
+    }
+  }
   const s0 = game.teams[0].stats, s1 = game.teams[1].stats;
-  res.push(`${game.matchEnded ? (game.victory ? 'WIN' : 'LOSS(' + game.defeatReason + ')') : 'DRAW'} ${(game.elapsedTime / 60).toFixed(1)}m g${s0.goldGathered}/${s1.goldGathered} kills${s0.enemiesKilled}/${s1.enemiesKilled}`);
+  const q = game.getCampaignQuests().map((x) => (x.completed ? '✓' : '·')).join('');
+  res.push(`${game.matchEnded ? (game.victory ? 'WIN' : 'LOSS(' + game.defeatReason + ')') : 'DRAW'} ${(game.elapsedTime / 60).toFixed(1)}m g${s0.goldGathered}/${s1.goldGathered} kills${s0.enemiesKilled}/${s1.enemiesKilled} q${q} waves${game.wavesSent}`);
 }
 console.log(map.id, pf, diff, relaxed ? 'relaxed' : 'standard', `keep${keepLv} camp${warCampLv} supply${bonuses.caps.armySupplyCap}`, '\n  ' + res.join('\n  '));

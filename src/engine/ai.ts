@@ -43,12 +43,13 @@ export class RTSAI {
       teamState.gold += 4;
     }
 
-    const myBuildings = game.buildings.filter((b) => b.alive && b.team === this.team);
+    // Story garrisons and chapter raiders follow their own scripts
+    const myBuildings = game.buildings.filter((b) => b.alive && b.team === this.team && !b.zoneId);
     const myTownHalls = myBuildings.filter((b) => BUILDINGS[b.defId]?.isTownHall);
     if (myTownHalls.length === 0) return;
     const mainHall = myTownHalls[0];
 
-    const myUnits = game.units.filter((u) => u.alive && u.team === this.team);
+    const myUnits = game.units.filter((u) => u.alive && u.team === this.team && !u.zoneId && !u.waveUnit);
     const workers = myUnits.filter((u) => UNITS[u.defId]?.isWorker);
     const army = myUnits.filter((u) => !UNITS[u.defId]?.isWorker && !u.isIllusion);
     const heroes = army.filter((u) => u.isHero);
@@ -74,6 +75,18 @@ export class RTSAI {
 
     // 6. Tactical Army Control: Defend base -> Creep for Hero XP -> Attack enemy!
     this.manageArmyTactics(game, army, heroes, mainHall);
+  }
+
+  private storyTimer = 0;
+
+  /** Story garrison and raid heroes learn and cast spells (their movement follows the chapter script). */
+  updateStoryHeroes(game: RTSGame, dt: number): void {
+    this.storyTimer -= dt;
+    if (this.storyTimer > 0) return;
+    this.storyTimer = 1.5;
+    const heroes = game.units.filter((u) => u.alive && u.team === this.team && u.isHero && (u.zoneId || u.waveUnit));
+    if (heroes.length === 0) return;
+    this.manageHeroSkillsAndSpells(game, heroes, game.units.filter((u) => u.alive && u.team === this.team));
   }
 
   private countQueued(buildings: { queue: { defId: string }[] }[], defId: string): number {
@@ -462,7 +475,8 @@ export class RTSAI {
     const available = readyArmy.filter((u) => u.order.type !== 'attackMove' || !this.waveUnitIds.has(u.id));
 
     // Launch attack wave against the enemy base (wave count only grows when a new wave actually leaves)
-    if (available.length >= cappedWaveSize && game.elapsedTime > pacing.firstAttackSec) {
+    const firstAttack = Math.max(pacing.firstAttackSec, game.map.rules?.aiFirstAttackSec ?? 0);
+    if (available.length >= cappedWaveSize && game.elapsedTime > firstAttack) {
       const enemyTarget =
         game.buildings.find((b) => b.alive && b.team === foeTeam && BUILDINGS[b.defId]?.isTownHall) ??
         game.buildings.find((b) => b.alive && b.team === foeTeam && !BUILDINGS[b.defId]?.isWall);

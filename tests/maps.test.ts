@@ -6,7 +6,7 @@ import { RTSGame } from '../src/engine/game';
 import { applyMatchResultToCitadel } from '../src/save/storage';
 
 describe('All Maps Integrity & Dual-Loop Reward Settlement', () => {
-  it('initializes all 7 Skirmish & Expedition maps with walkable base-to-base pathing and valid landmarks', () => {
+  it('initializes every Skirmish & Expedition map with walkable base-to-base pathing and valid landmarks', () => {
     for (const map of ALL_MAPS) {
       const game = new RTSGame({
         map,
@@ -19,7 +19,12 @@ describe('All Maps Integrity & Dual-Loop Reward Settlement', () => {
 
       const playerHall = game.buildings.find((b) => b.team === 0);
       const enemyHall = game.buildings.find((b) => b.team === 1);
-      expect(playerHall).toBeDefined();
+      if (map.rules?.heroStart) {
+        // Hero-start chapters begin with a marching column instead of a town hall
+        expect(game.units.filter((u) => u.team === 0).length).toBeGreaterThan(2);
+      } else {
+        expect(playerHall).toBeDefined();
+      }
       expect(enemyHall).toBeDefined();
       expect(game.trees.length).toBeGreaterThan(15);
       expect(game.units.filter((u) => u.team === 1 || u.team === 2).length).toBeGreaterThan(4);

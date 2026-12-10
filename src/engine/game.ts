@@ -7,6 +7,8 @@ import type {
   BuildingDef,
   BuildingEntity,
   CampaignQuestStep,
+  ChapterQuest,
+  ChapterWave,
   Difficulty,
   FactionId,
   GameMode,
@@ -20,6 +22,7 @@ import type {
   TreeNode,
   UnitEntity,
   UnitOrder,
+  UnitRole,
   Vec2,
   VfxParticle,
 } from '../types';
@@ -37,6 +40,15 @@ import { PathGrid } from './pathfinding';
 
 /** Workers per gold mine before extra workers are better spent on lumber. */
 export const GOLD_MINE_SATURATION = 6;
+
+/** Reinforcement roles (rescued villages, hero escorts) per faction. */
+export const ROLE_UNITS: Record<FactionId, Record<UnitRole, string>> = {
+  human: { worker: 'peasant', melee: 'footman', ranged: 'rifleman', caster: 'priest', heavy: 'knight', flyer: 'gryphon' },
+  orc: { worker: 'peon', melee: 'grunt', ranged: 'headhunter', caster: 'shaman', heavy: 'raider', flyer: 'wind_rider' },
+};
+
+/** Chapter wave size by difficulty: share of the listed units sent (hard repeats some). */
+const WAVE_SCALE: Record<Difficulty, number> = { easy: 0.65, normal: 1, hard: 1.3 };
 
 export interface GameAlert {
   id: number;
@@ -142,6 +154,10 @@ export class RTSGame {
   // Story campaign dynamic state
   protagonistId: string | null = null;
   outpostCaptured = false;
+  /** Chapter rules: story zones already freed, waves already sent (count of time-sorted waves). */
+  clearedZones: string[] = [];
+  wavesSent = 0;
+  private chapterTimer = 0;
   storyBannerText: string | null = null;
   /** Heavy impacts (buildings collapsing) for the view to shake the camera; the view drains it. */
   impacts: { x: number; y: number; power: number }[] = [];
@@ -408,9 +424,255 @@ export class RTSGame {
     if (m.isStoryTutorial) {
       this.setupStoryTutorialMap();
     } else {
-      this.setupStartingBase(0, m.playerStart.tileX, m.playerStart.tileY);
-      this.setupStartingBase(1, m.enemyStart.tileX, m.enemyStart.tileY);
+      const r = m.rules;
+      if (r?.heroStart) this.setupHeroStart(r.heroStart.escort);
+      else this.setupStartingBase(0, m.playerStart.tileX, m.playerStart.tileY);
+      const pf = this.teams[0].faction;
+      for (const t of r?.playerTowers ?? []) this.spawnBuilding(FACTION_META[pf].towerId, 0, pf, t.tileX, t.tileY, true);
+      (r?.startUnits ?? []).forEach((role, i) => {
+        const x = (m.playerStart.tileX + 1.5) * TILE_SIZE + (i - (r!.startUnits!.length - 1) / 2) * 36;
+        this.spawnUnit(ROLE_UNITS[pf][role], 0, pf, x, (m.playerStart.tileY - 1.5) * TILE_SIZE);
+      });
+      if (!r?.noEnemyBase) this.setupStartingBase(1, m.enemyStart.tileX, m.enemyStart.tileY);
+      for (const seg of m.wallSegments ?? []) this.spawnBuilding('stone_wall', 1, 'neutral', seg.tileX, seg.tileY, true);
+      this.spawnStoryZones(this.teams[1].faction);
+      if (r?.protagonist && !r.heroStart) {
+        const hall = this.buildings.find((b) => b.alive && b.team === 0);
+        if (hall) this.spawnProtagonist(hall.x + 90, hall.y - 70);
+      }
+      this.storyBannerText = m.storyIntro ?? null;
     }
+  }
+
+  /** The chosen protagonist (losing them loses the chapter). */
+  private spawnProtagonist(x: number, y: number): UnitEntity {
+    const hero = this.spawnUnit(this.protagonistClass, 0, this.teams[0].faction, x, y, {
+      isProtagonist: true,
+      startingLevel: this.metaBonuses.startingHeroLevel || 1,
+    });
+    this.protagonistId = hero.id;
+    return hero;
+  }
+
+  /** No base: the protagonist sets out with a small escort (plus the war camp's bonus guards). */
+  private setupHeroStart(escort: UnitRole[]): void {
+    const m = this.map;
+    const fId = this.teams[0].faction;
+    const cx = (m.playerStart.tileX + 1.5) * TILE_SIZE;
+    const cy = (m.playerStart.tileY + 1.5) * TILE_SIZE;
+    const hero = this.spawnProtagonist(cx, cy);
+    const roles = [...escort, ...Array<UnitRole>(this.metaBonuses.bonusFootmen).fill('melee')];
+    const ids = [hero.id];
+    roles.forEach((role, i) => {
+      const ang = (i / Math.max(1, roles.length)) * Math.PI * 2;
+      const u = this.spawnUnit(ROLE_UNITS[fId][role], 0, fId, cx + Math.cos(ang) * 60, cy + Math.sin(ang) * 60);
+      ids.push(u.id);
+    });
+    this.selectedUnitIds = new Set(ids);
+    this.controlGroups[1] = ids;
+  }
+
+  /** Story garrisons: guards leashed to their zone, plus the zone's buildings (team 1). */
+  private spawnStoryZones(defaultFaction: FactionId): void {
+    for (const zone of this.map.storyZones ?? []) {
+      const faction = zone.faction ?? defaultFaction;
+      const zcx = (zone.tileX + 0.5) * TILE_SIZE;
+      const zcy = (zone.tileY + 0.5) * TILE_SIZE;
+      const zRad = zone.guardRadiusTiles * TILE_SIZE;
+      for (const zb of zone.buildings ?? []) {
+        const b = this.spawnBuilding(zb.defId, 1, faction, zb.tileX, zb.tileY, true);
+        b.zoneId = zone.id;
+      }
+      zone.units.forEach((uDefId, idx) => {
+        const ang = (idx / Math.max(1, zone.units.length)) * Math.PI * 2;
+        const dist = idx === 0 ? 0 : 44 + Math.floor(idx / 6) * 30;
+        const wx = zcx + Math.cos(ang) * dist;
+        const wy = zcy + Math.sin(ang) * dist;
+        const eu = this.spawnUnit(uDefId, 1, faction, wx, wy);
+        eu.zoneId = zone.id;
+        eu.guardX = wx;
+        eu.guardY = wy;
+        eu.zoneRadius = zRad;
+      });
+    }
+  }
+
+  /** A story zone is freed once none of its guards or buildings remain. */
+  isZoneCleared(zoneId: string): boolean {
+    return (
+      this.clearedZones.includes(zoneId) ||
+      (!this.units.some((u) => u.alive && u.zoneId === zoneId) && !this.buildings.some((b) => b.alive && b.zoneId === zoneId))
+    );
+  }
+
+  /** Time-sorted chapter waves (stable order, so `wavesSent` indexes it). */
+  chapterWaves(): ChapterWave[] {
+    return [...(this.map.rules?.waves ?? [])].sort((a, b) => a.at - b.at);
+  }
+
+  /** A wave fed by a camp comes only while one of the camp's buildings stands. */
+  private waveSourceAlive(w: ChapterWave): boolean {
+    return !w.fromZone || this.buildings.some((b) => b.alive && b.zoneId === w.fromZone);
+  }
+
+  /** Seconds until the next chapter wave that will actually come, or null. */
+  nextWaveIn(): number | null {
+    const waves = this.chapterWaves();
+    for (let i = this.wavesSent; i < waves.length; i++) {
+      const w = waves[i];
+      if (!this.waveSourceAlive(w)) continue;
+      return Math.max(0, w.at - this.elapsedTime);
+    }
+    return null;
+  }
+
+  /** Chapter rules: freed zones hand over reinforcements, timed waves march on the player. */
+  private tickChapter(dt: number): void {
+    this.chapterTimer -= dt;
+    if (this.chapterTimer > 0) return;
+    this.chapterTimer = 0.5;
+    const fId = this.teams[0].faction;
+
+    for (const zone of this.map.storyZones ?? []) {
+      if (this.clearedZones.includes(zone.id) || !this.isZoneCleared(zone.id)) continue;
+      this.clearedZones.push(zone.id);
+      const zx = (zone.tileX + 0.5) * TILE_SIZE;
+      const zy = (zone.tileY + 0.5) * TILE_SIZE;
+      const res = zone.rescue;
+      if (!res) {
+        if (!zone.dropItemId) this.pushAlert(`⚔️ ${zone.name} 已攻破`, '#4ade80', zx, zy);
+        continue;
+      }
+      if (res.hall) {
+        const hall = this.spawnBuilding(FACTION_META[fId].townHallId, 0, fId, res.hall.tileX, res.hall.tileY, true);
+        this.recomputeSupply(0);
+        const mine = this.findNearestGoldMine(hall.x, hall.y);
+        const tree = this.findNearestTree(hall.x, hall.y);
+        for (let i = 0; i < (res.workers ?? 0); i++) {
+          const ang = (i / Math.max(1, res.workers ?? 1)) * Math.PI * 2;
+          const w = this.spawnUnit(ROLE_UNITS[fId].worker, 0, fId, hall.x + Math.cos(ang) * 80, hall.y + Math.sin(ang) * 80);
+          if (i % 5 < 3 && mine) this.issueGatherGold([w.id], mine.id);
+          else if (tree) this.issueGatherLumber([w.id], tree.id);
+        }
+        this.spawnVfx({ kind: 'levelup', x: hall.x, y: hall.y, color: '#fde047', size: 80, text: '新的主城！', maxAge: 1.6 });
+      }
+      (res.units ?? []).forEach((role, i) => {
+        const ang = (i / Math.max(1, res.units!.length)) * Math.PI * 2;
+        this.spawnUnit(ROLE_UNITS[fId][role], 0, fId, zx + Math.cos(ang) * 50, zy + Math.sin(ang) * 50);
+      });
+      this.teams[0].gold += res.gold ?? 0;
+      this.teams[0].lumber += res.lumber ?? 0;
+      const gifts = [
+        res.units?.length ? `${res.units.length} 名义勇军` : '',
+        res.hall ? '一座主城' : '',
+        res.gold ? `${res.gold} 金` : '',
+        res.lumber ? `${res.lumber} 木` : '',
+      ].filter(Boolean);
+      this.pushAlert(`🕊️ ${zone.name} 获救 · ${gifts.join(' · ')}`, '#4ade80', zx, zy);
+      this.onSfx?.('levelup');
+    }
+
+    // Waves due now (skipped if their camp has fallen)
+    const waves = this.chapterWaves();
+    while (this.wavesSent < waves.length && waves[this.wavesSent].at <= this.elapsedTime) {
+      const w = waves[this.wavesSent++];
+      if (!this.waveSourceAlive(w)) continue;
+      this.sendWave(w);
+    }
+
+    // Wave units that ran out of targets march on the nearest player building
+    for (const u of this.units) {
+      if (!u.alive || !u.waveUnit || u.order.type !== 'idle') continue;
+      const target = this.findNearestPlayerTarget(u.x, u.y);
+      if (target) this.issueAttackMove([u.id], target.x, target.y);
+    }
+  }
+
+  private findNearestPlayerTarget(x: number, y: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (const b of this.buildings) {
+      if (!b.alive || b.team !== 0) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    if (best) return best;
+    for (const u of this.units) {
+      if (!u.alive || u.team !== 0) continue;
+      const d = Math.hypot(u.x - x, u.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
+  private sendWave(w: ChapterWave): void {
+    const gate = this.map.rules?.gates?.[w.gate];
+    if (!gate) return;
+    const scale = WAVE_SCALE[this.difficulty];
+    const n = Math.max(1, Math.round(w.units.length * scale));
+    const list = Array.from({ length: n }, (_, i) => w.units[i % w.units.length]);
+    const gx = (gate.tileX + 0.5) * TILE_SIZE;
+    const gy = (gate.tileY + 0.5) * TILE_SIZE;
+    const faction = this.teams[1].faction;
+    const ids: string[] = [];
+    list.forEach((defId, i) => {
+      const ang = (i / list.length) * Math.PI * 2;
+      const uf = UNITS[defId]?.faction;
+      const u = this.spawnUnit(defId, 1, uf === 'human' || uf === 'orc' ? uf : faction, gx + Math.cos(ang) * 40, gy + Math.sin(ang) * 40, {
+        startingLevel: w.heroLevel,
+      });
+      u.waveUnit = true;
+      ids.push(u.id);
+    });
+    const target = this.findNearestPlayerTarget(gx, gy);
+    if (target) this.issueAttackMove(ids, target.x, target.y);
+    this.pushAlert(w.label ?? `⚠️ 敌军从${gate.name}来袭！`, '#ef4444', gx, gy);
+    this.onSfx?.('alert');
+  }
+
+  /** Steps for a chapter's quest panel, from its rules. */
+  private chapterQuestSteps(quests: ChapterQuest[]): CampaignQuestStep[] {
+    const r = this.map.rules!;
+    const enemyLeft = this.buildings.filter((b) => b.alive && b.team === 1).length;
+    const ownsHall = this.buildings.some((b) => b.alive && b.team === 0 && b.completed && this.getBuildingDef(b.defId).isTownHall);
+    const fmt = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+    return quests.map((q) => {
+      let completed = false;
+      let progressText = '';
+      if (q.kind === 'zone' && q.zone) {
+        completed = this.isZoneCleared(q.zone);
+        const left = this.units.filter((u) => u.alive && u.zoneId === q.zone).length;
+        if (!completed && left > 0) progressText = `余 ${left}`;
+      } else if (q.kind === 'survive') {
+        const total = r.surviveSeconds ?? 0;
+        completed = this.elapsedTime >= total;
+        const next = this.nextWaveIn();
+        progressText = completed ? '' : next !== null && next < 60 ? `⚠️ ${fmt(next)}` : `⏳ ${fmt(total - this.elapsedTime)}`;
+      } else if (q.kind === 'hall') {
+        completed = ownsHall;
+      } else if (q.kind === 'destroyAll') {
+        completed = enemyLeft === 0;
+        progressText = completed ? '' : `余 ${enemyLeft}`;
+      }
+      const zone = q.zone ? this.map.storyZones?.find((z) => z.id === q.zone) : undefined;
+      const tgt = q.target ?? (zone ? { tileX: zone.tileX, tileY: zone.tileY } : undefined);
+      return {
+        id: q.id,
+        title: q.title,
+        detail: q.detail,
+        hint: '',
+        targetTileX: tgt?.tileX,
+        targetTileY: tgt?.tileY,
+        completed,
+        progressText,
+      };
+    });
   }
 
   private setupStoryTutorialMap(): void {
@@ -1954,8 +2216,12 @@ export class RTSGame {
     this.updateVfx(dt);
 
     // 5. AI decision tick (disabled in Story Tutorial where enemy garrisons are finite & zone-bounded!)
-    if (!this.map.isStoryTutorial) {
+    if (!this.map.isStoryTutorial && !this.map.rules?.noEnemyBase) {
       this.ai.update(this, dt);
+    }
+    if (this.map.rules) {
+      this.tickChapter(dt);
+      this.ai.updateStoryHeroes(this, dt);
     }
 
     // 6. Fog of War refresh
@@ -3594,11 +3860,16 @@ export class RTSGame {
     } else {
       this.enemyRemnants = [];
     }
-    if (!enemyBuildings) {
+    const rules = this.map.rules;
+    const survived = !!rules?.surviveSeconds && this.elapsedTime >= rules.surviveSeconds;
+    // A hero-start chapter is lost only when nothing of the player's is left at all
+    const wipedOut = !playerBuildings && (!rules?.heroStart || !this.units.some((u) => u.alive && u.team === 0));
+    if (!enemyBuildings || survived) {
       this.matchEnded = true;
       this.victory = true;
+      if (survived && enemyBuildings) this.pushAlert('🏆 坚守成功！', '#fde047');
       this.onSfx?.('victory');
-    } else if (!playerBuildings) {
+    } else if (wipedOut) {
       this.matchEnded = true;
       this.victory = false;
       this.defeatReason = 'base_destroyed';
@@ -3607,7 +3878,7 @@ export class RTSGame {
   }
 
   getCampaignQuests(): CampaignQuestStep[] {
-    if (!this.map.isStoryTutorial) return [];
+    if (!this.map.isStoryTutorial) return this.map.rules?.quests ? this.chapterQuestSteps(this.map.rules.quests) : [];
     const scoutsAlive = this.units.filter((u) => u.alive && u.zoneId === 'zone_scouts').length;
     const scoutsDone = scoutsAlive === 0;
 

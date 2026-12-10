@@ -297,6 +297,8 @@ export interface UnitEntity {
   // Creep camp / Campaign garrison zone leashing
   campId?: string;
   zoneId?: string;
+  /** Spawned by a chapter wave: marches on the player, outside the enemy AI's control. */
+  waveUnit?: boolean;
   guardX?: number;
   guardY?: number;
   zoneRadius?: number;
@@ -433,6 +435,68 @@ export interface CampaignZoneDef {
   units: string[];
   dropItemId?: string;
   buildings?: { defId: string; tileX: number; tileY: number }[];
+  /** Garrison faction (default orc). */
+  faction?: FactionId;
+  /** Freed (every guard and building gone): reinforcements join the player here. */
+  rescue?: ZoneRescue;
+}
+
+/** Unit roles, mapped to the player's faction when a rescued zone hands over reinforcements. */
+export type UnitRole = 'worker' | 'melee' | 'ranged' | 'caster' | 'heavy' | 'flyer';
+
+export interface ZoneRescue {
+  units?: UnitRole[];
+  /** A completed town hall for the player at this tile, with `workers` gathering around it. */
+  hall?: { tileX: number; tileY: number };
+  workers?: number;
+  gold?: number;
+  lumber?: number;
+  /** Spoken by the protagonist when the zone is freed. */
+  line?: string;
+}
+
+/** A timed raid: `units` appear at `gates[gate]` at game time `at` and march on the player. */
+export interface ChapterWave {
+  at: number;
+  gate: number;
+  units: string[];
+  /** Sent only while this story zone still has a building standing (its camp feeds the raids). */
+  fromZone?: string;
+  /** Enemy heroes in the wave start at this level. */
+  heroLevel?: number;
+  /** Alert text; default names the gate's direction. */
+  label?: string;
+}
+
+export interface ChapterQuest {
+  id: string;
+  title: string;
+  detail: string;
+  /** zone: that story zone is cleared · survive: the hold-out timer ran out · hall: the player owns a town hall ·
+   *  destroyAll: no enemy building stands. */
+  kind: 'zone' | 'survive' | 'hall' | 'destroyAll';
+  zone?: string;
+  target?: { tileX: number; tileY: number };
+}
+
+/** Story rules for campaign chapters beyond "destroy every enemy building". */
+export interface ChapterRules {
+  /** Victory once this much game time has passed (destroying every enemy building also wins). */
+  surviveSeconds?: number;
+  gates?: { tileX: number; tileY: number; name: string }[];
+  waves?: ChapterWave[];
+  /** No town hall at the start: the protagonist and an escort set out alone. */
+  heroStart?: { escort: UnitRole[] };
+  /** The chosen protagonist fights in this chapter (always with heroStart); losing them loses the chapter. */
+  protagonist?: boolean;
+  /** Extra completed towers (the player's faction tower) and units at the start. */
+  playerTowers?: { tileX: number; tileY: number }[];
+  startUnits?: UnitRole[];
+  /** The enemy has no regular AI base: only story zones and waves. */
+  noEnemyBase?: boolean;
+  /** The enemy AI sends no attack before this (seconds). */
+  aiFirstAttackSec?: number;
+  quests?: ChapterQuest[];
 }
 
 export interface CampaignQuestStep {
@@ -478,6 +542,9 @@ export interface MapDef {
   atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost' | 'harvest';
   /** Ground cover: green meadows (default), snow with frozen rivers and snowfall, or autumn leaves. */
   biome?: 'temperate' | 'winter' | 'autumn';
+  /** Campaign act (world map page); default 1. */
+  act?: 1 | 2;
+  rules?: ChapterRules;
   rewards?: {
     crownGold: number;
     stone: number;

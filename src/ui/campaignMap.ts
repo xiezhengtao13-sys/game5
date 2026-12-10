@@ -18,6 +18,20 @@ export const CAMP_NODES: Array<{ x: number; y: number; label: string; glyph: str
 
 const REGION_TINT = ['#4f8a3c', '#b8862e', '#8a3328', '#d8c27a', '#5b4a86'];
 
+/** Act II: the northern expedition (frost march, maple woods, the twin kings' storm plain) */
+export const CAMP_NODES_2: Array<{ x: number; y: number; label: string; glyph: string }> = [
+  { x: 165, y: 270, label: '霜原要塞', glyph: '六' },
+  { x: 500, y: 215, label: '赤枫林', glyph: '七' },
+  { x: 835, y: 120, label: '双王之地', glyph: '八' },
+];
+
+const REGION_TINT_2 = ['#a9bccd', '#b4532a', '#4b4f6e'];
+
+/** Nodes of one act's map */
+export function campNodes(act: 1 | 2): Array<{ x: number; y: number; label: string; glyph: string }> {
+  return act === 2 ? CAMP_NODES_2 : CAMP_NODES;
+}
+
 function rng(seed: number): () => number {
   let s = seed >>> 0;
   return () => {
@@ -51,14 +65,30 @@ function mountains(r: () => number, cx: number, cy: number, n: number, spread: n
   return s;
 }
 
-function forest(r: () => number, cx: number, cy: number, n: number, spread: number): string {
+function forest(r: () => number, cx: number, cy: number, n: number, spread: number, lit = '#1d3b22', shade = '#14291a', snow = false): string {
   let s = '';
   const trees: Array<[number, number, number]> = [];
   for (let i = 0; i < n; i++) trees.push([cx + (r() - 0.5) * spread * 2, cy + (r() - 0.5) * spread, 5 + r() * 4]);
   trees.sort((a, b) => a[1] - b[1]);
   for (const [x, y, t] of trees) {
-    s += `<path d="M${x - t},${y + t * 0.6} L${x},${y - t * 1.6} L${x + t},${y + t * 0.6} Z" fill="#1d3b22"/>`;
-    s += `<path d="M${x},${y - t * 1.6} L${x + t},${y + t * 0.6} L${x + t * 0.2},${y + t * 0.6} Z" fill="#14291a"/>`;
+    s += `<path d="M${x - t},${y + t * 0.6} L${x},${y - t * 1.6} L${x + t},${y + t * 0.6} Z" fill="${lit}"/>`;
+    s += `<path d="M${x},${y - t * 1.6} L${x + t},${y + t * 0.6} L${x + t * 0.2},${y + t * 0.6} Z" fill="${shade}"/>`;
+    if (snow) s += `<path d="M${x},${y - t * 1.6} L${x - t * 0.38},${y - t * 0.7} L${x + t * 0.38},${y - t * 0.7} Z" fill="#e2e8f0" opacity="0.85"/>`;
+  }
+  return s;
+}
+
+/** Round-crowned maple trees in autumn reds and golds */
+function maples(r: () => number, cx: number, cy: number, n: number, spread: number): string {
+  let s = '';
+  const trees: Array<[number, number, number, string]> = [];
+  const cols = ['#b4532a', '#c2410c', '#d97706', '#9a3412'];
+  for (let i = 0; i < n; i++) trees.push([cx + (r() - 0.5) * spread * 2, cy + (r() - 0.5) * spread, 4.5 + r() * 3.5, cols[Math.floor(r() * cols.length)]]);
+  trees.sort((a, b) => a[1] - b[1]);
+  for (const [x, y, t, c] of trees) {
+    s += `<rect x="${x - 0.8}" y="${y - t * 0.2}" width="1.6" height="${t * 0.9}" fill="#3b2412"/>`;
+    s += `<circle cx="${x}" cy="${y - t * 0.6}" r="${t}" fill="${c}"/>`;
+    s += `<circle cx="${x + t * 0.35}" cy="${y - t * 0.4}" r="${t * 0.6}" fill="#000" opacity="0.18"/>`;
   }
   return s;
 }
@@ -110,9 +140,60 @@ export function campaignMapSvg(reached: number, animate = true): string {
   </svg>`;
 }
 
+/**
+ * Act II map: snowfields and a frozen lake in the west, the maple woods in the middle, the storm
+ * plain of the twin kings in the north-east under dark clouds. `reached` as for act I (-1 = none yet).
+ */
+export function campaignMapSvg2(reached: number, animate = true): string {
+  const r = rng(20261210);
+  const blobs = CAMP_NODES_2.map(
+    (n, i) => `<ellipse cx="${n.x}" cy="${n.y}" rx="230" ry="170" fill="${REGION_TINT_2[i]}" opacity="0.6"/>`
+  ).join('');
+  const road = roadPath(CAMP_NODES_2);
+  const done = reached > 0 ? roadPath(CAMP_NODES_2.slice(0, reached + 1)) : '';
+  const flakes = Array.from({ length: 40 }, () => `<circle cx="${(r() * 360).toFixed(0)}" cy="${(r() * 380).toFixed(0)}" r="${(0.8 + r() * 1.4).toFixed(1)}" fill="#f8fafc" opacity="${(0.35 + r() * 0.4).toFixed(2)}"/>`).join('');
+  const bolts = `<path d="M905,10 L885,52 L900,52 L878,98" stroke="#fde68a" stroke-width="2.2" fill="none" opacity="0.7" stroke-linejoin="round"/>
+    <path d="M760,0 L748,30 L758,30 L744,58" stroke="#fde68a" stroke-width="1.6" fill="none" opacity="0.5" stroke-linejoin="round"/>`;
+  return `<svg class="cm-svg" viewBox="0 0 ${CAMP_W} ${CAMP_H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <filter id="cm2-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="50"/></filter>
+      <filter id="cm2-glow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <radialGradient id="cm2-vig" cx="50%" cy="50%" r="70%"><stop offset="55%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="0.72"/></radialGradient>
+      <linearGradient id="cm2-ice" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#bfdbfe"/><stop offset="1" stop-color="#7dd3fc"/></linearGradient>
+      <radialGradient id="cm2-storm" cx="85%" cy="10%" r="45%"><stop offset="0" stop-color="#0f172a" stop-opacity="0.85"/><stop offset="1" stop-color="#0f172a" stop-opacity="0"/></radialGradient>
+    </defs>
+    <rect width="${CAMP_W}" height="${CAMP_H}" fill="#3b4250"/>
+    <g filter="url(#cm2-blur)">${blobs}</g>
+    <ellipse cx="95" cy="120" rx="80" ry="38" fill="url(#cm2-ice)" opacity="0.75"/>
+    <path d="M40,118 l30,-6 M82,132 l26,4 M120,108 l22,10" stroke="#e0f2fe" stroke-width="1.4" opacity="0.8"/>
+    <path d="M330,${CAMP_H} C350,320 380,300 420,286 C470,268 520,262 560,236 C600,210 640,170 680,150 C720,130 760,140 800,${CAMP_H}"
+      stroke="#1e4a6e" stroke-width="12" fill="none" stroke-linecap="round" opacity="0.9"/>
+    <path d="M330,${CAMP_H} C350,320 380,300 420,286 C470,268 520,262 560,236 C600,210 640,170 680,150 C720,130 760,140 800,${CAMP_H}"
+      stroke="#60a5fa" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.6"/>
+    ${mountains(r, 120, 40, 7, 70)}
+    ${mountains(r, 330, 70, 6, 55)}
+    ${mountains(r, 640, 55, 6, 60)}
+    ${mountains(r, 960, 300, 5, 40)}
+    ${forest(r, 60, 300, 14, 40, '#24412e', '#182c20', true)}
+    ${forest(r, 270, 340, 12, 40, '#24412e', '#182c20', true)}
+    ${maples(r, 470, 140, 20, 60)}
+    ${maples(r, 590, 300, 22, 60)}
+    ${maples(r, 400, 250, 10, 35)}
+    ${forest(r, 760, 260, 14, 45, '#1e2b26', '#141d19')}
+    ${forest(r, 930, 190, 10, 35, '#1e2b26', '#141d19')}
+    <path d="${road}" stroke="#2a1d10" stroke-width="11" fill="none" stroke-linecap="round" opacity="0.85"/>
+    <path d="${road}" stroke="#c9a96a" stroke-width="2.4" fill="none" stroke-dasharray="3 9" stroke-linecap="round" opacity="0.6"/>
+    ${done ? `<path class="cm-done ${animate ? 'anim' : ''}" d="${done}" stroke="#fbbf24" stroke-width="4" fill="none" stroke-linecap="round" filter="url(#cm2-glow)"/>` : ''}
+    <rect width="${CAMP_W}" height="${CAMP_H}" fill="url(#cm2-storm)"/>
+    ${bolts}
+    ${flakes}
+    <rect width="${CAMP_W}" height="${CAMP_H}" fill="url(#cm2-vig)"/>
+  </svg>`;
+}
+
 /** Soft drifting clouds over the regions the player hasn't reached yet (composited HTML, no SVG filters) */
-export function campaignFogHtml(reached: number): string {
-  return CAMP_NODES.slice(reached + 1)
+export function campaignFogHtml(reached: number, act: 1 | 2 = 1): string {
+  return campNodes(act).slice(reached + 1)
     .map(
       (n, i) => `<i class="cm-cloud" style="left:${((n.x - 150) / CAMP_W) * 100}%;top:${((n.y - 85) / CAMP_H) * 100}%;animation-delay:${-i * 3}s"></i>`
     )
