@@ -476,6 +476,8 @@ export class RTSBattleController {
     this.keysDown.clear();
     this.mouseScreen.x = -1;
     this.mouseScreen.y = -1;
+    // Single-player courtesy: switching away pauses the battle instead of losing it unseen
+    if (!this.game.matchEnded && !this.storyIntroOpen && !this.game.paused) this.openMenu();
   };
 
   destroy(): void {
