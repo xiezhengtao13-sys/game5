@@ -142,6 +142,7 @@ export const SKIRMISH_MAPS: MapDef[] = [
   },
   sunsetCrossing(),
   frozenLake(),
+  mapleWoods(),
 ];
 
 /**
@@ -271,6 +272,85 @@ function frozenLake(): MapDef {
       { tileX: 52, tileY: 30 },
       { tileX: 17, tileY: 39 },
     ],
+    ...half,
+  };
+}
+
+/**
+ * 秋枫林地: west-vs-east starts in a maple forest. Two long wooded belts split the field into
+ * three lanes: the short centre road past the fountain, and a north and a south trail that each
+ * reach one side's natural expansion. Lumber is plentiful, and chopping through a belt opens a
+ * new shortcut, so the routes change as the match goes on.
+ */
+function mapleWoods(): MapDef {
+  const half = mirrorHalf(72, {
+    start: { tileX: 6, tileY: 26 },
+    goldMines: [
+      { tileX: 1, tileY: 20, gold: 12500 }, // main
+      { tileX: 8, tileY: 6, gold: 10000, campId: 'mw_nat_w' }, // north natural
+      { tileX: 20, tileY: 62, gold: 9000, campId: 'mw_fwd_w' }, // south forward gold
+    ],
+    shops: [{ tileX: 24, tileY: 5 }],
+    creepCamps: [
+      { id: 'mw_green_w', mirrorId: 'mw_green_e', tier: 'easy', tileX: 17, tileY: 24, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
+      { id: 'mw_nat_w', mirrorId: 'mw_nat_e', tier: 'medium', tileX: 13, tileY: 9, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
+      { id: 'mw_fwd_w', mirrorId: 'mw_fwd_e', tier: 'medium', tileX: 25, tileY: 60, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
+      {
+        id: 'mw_red_n',
+        mirrorId: 'mw_red_s',
+        tier: 'hard',
+        tileX: 41,
+        tileY: 8,
+        units: ['granite_golem', 'ogre_warrior', 'gnoll_poacher'],
+        mirrorUnits: ['forest_drake', 'centaur_raider', 'gnoll_poacher'],
+        dropRarity: 'legendary',
+      },
+    ],
+    // A woodland pond west of the centre (and its twin to the east)
+    rivers: [{ x1: 11, y1: 43, x2: 15, y2: 46, width: 2.6 }],
+    bridges: [],
+    forestClusters: [
+      // Woods hugging the west base: lumber close to home
+      { tileX: 1, tileY: 31, rx: 2, ry: 5, density: 0.85 },
+      { tileX: 1, tileY: 13, rx: 2, ry: 4, density: 0.8 },
+      { tileX: 2, tileY: 1, rx: 7, ry: 2, density: 0.8 },
+      // North belt (its mirror is the south belt): three long woods with two gaps between them
+      { tileX: 19, tileY: 16, rx: 6, ry: 2, density: 0.93 },
+      { tileX: 36, tileY: 17, rx: 6, ry: 2, density: 0.93 },
+      { tileX: 52, tileY: 16, rx: 5, ry: 2, density: 0.93 },
+      // Groves around the central clearing
+      { tileX: 27, tileY: 27, rx: 3, ry: 3, density: 0.82 },
+      { tileX: 30, tileY: 42, rx: 3, ry: 2, density: 0.8 },
+      { tileX: 20, tileY: 39, rx: 3, ry: 3, density: 0.82 },
+      { tileX: 41, tileY: 24, rx: 3, ry: 2, density: 0.8 },
+      // Copses along the north trail, so it winds rather than runs straight
+      { tileX: 33, tileY: 2, rx: 5, ry: 2, density: 0.8 },
+      { tileX: 16, tileY: 1, rx: 5, ry: 1, density: 0.75 },
+      { tileX: 31, tileY: 10, rx: 2, ry: 2, density: 0.78 },
+      { tileX: 46, tileY: 2, rx: 3, ry: 1, density: 0.75 },
+      { tileX: 10, tileY: 14, rx: 3, ry: 1, density: 0.75 },
+      // South-west woods
+      { tileX: 4, tileY: 52, rx: 3, ry: 5, density: 0.82 },
+      { tileX: 1, tileY: 41, rx: 1, ry: 3, density: 0.78 },
+      { tileX: 12, tileY: 68, rx: 6, ry: 2, density: 0.8 },
+      { tileX: 22, tileY: 49, rx: 3, ry: 2, density: 0.8 },
+      { tileX: 12, tileY: 55, rx: 2, ry: 2, density: 0.78 },
+      { tileX: 13, tileY: 32, rx: 2, ry: 1, density: 0.7 },
+    ],
+  });
+  return {
+    id: 'maple_woods',
+    atmosphere: 'harvest',
+    biome: 'autumn',
+    name: '秋枫林地',
+    subtitle: 'Maple Woods · 林间三路',
+    description: '枫林把战场分成南、北、中三条路：中路最短，南北小径各通一处分矿。木材充足，砍穿林带还能开出新的捷径。',
+    width: 72,
+    height: 72,
+    mode: 'skirmish',
+    enemyFaction: 'orc',
+    defaultDifficulty: 'normal',
+    fountains: [{ tileX: 35, tileY: 35 }],
     ...half,
   };
 }

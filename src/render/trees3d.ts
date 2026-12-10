@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RTSGame } from '../engine/game';
 import { patchMaterialFow } from './fow3d';
+import { AUTUMN_CROWNS } from './terrain3d';
 
 /**
  * All harvestable map trees drawn as a handful of InstancedMeshes
@@ -10,8 +11,12 @@ import { patchMaterialFow } from './fow3d';
  */
 
 interface TreeVariant {
-  parts: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial; tinted: boolean }[];
+  /** `palette`: per-tree crown colours picked by hash (autumn maples and birches). */
+  parts: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial; tinted: boolean; palette?: number[] }[];
 }
+
+type Biome = 'temperate' | 'winter' | 'autumn';
+const BIRCH_GOLD = [0xe8b931, 0xd99a26, 0xf0cb4a, 0xc9a22c, 0xa9a23a];
 
 function clean(geo: THREE.BufferGeometry): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo;
@@ -27,12 +32,14 @@ function merged(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return geo;
 }
 
-function buildVariants(winter = false): TreeVariant[] {
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5a3a22, roughness: 0.92 });
-  const pineMat = new THREE.MeshStandardMaterial({ color: winter ? 0x27503d : 0x1f5e33, roughness: 0.86, flatShading: true });
-  const oakMat = new THREE.MeshStandardMaterial({ color: winter ? 0x3e5646 : 0x347f3a, roughness: 0.86, flatShading: true });
+function buildVariants(biome: Biome = 'temperate'): TreeVariant[] {
+  const winter = biome === 'winter';
+  const autumn = biome === 'autumn';
+  const trunkMat = new THREE.MeshStandardMaterial({ color: autumn ? 0x4e3220 : 0x5a3a22, roughness: 0.92 });
+  const pineMat = new THREE.MeshStandardMaterial({ color: winter ? 0x27503d : autumn ? 0x1c5232 : 0x1f5e33, roughness: 0.86, flatShading: true });
+  const oakMat = new THREE.MeshStandardMaterial({ color: winter ? 0x3e5646 : autumn ? 0xffffff : 0x347f3a, roughness: 0.86, flatShading: true });
   const birchBark = new THREE.MeshStandardMaterial({ color: 0xd9d4c7, roughness: 0.8 });
-  const birchLeaf = new THREE.MeshStandardMaterial({ color: winter ? 0xa8935a : 0x6b9a35, roughness: 0.85, flatShading: true });
+  const birchLeaf = new THREE.MeshStandardMaterial({ color: winter ? 0xa8935a : autumn ? 0xffffff : 0x6b9a35, roughness: 0.85, flatShading: true });
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.72, flatShading: true });
   [trunkMat, pineMat, oakMat, birchBark, birchLeaf, snowMat].forEach(patchMaterialFow);
 
@@ -90,13 +97,13 @@ function buildVariants(winter = false): TreeVariant[] {
     {
       parts: [
         { geo: merged([oakTrunk, branch]), mat: trunkMat, tinted: false },
-        { geo: merged(oakCrown), mat: oakMat, tinted: true },
+        { geo: merged(oakCrown), mat: oakMat, tinted: true, palette: autumn ? AUTUMN_CROWNS : undefined },
       ],
     },
     {
       parts: [
         { geo: merged([birchTrunk]), mat: birchBark, tinted: false },
-        { geo: merged(birchCrown), mat: birchLeaf, tinted: true },
+        { geo: merged(birchCrown), mat: birchLeaf, tinted: true, palette: autumn ? BIRCH_GOLD : undefined },
       ],
     },
   ];
@@ -167,7 +174,7 @@ export class TreeField {
   private readonly s = new THREE.Vector3();
 
   constructor(game: RTSGame, groundY: (x: number, y: number) => number) {
-    const variants = buildVariants(game.map.biome === 'winter');
+    const variants = buildVariants(game.map.biome ?? 'temperate');
     const counts = [0, 0, 0];
     for (const t of game.trees) counts[t.variant % 3]++;
     this.meshes = variants.map((v, vi) =>
@@ -202,7 +209,14 @@ export class TreeField {
       this.slots.set(t.id, slot);
       const k = 0.82 + ((h * 13.7) % 1) * 0.3;
       variants[variant].parts.forEach((part, pi) => {
-        if (part.tinted) this.meshes[variant][pi].setColorAt(index, tint.setRGB(k, k * (0.98 + h * 0.06), k * 0.92));
+        if (!part.tinted) return;
+        if (part.palette) {
+          const pick = Math.floor(((h * 57.3) % 1) * part.palette.length);
+          tint.setHex(part.palette[pick]).multiplyScalar(0.86 + ((h * 13.7) % 1) * 0.22);
+        } else {
+          tint.setRGB(k, k * (0.98 + h * 0.06), k * 0.92);
+        }
+        this.meshes[variant][pi].setColorAt(index, tint);
       });
     }
     for (const row of this.meshes) for (const inst of row) if (inst.instanceColor) inst.instanceColor.needsUpdate = true;

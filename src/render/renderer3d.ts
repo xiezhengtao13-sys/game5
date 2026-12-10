@@ -13,7 +13,7 @@ import { SnowFootprints } from './footprints3d';
 import { projectileTemplate } from './projectiles3d';
 import { TreeField } from './trees3d';
 import { makeDummyBuilding } from './turntable3d';
-import { Terrain3D } from './terrain3d';
+import { AUTUMN_CROWNS, Terrain3D } from './terrain3d';
 import {
   createBoulderMesh3D,
   createBridge3D,
@@ -136,6 +136,10 @@ export class RTSRenderer3D {
   private rainSeeds = new Float32Array(0);
   private snow: THREE.Points | null = null;
   private snowSeeds = new Float32Array(0);
+  /** Tumbling maple leaves for autumn maps. */
+  private leaves: THREE.InstancedMesh | null = null;
+  private leafSeeds = new Float32Array(0);
+  private autumnBushMats: THREE.MeshStandardMaterial[] | null = null;
   private lightningTimer = 12;
   private lightningFlash = 0;
   /** Called at each lightning flash (the HUD plays thunder). */
@@ -455,6 +459,7 @@ export class RTSRenderer3D {
       holy: { sky: 0xbcd6ee, hemiSky: 0xf0f7ff, hemiGround: 0x55583a, hemiI: 1.05, sun: 0xfff5e2, sunI: 1.95, exp: 1.12, fogNear: 1600, env: 0.24 },
       storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000, env: 0.1 },
       frost: { sky: 0xb9c6d3, hemiSky: 0xe2ecf7, hemiGround: 0x56606c, hemiI: 0.92, sun: 0xfff0dc, sunI: 1.55, exp: 0.98, fogNear: 1250, env: 0.2 },
+      harvest: { sky: 0xc9b393, hemiSky: 0xffe5c2, hemiGround: 0x5a3b22, hemiI: 0.92, sun: 0xffc98a, sunI: 1.9, exp: 1.05, fogNear: 1450, env: 0.18 },
     } as const;
     const p = presets[kind] ?? presets.day;
     (this.scene.background as THREE.Color).setHex(p.sky);
@@ -522,6 +527,76 @@ export class RTSRenderer3D {
       mat.dispose();
       this.snow = null;
     }
+  }
+
+  /** Maple leaves drifting down and tumbling (autumn maps; replaces the pollen motes). */
+  private setLeaffall(on: boolean): void {
+    if (on) {
+      this.moodMotes = false;
+      this.motes.visible = false;
+    }
+    if (on && !this.leaves) {
+      const N = 240;
+      const shape = new THREE.Shape();
+      shape.moveTo(0, -3.4);
+      shape.quadraticCurveTo(3.0, -1.0, 0.4, 3.4);
+      shape.quadraticCurveTo(0, 2.6, -0.4, 3.4);
+      shape.quadraticCurveTo(-3.0, -1.0, 0, -3.4);
+      const geo = new THREE.ShapeGeometry(shape, 3);
+      const mat = new THREE.MeshStandardMaterial({ roughness: 0.8, side: THREE.DoubleSide });
+      this.leaves = new THREE.InstancedMesh(geo, mat, N);
+      this.leafSeeds = new Float32Array(N * 4);
+      for (let i = 0; i < this.leafSeeds.length; i++) this.leafSeeds[i] = Math.random();
+      const c = new THREE.Color();
+      for (let i = 0; i < N; i++) this.leaves.setColorAt(i, c.setHex(AUTUMN_CROWNS[i % AUTUMN_CROWNS.length]).multiplyScalar(0.9 + Math.random() * 0.25));
+      this.leaves.frustumCulled = false;
+      this.leaves.castShadow = false;
+      this.leaves.renderOrder = 6;
+      this.leaves.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      patchObjectFow(this.leaves);
+      this.scene.add(this.leaves);
+    } else if (!on && this.leaves) {
+      this.scene.remove(this.leaves);
+      this.leaves.geometry.dispose();
+      (this.leaves.material as THREE.Material).dispose();
+      this.leaves.dispose();
+      this.leaves = null;
+    }
+  }
+
+  private readonly leafM = new THREE.Matrix4();
+  private readonly leafQ = new THREE.Quaternion();
+  private readonly leafE = new THREE.Euler();
+  private readonly leafP = new THREE.Vector3();
+  private readonly leafS = new THREE.Vector3();
+
+  private updateLeaves(t: number): void {
+    if (!this.leaves) return;
+    const W = 1500;
+    const D = 1100;
+    const H = 360;
+    const cx = this.lastCamX - W / 2;
+    const cz = this.lastCamY - D / 2;
+    const n = this.quality === 0 ? 110 : this.leaves.instanceMatrix.count;
+    this.leaves.count = n;
+    for (let i = 0; i < n; i++) {
+      const a = this.leafSeeds[i * 4];
+      const b = this.leafSeeds[i * 4 + 1];
+      const c = this.leafSeeds[i * 4 + 2];
+      const d = this.leafSeeds[i * 4 + 3];
+      // Slow, swinging descent: leaves drift with the breeze and rock side to side as they fall
+      const fall = mod(c * H - t * (16 + c * 12), H);
+      const swing = Math.sin(t * (1.1 + a * 0.9) + b * 40);
+      const wx = cx + mod(a * W - cx + t * 22 + swing * 26, W);
+      const wz = cz + mod(b * D - cz + Math.cos(t * 0.6 + d * 30) * 12 + t * 6, D);
+      this.leafP.set(wx, this.groundY(wx, wz) + 3 + fall, wz);
+      this.leafE.set(swing * 0.9 + t * (0.4 + d * 1.6), t * (0.5 + a) + d * 9, swing * 0.7, 'YXZ');
+      this.leafQ.setFromEuler(this.leafE);
+      this.leafS.setScalar(0.9 + d * 0.6);
+      this.leafM.compose(this.leafP, this.leafQ, this.leafS);
+      this.leaves.setMatrixAt(i, this.leafM);
+    }
+    this.leaves.instanceMatrix.needsUpdate = true;
   }
 
   private updateSnow(t: number): void {
@@ -603,6 +678,7 @@ export class RTSRenderer3D {
 
     this.applyAtmosphere(game.map.atmosphere ?? 'day');
     this.setSnowfall(game.map.biome === 'winter');
+    this.setLeaffall(game.map.biome === 'autumn');
     snowCover.value = game.map.biome === 'winter' ? 1 : 0;
     if (this.terrain) this.scene.remove(this.terrain.group);
     this.terrain = new Terrain3D(game);
@@ -648,7 +724,13 @@ export class RTSRenderer3D {
       if (!nearFeature && pRand() < 0.7) continue;
       const wx = (tx + 0.2 + pRand() * 0.6) * TILE_SIZE;
       const wy = (ty + 0.2 + pRand() * 0.6) * TILE_SIZE;
-      const prop = this.terrain.winter || pRand() < 0.45 ? createBoulderMesh3D(0.55 + pRand() * 0.6) : createBushMesh3D(0.7 + pRand() * 0.5);
+      const bush = !this.terrain.winter && pRand() >= 0.45;
+      const prop = bush ? createBushMesh3D(0.7 + pRand() * 0.5) : createBoulderMesh3D(0.55 + pRand() * 0.6);
+      if (bush && this.terrain.autumn) {
+        // Autumn shrubs: rust and amber leaves instead of summer green
+        this.autumnBushMats ??= [0xa8401c, 0xc9862c].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.85, flatShading: true }));
+        prop.children.forEach((ch, i) => ((ch as THREE.Mesh).material = this.autumnBushMats![(i + Math.floor(pRand() * 2)) % 2]));
+      }
       prop.position.set(wx, this.terrain.heightAt(wx, wy) - 1, wy);
       prop.rotation.y = pRand() * Math.PI * 2;
       this.envPropsGroup.add(prop);
@@ -712,6 +794,7 @@ export class RTSRenderer3D {
     this.updateMotes(now / 1000);
     this.updateRain(now / 1000, dt);
     this.updateSnow(now / 1000);
+    this.updateLeaves(now / 1000);
     this.updateFlock(dt, now / 1000);
 
     // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)

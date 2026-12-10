@@ -18,6 +18,8 @@ const SUB = 4; // splat/field samples per tile
 const STEP = 12; // heightfield vertex spacing (world units)
 const BORDER = 640; // scenic border width outside the playable map
 export const WATER_LEVEL = -6.5;
+/** Maple, rowan and birch crowns for autumn maps: scarlet, ember, orange, amber, gold. */
+export const AUTUMN_CROWNS = [0xc0391b, 0xd4581f, 0xe07b26, 0xe5a332, 0xd8b53e, 0x9e2d1a];
 
 // ---------- deterministic CPU noise (mirrors the GLSL noise closely enough) ----------
 function hash2(x: number, y: number): number {
@@ -152,6 +154,8 @@ export class Terrain3D {
   readonly waterMaterial: THREE.ShaderMaterial;
   /** Snow-covered palette (winter maps). */
   readonly winter: boolean;
+  /** Golden grass and fallen maple leaves (autumn maps). */
+  readonly autumn: boolean;
 
   private tilesW: number;
   private tilesH: number;
@@ -170,6 +174,7 @@ export class Terrain3D {
 
   constructor(game: RTSGame) {
     this.winter = game.map.biome === 'winter';
+    this.autumn = game.map.biome === 'autumn';
     this.tilesW = game.grid.width;
     this.tilesH = game.grid.height;
     this.worldW = game.worldWidth;
@@ -407,6 +412,7 @@ varying vec3 vTerrN;
 uniform sampler2D uSplat;
 uniform vec2 uMapSize;
 const float SNOW = ${this.winter ? '1.0' : '0.0'};
+const float AUTUMN = ${this.autumn ? '1.0' : '0.0'};
 ${GLSL_NOISE}`
         )
         .replace(
@@ -478,6 +484,28 @@ ${GLSL_NOISE}`
     bank = mix( sl( vec3( 0.70, 0.74, 0.79 ) ), sl( vec3( 0.50, 0.52, 0.54 ) ), mid );
     bed = sl( vec3( 0.30, 0.37, 0.43 ) ) * ( 0.8 + 0.4 * fine );
   }
+  if ( AUTUMN > 0.5 ) {
+    // Autumn: sun-bleached golden grass with green hollows, scattered maple leaves, drifts of
+    // leaf litter, and rust-red carpets under the woods
+    vec3 goldA = sl( vec3( 0.50, 0.46, 0.20 ) );
+    vec3 goldB = sl( vec3( 0.66, 0.56, 0.25 ) );
+    vec3 g2 = mix( goldA, goldB, smoothstep( 0.28, 0.72, large ) );
+    g2 = mix( g2, sl( vec3( 0.34, 0.43, 0.17 ) ), smoothstep( 0.58, 0.82, mid ) * 0.5 );
+    g2 *= 0.84 + 0.2 * fine + 0.08 * micro;
+    float leafCell = tHash( floor( xz * 0.33 ) );
+    vec2 lcuv = fract( xz * 0.33 ) - 0.5 + ( vec2( fract( leafCell * 13.0 ), fract( leafCell * 29.0 ) ) - 0.5 ) * 0.4;
+    float leaf = step( 0.84, leafCell ) * ( 1.0 - smoothstep( 0.1, 0.19, length( lcuv * vec2( 1.0, 1.6 ) ) ) );
+    vec3 leafCol = mix( sl( vec3( 0.82, 0.30, 0.09 ) ), sl( vec3( 0.93, 0.64, 0.16 ) ), fract( leafCell * 37.0 ) );
+    leafCol = mix( leafCol, sl( vec3( 0.64, 0.13, 0.07 ) ), step( 0.55, fract( leafCell * 91.0 ) ) * 0.7 );
+    float drift = smoothstep( 0.6, 0.8, tFbm( xz * 0.02 + 9.0 ) );
+    grass = mix( g2, sl( vec3( 0.64, 0.33, 0.12 ) ) * ( 0.8 + 0.35 * fine ), drift * 0.5 );
+    grass = mix( grass, leafCol, leaf * 0.85 );
+    forestFloor = mix( sl( vec3( 0.48, 0.20, 0.09 ) ), sl( vec3( 0.66, 0.38, 0.12 ) ), mid ) * ( 0.8 + 0.3 * fine + 0.1 * micro );
+    forestFloor = mix( forestFloor, leafCol, leaf * 0.6 );
+    dirt = mix( dirt, leafCol, leaf * 0.5 );
+    stoneCol = mix( stoneCol, leafCol, leaf * 0.5 * grout );
+    bank = mix( sl( vec3( 0.50, 0.42, 0.27 ) ), sl( vec3( 0.37, 0.30, 0.19 ) ), mid );
+  }
 
   float wWater = sp.b;
   vec3 col = grass;
@@ -504,7 +532,7 @@ ${GLSL_NOISE}`
         );
       injectFowShader(shader);
     };
-    mat.customProgramCacheKey = () => `terrain-v2|fow1|${this.winter ? 'snow' : 'green'}`;
+    mat.customProgramCacheKey = () => `terrain-v2|fow1|${this.winter ? 'snow' : this.autumn ? 'autumn' : 'green'}`;
     return mat;
   }
 
@@ -540,6 +568,7 @@ uniform vec2 uMapSize;
 uniform vec3 uSunDir;
 varying vec3 vWorld;
 const float SNOW = ${this.winter ? '1.0' : '0.0'};
+const float AUTUMN = ${this.autumn ? '1.0' : '0.0'};
 ${FOW_FRAGMENT_PARS}
 ${GLSL_NOISE}
 float waves( vec2 p ) {
@@ -581,6 +610,18 @@ void main() {
     vec3 iceCol = mix( sl( vec3( 0.62, 0.76, 0.84 ) ), sl( vec3( 0.86, 0.92, 0.96 ) ), cr.y ) * ( 0.85 + 0.15 * smoothstep( 0.02, 0.1, cr.x ) );
     col = mix( col, iceCol + vec3( 1.0, 0.97, 0.9 ) * spec * 0.4, ice );
     alpha = mix( alpha, 0.97, ice );
+  }
+  if ( AUTUMN > 0.5 ) {
+    // Fallen leaves floating on the water, drifting slowly with the current
+    vec2 lp = xz * 0.07 + vec2( uTime * 0.035, uTime * 0.02 );
+    float cell = tHash( floor( lp ) );
+    vec2 cuv = fract( lp ) - 0.5 + ( vec2( fract( cell * 17.0 ), fract( cell * 41.0 ) ) - 0.5 ) * 0.5;
+    float ang = cell * 40.0;
+    cuv = mat2( cos( ang ), -sin( ang ), sin( ang ), cos( ang ) ) * cuv;
+    float lf = step( 0.86, cell ) * ( 1.0 - smoothstep( 0.1, 0.16, length( cuv * vec2( 1.0, 1.9 ) ) ) ) * smoothstep( 0.42, 0.6, w );
+    vec3 lc = mix( sl( vec3( 0.84, 0.34, 0.10 ) ), sl( vec3( 0.95, 0.68, 0.18 ) ), fract( cell * 53.0 ) );
+    col = mix( col, lc, lf );
+    alpha = mix( alpha, 1.0, lf );
   }
   gl_FragColor = vec4( col, clamp( alpha, 0.0, 1.0 ) );
   gl_FragColor.rgb = applyFow( gl_FragColor.rgb, vFowXZ );
@@ -627,7 +668,7 @@ void main() {
 
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x4a2f1a, roughness: 0.9 });
     const pineMat = new THREE.MeshStandardMaterial({ color: this.winter ? 0x24493a : 0x1d5a31, roughness: 0.85, flatShading: true });
-    const oakMat = new THREE.MeshStandardMaterial({ color: 0x2f7a3b, roughness: 0.85, flatShading: true });
+    const oakMat = new THREE.MeshStandardMaterial({ color: this.autumn ? 0xffffff : 0x2f7a3b, roughness: 0.85, flatShading: true });
     const rockMat = new THREE.MeshStandardMaterial({ color: this.winter ? 0x8d939b : 0x77736a, roughness: 0.95, flatShading: true });
     const snowMat = new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.75, flatShading: true });
     [trunkMat, pineMat, oakMat, rockMat, snowMat].forEach(patchMaterialFow);
@@ -649,7 +690,7 @@ void main() {
         continue;
       }
       if (density < 0.42 && rand() < 0.6) continue;
-      trees.push({ x, z, s: 0.9 + rand() * 0.6 + Math.min(0.5, dOut / 900), r: rand() * Math.PI * 2, pine: this.winter || rand() < 0.62 });
+      trees.push({ x, z, s: 0.9 + rand() * 0.6 + Math.min(0.5, dOut / 900), r: rand() * Math.PI * 2, pine: this.winter || rand() < (this.autumn ? 0.4 : 0.62) });
     }
 
     const pines = trees.filter((t) => t.pine);
@@ -677,7 +718,12 @@ void main() {
         pineInst.setColorAt(pi++, tmpColor.setRGB(tint, tint, tint));
       } else {
         oakInst.setMatrixAt(oi, m);
-        oakInst.setColorAt(oi++, tmpColor.setRGB(tint, tint * 1.02, tint * 0.9));
+        if (this.autumn) {
+          const pick = ((t.x * 3.7 + t.z * 5.3) % 1 + 1) % 1;
+          oakInst.setColorAt(oi++, tmpColor.setHex(AUTUMN_CROWNS[Math.floor(pick * AUTUMN_CROWNS.length)]).multiplyScalar(tint));
+        } else {
+          oakInst.setColorAt(oi++, tmpColor.setRGB(tint, tint * 1.02, tint * 0.9));
+        }
       }
     }
     rocks.forEach((r, i) => {
@@ -714,7 +760,7 @@ void main() {
       parts.push(blade);
     }
     const tuftGeo = mergeGeometries(parts)!;
-    const tuftMat = new THREE.MeshStandardMaterial({ color: 0x5f8f2e, roughness: 0.9, side: THREE.DoubleSide });
+    const tuftMat = new THREE.MeshStandardMaterial({ color: this.autumn ? 0xa8913f : 0x5f8f2e, roughness: 0.9, side: THREE.DoubleSide });
     patchMaterialFow(tuftMat);
 
     const spots: { x: number; z: number; s: number; r: number; c: number }[] = [];
@@ -762,8 +808,9 @@ void main() {
         const wx = ((fx + 0.5) / SUB) * TILE_SIZE;
         const wz = ((fy + 0.5) / SUB) * TILE_SIZE;
         const w = this.winter;
-        let col = w ? [214, 222, 234] : [72, 112, 44];
-        col = lerp(col, w ? [150, 160, 170] : [46, 70, 30], smoothstep(0.12, 0.65, this.forestF[i]));
+        const a = this.autumn;
+        let col = w ? [214, 222, 234] : a ? [140, 122, 56] : [72, 112, 44];
+        col = lerp(col, w ? [150, 160, 170] : a ? [140, 62, 28] : [46, 70, 30], smoothstep(0.12, 0.65, this.forestF[i]));
         col = lerp(col, w ? [150, 140, 132] : [150, 118, 78], smoothstep(0.22, 0.58, this.dirtF[i]));
         col = lerp(col, [150, 148, 140], smoothstep(0.32, 0.6, this.stoneF[i]));
         col = lerp(col, w ? [176, 190, 204] : [132, 120, 86], smoothstep(0.05, 0.26, this.waterF[i]));

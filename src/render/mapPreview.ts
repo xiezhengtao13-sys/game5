@@ -22,14 +22,19 @@ export function drawMapPreview(canvas: HTMLCanvasElement, map: MapDef): void {
   // Ground with a soft vignette
   const g = ctx.createRadialGradient(cssW / 2, cssH / 2, 4, cssW / 2, cssH / 2, cssW * 0.75);
   const winter = map.biome === 'winter';
-  g.addColorStop(0, winter ? '#e4ebf3' : '#5f8f43');
-  g.addColorStop(1, winter ? '#a9b8c8' : '#3a5f2c');
+  const autumn = map.biome === 'autumn';
+  g.addColorStop(0, winter ? '#e4ebf3' : autumn ? '#a8923f' : '#5f8f43');
+  g.addColorStop(1, winter ? '#a9b8c8' : autumn ? '#6b5426' : '#3a5f2c');
   ctx.fillStyle = g;
   ctx.fillRect(ox, oy, map.width * s, map.height * s);
 
   // Forests
   for (const f of map.forestClusters) {
-    ctx.fillStyle = winter ? `rgba(38, 74, 60, ${0.5 + f.density * 0.4})` : `rgba(22, 64, 30, ${0.55 + f.density * 0.4})`;
+    ctx.fillStyle = winter
+      ? `rgba(38, 74, 60, ${0.5 + f.density * 0.4})`
+      : autumn
+        ? `rgba(150, 58, 24, ${0.55 + f.density * 0.4})`
+        : `rgba(22, 64, 30, ${0.55 + f.density * 0.4})`;
     ctx.beginPath();
     ctx.ellipse(X(f.tileX), Y(f.tileY), Math.max(1.5, f.rx * s), Math.max(1.5, f.ry * s), 0, 0, Math.PI * 2);
     ctx.fill();

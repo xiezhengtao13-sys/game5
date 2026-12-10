@@ -5,9 +5,10 @@ import { getUnitDef } from '../src/engine/combat';
 
 const args = process.argv.slice(2);
 const maxMinutes = Number(args[0] ?? 18);
+const onlyMap = args[1]; // optional map id filter
 const results: string[] = [];
 
-for (const map of SKIRMISH_MAPS) {
+for (const map of SKIRMISH_MAPS.filter((m) => !onlyMap || m.id === onlyMap)) {
   for (const [pf, ef] of [['human', 'orc'], ['orc', 'human'], ['human', 'human']] as const) {
     for (const diff of ['normal'] as const) {
       const game = new RTSGame({ map, mode: 'skirmish', playerFaction: pf, enemyFaction: ef, difficulty: diff });

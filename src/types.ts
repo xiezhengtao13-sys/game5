@@ -468,9 +468,9 @@ export interface MapDef {
   bridges: { tileX: number; tileY: number; w: number; h: number }[];
   forestClusters: { tileX: number; tileY: number; rx: number; ry: number; density: number }[];
   /** Lighting mood for the battle scene (default: clear day). */
-  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost';
-  /** Ground cover: green meadows (default) or snow with frozen rivers and snowfall. */
-  biome?: 'temperate' | 'winter';
+  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost' | 'harvest';
+  /** Ground cover: green meadows (default), snow with frozen rivers and snowfall, or autumn leaves. */
+  biome?: 'temperate' | 'winter' | 'autumn';
   rewards?: {
     crownGold: number;
     stone: number;
