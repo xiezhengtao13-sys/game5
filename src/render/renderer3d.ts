@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyStudioEnvironment } from './envMap';
 import { ITEMS } from '../data/creeps';
 import { BUILDINGS } from '../data/factions';
@@ -686,6 +687,7 @@ export class RTSRenderer3D {
     this.fowField = new FowField(game.fog.width, game.fog.height, game.worldWidth, game.worldHeight);
 
     // 3D bridges laid across the river, oriented along the walkable crossing strip
+    this.envPropsGroup.traverse((o) => (o as THREE.Mesh).isMesh && (o as THREE.Mesh).geometry.dispose());
     this.envPropsGroup.clear();
     for (const br of game.bridgeSpans) {
       const bridgeMesh = createBridge3D(br.width, br.length);
@@ -700,6 +702,7 @@ export class RTSRenderer3D {
       propSeed = (propSeed * 16807) % 2147483647;
       return (propSeed - 1) / 2147483646;
     };
+    const scattered = new THREE.Group();
     for (let i = 0; i < 90; i++) {
       const tx = 2 + Math.floor(pRand() * (game.grid.width - 4));
       const ty = 2 + Math.floor(pRand() * (game.grid.height - 4));
@@ -733,7 +736,31 @@ export class RTSRenderer3D {
       }
       prop.position.set(wx, this.terrain.heightAt(wx, wy) - 1, wy);
       prop.rotation.y = pRand() * Math.PI * 2;
-      this.envPropsGroup.add(prop);
+      scattered.add(prop);
+    }
+    // The props never move: bake them into one mesh per material (a handful of draw calls
+    // instead of two or three per bush and boulder)
+    scattered.updateMatrixWorld(true);
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    scattered.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const g = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      for (const name of Object.keys(g.attributes)) if (name !== 'position' && name !== 'normal') g.deleteAttribute(name);
+      g.applyMatrix4(mesh.matrixWorld);
+      mesh.geometry.dispose();
+      const mat = mesh.material as THREE.Material;
+      if (!byMat.has(mat)) byMat.set(mat, []);
+      byMat.get(mat)!.push(g);
+    });
+    for (const [mat, geos] of byMat) {
+      const merged = mergeGeometries(geos);
+      geos.forEach((g) => g.dispose());
+      if (!merged) continue;
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      this.envPropsGroup.add(mesh);
     }
     patchObjectFow(this.envPropsGroup);
   }

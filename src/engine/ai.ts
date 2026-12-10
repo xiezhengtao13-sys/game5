@@ -70,7 +70,7 @@ export class RTSAI {
     this.manageTechAndTraining(game, myBuildings, myTownHalls, heroes, faction, teamState, army.length);
 
     // 5. Hero skill learning & spell casting
-    this.manageHeroSkillsAndSpells(game, heroes, myUnits);
+    this.manageHeroSkillsAndSpells(game, heroes, myUnits, mainHall?.x, mainHall?.y);
 
     // 6. Tactical Army Control: Defend base -> Creep for Hero XP -> Attack enemy!
     this.manageArmyTactics(game, army, heroes, mainHall);
@@ -250,6 +250,10 @@ export class RTSAI {
       }
     }
 
+    // A fallen hero is worth more than a couple of soldiers: bank gold for the revive before
+    // spending on upgrades or troops (both factions' heroes carry their armies mid-game).
+    if (altar && altar.queue.length === 0 && teamState.deadHeroes.length > 0) return;
+
     // 3. Blacksmith / War Mill upgrades
     const smith = myBuildings.find((b) => b.defId === faction.blacksmithId && b.completed);
     if (smith && smith.queue.length === 0 && armyCount >= 4) {
@@ -308,13 +312,17 @@ export class RTSAI {
     }
   }
 
-  private manageHeroSkillsAndSpells(game: RTSGame, heroes: UnitEntity[], myUnits: UnitEntity[]): void {
+  private manageHeroSkillsAndSpells(game: RTSGame, heroes: UnitEntity[], myUnits: UnitEntity[], homeX?: number, homeY?: number): void {
     for (const h of heroes) {
       // Learn abilities automatically
       const def = UNITS[h.defId];
       if (def?.abilities && h.skillPoints > 0) {
-        // Priority: Ultimate -> Q -> W -> E
-        const order = [def.abilities[3], def.abilities[0], def.abilities[1], def.abilities[2]].filter(Boolean);
+        // Priority: Ultimate -> Q -> W -> E (the blademaster fights better with crits than with wind walk)
+        const order = (
+          h.defId === 'blademaster'
+            ? [def.abilities[3], def.abilities[2], def.abilities[1], def.abilities[0]]
+            : [def.abilities[3], def.abilities[0], def.abilities[1], def.abilities[2]]
+        ).filter(Boolean);
         for (const abId of order) {
           if (canLearnAbility(h, abId)) {
             game.issueLearnAbility(h.id, abId);
@@ -363,7 +371,25 @@ export class RTSAI {
             game.issueCastAbility(h.id, abId, targetEnemy.x, targetEnemy.y);
             break;
           }
-        } else if (abId === 'summon_elemental' || abId === 'feral_spirit' || abId === 'mirror_image' || abId === 'wind_walk') {
+        } else if (abId === 'wind_walk') {
+          // Vanish to escape when badly hurt, or to land a backstab once already in melee; never to
+          // sprint ahead of the army alone
+          const closest = Math.min(...nearbyEnemies.map((e) => Math.hypot(e.x - h.x, e.y - h.y)));
+          if (h.hp < h.maxHp * 0.4) {
+            game.issueCastAbility(h.id, abId);
+            if (homeX !== undefined && homeY !== undefined) game.issueMove([h.id], homeX, homeY);
+            break;
+          }
+          if (closest < 90 && h.hp > h.maxHp * 0.6) {
+            game.issueCastAbility(h.id, abId);
+            break;
+          }
+        } else if (abId === 'mirror_image') {
+          if (nearbyEnemies.length >= 2) {
+            game.issueCastAbility(h.id, abId);
+            break;
+          }
+        } else if (abId === 'summon_elemental' || abId === 'feral_spirit') {
           game.issueCastAbility(h.id, abId);
           break;
         } else if (abId === 'bladestorm') {
@@ -406,9 +432,9 @@ export class RTSAI {
       return;
     }
 
-    // 2. Retreat critically low hero to base
+    // 2. Retreat badly hurt heroes to base
     for (const h of heroes) {
-      if (h.hp < h.maxHp * 0.25 && Math.hypot(h.x - mainHall.x, h.y - mainHall.y) > 260) {
+      if (h.hp < h.maxHp * 0.3 && Math.hypot(h.x - mainHall.x, h.y - mainHall.y) > 260) {
         game.issueMove([h.id], mainHall.x, mainHall.y);
       }
     }
