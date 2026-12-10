@@ -1082,7 +1082,26 @@ export class RTSGame {
     if (!b) return;
     b.rallyX = x;
     b.rallyY = y;
-    this.spawnVfx({ kind: 'move_ping', x, y, color: '#60a5fa', size: 20, maxAge: 0.45 });
+    b.rallySet = true;
+    const target = this.rallyResourceAt(x, y);
+    const color = target?.kind === 'gold' ? '#facc15' : target?.kind === 'lumber' ? '#4ade80' : '#60a5fa';
+    this.spawnVfx({ kind: 'move_ping', x, y, color, size: target ? 26 : 20, maxAge: 0.45 });
+  }
+
+  /** A gold mine or tree under a rally point, so new workers can go straight to it. */
+  rallyResourceAt(x: number, y: number): { kind: 'gold'; id: string } | { kind: 'lumber'; id: string } | null {
+    const mine = this.buildings.find(
+      (m) =>
+        m.alive &&
+        this.getBuildingDef(m.defId).isGoldMine &&
+        (m.goldRemaining ?? 1) > 0 &&
+        Math.abs(m.x - x) <= (m.tileW * TILE_SIZE) / 2 + 10 &&
+        Math.abs(m.y - y) <= (m.tileH * TILE_SIZE) / 2 + 10
+    );
+    if (mine) return { kind: 'gold', id: mine.id };
+    const tree = this.findNearestTree(x, y);
+    if (tree && Math.hypot(tree.x - x, tree.y - y) < 36) return { kind: 'lumber', id: tree.id };
+    return null;
   }
 
   issueTrainUnit(buildingId: string, unitDefId: string): boolean {
@@ -2033,7 +2052,12 @@ export class RTSGame {
       }
 
       // Send newly trained unit to rally point (workers automatically gather nearby resources!)
-      if (uDef.isWorker) {
+      const rallyRes = uDef.isWorker && b.rallySet ? this.rallyResourceAt(b.rallyX, b.rallyY) : null;
+      if (rallyRes?.kind === 'gold' && (this.outpostCaptured || !this.map.isStoryTutorial)) {
+        this.issueGatherGold([u.id], rallyRes.id);
+      } else if (rallyRes?.kind === 'lumber') {
+        this.issueGatherLumber([u.id], rallyRes.id);
+      } else if (uDef.isWorker) {
         const ownedMine = this.buildings.find(
           (m) => m.alive && this.getBuildingDef(m.defId).isGoldMine && Math.hypot(m.x - b.x, m.y - b.y) < 360
         );

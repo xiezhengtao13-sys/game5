@@ -330,6 +330,8 @@ export interface BuildingEntity {
   attackCooldown: number;
   rallyX: number;
   rallyY: number;
+  /** True once the player placed the rally point by hand (workers then gather what it marks). */
+  rallySet?: boolean;
   queue: TrainQueueItem[];
   goldRemaining?: number;
   zoneId?: string;
