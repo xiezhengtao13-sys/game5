@@ -276,10 +276,41 @@ class ArchMaterials {
     this.meat = new THREE.MeshStandardMaterial({ color: 0x9a3328, roughness: 0.55 });
     this.steel = new THREE.MeshStandardMaterial({ color: 0xb4bcc6, roughness: 0.32, metalness: 0.7 });
     for (const m of [this.stone, this.stoneDark, this.plaster, this.timber, this.plank, this.thatch, this.hide, this.bone, this.iron, this.earth, this.rope, this.hay, this.rock, this.leaf]) addSnowCover(m);
+    // Every opaque textured surface samples one texture array, so each building draws them in a single call
+    for (const t of [0, 1, 2, 3] as TeamId[]) this.roof(t);
+    this.roof(0, 'tile');
+    for (const m of [this.stone, this.stoneDark, this.plaster, this.timber, this.plank, this.thatch, this.hay, ...this.roofs.values()]) {
+      ARR_SOURCES.set(m, {
+        layer: ARR_SOURCES.size,
+        map: m.map!.image as HTMLCanvasElement,
+        bump: (m.bumpMap?.image as HTMLCanvasElement | undefined) ?? null,
+        bumpScale: m.bumpMap ? m.bumpScale : 0,
+        rough: m.roughness,
+        r: m.color.r,
+        g: m.color.g,
+        b: m.color.b,
+      });
+    }
+    // Plain-coloured opaque parts share one vertex-coloured material, so each building draws them in a single call
+    const snowy = new Set<THREE.Material>([this.bone, this.iron, this.earth, this.rope, this.rock, this.leaf]);
+    for (const m of [this.bone, this.iron, this.gold, this.glass, this.fire, this.water, this.arcane, this.earth, this.rope, this.goldOre, this.rock, this.leaf, this.meat, this.steel]) {
+      VPBR_SOURCES.set(m, {
+        r: m.color.r,
+        g: m.color.g,
+        b: m.color.b,
+        rough: m.roughness,
+        metal: m.metalness,
+        er: m.emissive.r * m.emissiveIntensity,
+        eg: m.emissive.g * m.emissiveIntensity,
+        eb: m.emissive.b * m.emissiveIntensity,
+        snow: snowy.has(m) ? 1 : 0,
+        flat: m.flatShading,
+      });
+    }
   }
 
   roof(team: TeamId, kind: 'slate' | 'tile' = 'slate'): THREE.MeshStandardMaterial {
-    const key = `${team}_${kind}`;
+    const key = kind === 'tile' ? 'tile' : `${team}_slate`;
     let m = this.roofs.get(key);
     if (!m) {
       const cols = kind === 'tile' ? (['#b8653f', '#94492c', '#4f2414'] as [string, string, string]) : TEAM_ROOF[team] ?? TEAM_ROOF[2];
@@ -340,6 +371,9 @@ if ( uSnowCover > 0.0 ) {
   vec3 upView = normalize( ( viewMatrix * vec4( 0.0, 1.0, 0.0, 0.0 ) ).xyz );
   // Full cover on flat ledges, a light dusting on pitched roofs so team colours still read
   float snowAmt = smoothstep( 0.62, 0.95, dot( normal, upView ) ) * uSnowCover;
+#ifdef SNOW_MASK
+  snowAmt *= SNOW_MASK;
+#endif
   diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.9, 0.93, 0.97 ), snowAmt * 0.8 );
   roughnessFactor = mix( roughnessFactor, 0.72, snowAmt );
   metalnessFactor = mix( metalnessFactor, 0.0, snowAmt );
@@ -348,6 +382,130 @@ if ( uSnowCover > 0.0 ) {
   };
   const prevKey = mat.customProgramCacheKey.bind(mat);
   mat.customProgramCacheKey = () => `${prevKey()}|snow1`;
+}
+
+interface VpbrSource {
+  r: number;
+  g: number;
+  b: number;
+  rough: number;
+  metal: number;
+  er: number;
+  eg: number;
+  eb: number;
+  snow: number;
+  flat: boolean;
+}
+const VPBR_SOURCES = new Map<THREE.Material, VpbrSource>();
+let vpbrMat: THREE.MeshStandardMaterial | null = null;
+
+/** One material for every plain-coloured part: colour, roughness, metalness, glow and snow come per vertex. */
+function vertexPbrMaterial(): THREE.MeshStandardMaterial {
+  if (vpbrMat) return vpbrMat;
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+  m.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 pbr;\nattribute vec3 emis;\nvarying vec3 vPbr;\nvarying vec3 vEmis;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr;\nvEmis = emis;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPbr;\nvarying vec3 vEmis;\n#define SNOW_MASK vPbr.z')
+      .replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = vEmis;')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nroughnessFactor = vPbr.x;\nmetalnessFactor = vPbr.y;');
+  };
+  m.customProgramCacheKey = () => 'vpbr1';
+  addSnowCover(m);
+  vpbrMat = m;
+  return m;
+}
+
+interface ArrSource {
+  layer: number;
+  map: HTMLCanvasElement;
+  bump: HTMLCanvasElement | null;
+  bumpScale: number;
+  rough: number;
+  r: number;
+  g: number;
+  b: number;
+}
+const ARR_SOURCES = new Map<THREE.Material, ArrSource>();
+const ARR_SIZE = 256;
+let arrMat: THREE.MeshStandardMaterial | null = null;
+
+/** Pack every registered surface texture (and its bump map) into one layer of a texture array. */
+function buildLayerTextures(): { albedo: THREE.DataArrayTexture; bump: THREE.DataArrayTexture } {
+  const layers = [...ARR_SOURCES.values()];
+  const n = layers.length;
+  const px = ARR_SIZE * ARR_SIZE;
+  const rgba = new Uint8Array(px * 4 * n);
+  const red = new Uint8Array(px * n);
+  const c = document.createElement('canvas');
+  c.width = c.height = ARR_SIZE;
+  const ctx = c.getContext('2d', { willReadFrequently: true })!;
+  const row = ARR_SIZE * 4;
+  for (const l of layers) {
+    // Rows go in bottom-up, as a flipped canvas texture would be uploaded
+    ctx.clearRect(0, 0, ARR_SIZE, ARR_SIZE);
+    ctx.drawImage(l.map, 0, 0, ARR_SIZE, ARR_SIZE);
+    const a = ctx.getImageData(0, 0, ARR_SIZE, ARR_SIZE).data;
+    for (let y = 0; y < ARR_SIZE; y++) rgba.set(a.subarray((ARR_SIZE - 1 - y) * row, (ARR_SIZE - y) * row), l.layer * px * 4 + y * row);
+    if (l.bump) {
+      ctx.drawImage(l.bump, 0, 0, ARR_SIZE, ARR_SIZE);
+      const b = ctx.getImageData(0, 0, ARR_SIZE, ARR_SIZE).data;
+      for (let y = 0; y < ARR_SIZE; y++) {
+        const src = (ARR_SIZE - 1 - y) * row;
+        const dst = l.layer * px + y * ARR_SIZE;
+        for (let x = 0; x < ARR_SIZE; x++) red[dst + x] = b[src + x * 4];
+      }
+    } else red.fill(128, l.layer * px, (l.layer + 1) * px);
+  }
+  const prep = (t: THREE.DataArrayTexture): THREE.DataArrayTexture => {
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 4;
+    t.needsUpdate = true;
+    return t;
+  };
+  const albedo = prep(new THREE.DataArrayTexture(rgba, ARR_SIZE, ARR_SIZE, n));
+  albedo.colorSpace = THREE.SRGBColorSpace;
+  const bump = new THREE.DataArrayTexture(red, ARR_SIZE, ARR_SIZE, n);
+  bump.format = THREE.RedFormat;
+  return { albedo, bump: prep(bump) };
+}
+
+/** One material for every textured opaque surface: the texture layer, tint, roughness and bump come per vertex. */
+function layeredMaterial(): THREE.MeshStandardMaterial {
+  if (arrMat) return arrMat;
+  const tex = buildLayerTextures();
+  // The first layer's own maps stand in so three sets up the map and bump UVs; sampling reads the arrays
+  const first = [...ARR_SOURCES.keys()][0] as THREE.MeshStandardMaterial;
+  const m = new THREE.MeshStandardMaterial({ map: first.map, bumpMap: first.bumpMap, vertexColors: true, roughness: 1, metalness: 0 });
+  const bumpChunk = THREE.ShaderChunk.bumpmap_pars_fragment
+    .replace(/texture2D\( bumpMap, vBumpMapUv( \+ dST[dxy]+)? \)/g, (_s, off?: string) => `texture( uBumpLayers, vec3( vBumpMapUv${off ?? ''}, vArr.x ) )`)
+    .replace(/bumpScale \*/g, 'vArr.y *');
+  const mapChunk = THREE.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )', 'texture( uLayers, vec3( vMapUv, vArr.x ) )');
+  m.onBeforeCompile = (shader) => {
+    shader.uniforms.uLayers = { value: tex.albedo };
+    shader.uniforms.uBumpLayers = { value: tex.bump };
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec4 arr;\nvarying vec4 vArr;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvArr = arr;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        '#include <common>\nprecision highp sampler2DArray;\nuniform sampler2DArray uLayers;\nuniform sampler2DArray uBumpLayers;\nvarying vec4 vArr;\n#define SNOW_MASK vArr.w'
+      )
+      .replace('#include <bumpmap_pars_fragment>', bumpChunk)
+      .replace('#include <map_fragment>', mapChunk)
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nroughnessFactor = vArr.z;');
+  };
+  m.customProgramCacheKey = () => 'layered1';
+  addSnowCover(m);
+  arrMat = m;
+  return m;
 }
 
 let mats: ArchMaterials | null = null;
@@ -422,6 +580,48 @@ class Batch {
       if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
     }
     g.clearGroups();
+    const tsrc = ARR_SOURCES.get(mat);
+    if (tsrc) {
+      const n = g.getAttribute('position').count;
+      const col = new Float32Array(n * 3);
+      const arr = new Float32Array(n * 4);
+      for (let i = 0; i < n; i++) {
+        col[i * 3] = tsrc.r;
+        col[i * 3 + 1] = tsrc.g;
+        col[i * 3 + 2] = tsrc.b;
+        arr[i * 4] = tsrc.layer;
+        arr[i * 4 + 1] = tsrc.bumpScale;
+        arr[i * 4 + 2] = tsrc.rough;
+        arr[i * 4 + 3] = 1;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('arr', new THREE.BufferAttribute(arr, 4));
+      mat = layeredMaterial();
+    }
+    const src = VPBR_SOURCES.get(mat);
+    if (src) {
+      // Non-indexed, so recomputed normals are per face: the faceted look of flat-shaded rock and ore
+      if (src.flat) g.computeVertexNormals();
+      const n = g.getAttribute('position').count;
+      const col = new Float32Array(n * 3);
+      const pbr = new Float32Array(n * 3);
+      const em = new Float32Array(n * 3);
+      for (let i = 0; i < n * 3; i += 3) {
+        col[i] = src.r;
+        col[i + 1] = src.g;
+        col[i + 2] = src.b;
+        pbr[i] = src.rough;
+        pbr[i + 1] = src.metal;
+        pbr[i + 2] = src.snow;
+        em[i] = src.er;
+        em[i + 1] = src.eg;
+        em[i + 2] = src.eb;
+      }
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('pbr', new THREE.BufferAttribute(pbr, 3));
+      g.setAttribute('emis', new THREE.BufferAttribute(em, 3));
+      mat = vertexPbrMaterial();
+    }
     this.e.set(rx, ry, rz);
     this.q.setFromEuler(this.e);
     this.p.set(x, y, z);
