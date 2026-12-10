@@ -233,6 +233,8 @@ class ArchMaterials {
   rock: THREE.MeshStandardMaterial;
   shadowHole: THREE.MeshBasicMaterial;
   leaf: THREE.MeshStandardMaterial;
+  meat: THREE.MeshStandardMaterial;
+  steel: THREE.MeshStandardMaterial;
   private roofs = new Map<string, THREE.MeshStandardMaterial>();
   private banners = new Map<string, THREE.MeshStandardMaterial>();
   private cloths = new Map<string, THREE.MeshStandardMaterial>();
@@ -271,6 +273,8 @@ class ArchMaterials {
     this.rock = new THREE.MeshStandardMaterial({ color: 0x8a8173, roughness: 0.95, flatShading: true });
     this.shadowHole = new THREE.MeshBasicMaterial({ color: 0x07080a });
     this.leaf = new THREE.MeshStandardMaterial({ color: 0x3f7d36, roughness: 0.9, flatShading: true });
+    this.meat = new THREE.MeshStandardMaterial({ color: 0x9a3328, roughness: 0.55 });
+    this.steel = new THREE.MeshStandardMaterial({ color: 0xb4bcc6, roughness: 0.32, metalness: 0.7 });
   }
 
   roof(team: TeamId, kind: 'slate' | 'tile' = 'slate'): THREE.MeshStandardMaterial {
@@ -784,6 +788,101 @@ function rockLump(b: Batch, x: number, y: number, z: number, s: number, mat: THR
   b.add(g, mat, x, y, z, 0, r() * 6);
 }
 
+/** Half-barrel vault (orc longhouse roof) running along local X, bottom-centred at (x, y, z). */
+function hideVault(
+  b: Batch,
+  o: { w: number; len: number; h: number; x: number; y: number; z: number; ry?: number; mat?: THREE.Material; ribs?: number; ribMat?: THREE.Material; caps?: THREE.Material | null }
+): void {
+  const ry = o.ry ?? 0;
+  const mat = o.mat ?? M().hide;
+  const cos = Math.cos(ry);
+  const sin = Math.sin(ry);
+  const at = (lx: number): [number, number] => [o.x + lx * cos, o.z - lx * sin];
+  const shell = new THREE.CylinderGeometry(1, 1, 1, 18, 1, true, 0, Math.PI);
+  shell.rotateZ(Math.PI / 2);
+  scaleUV(shell, (Math.PI * (o.h + o.w / 2)) / 2 / TEX_WORLD, o.len / TEX_WORLD);
+  b.add(shell, mat, o.x, o.y, o.z, 0, ry, 0, o.len, o.h, o.w / 2);
+  if (o.caps !== null) {
+    for (const s of [-1, 1]) {
+      const cap = new THREE.CircleGeometry(1, 16, 0, Math.PI);
+      scaleUV(cap, o.w / TEX_WORLD, o.h / TEX_WORLD);
+      cap.rotateY((s * Math.PI) / 2);
+      const [px, pz] = at((s * o.len) / 2);
+      b.add(cap, o.caps ?? mat, px, o.y, pz, 0, ry, 0, 1, o.h, o.w / 2);
+    }
+  }
+  const n = o.ribs ?? 0;
+  for (let i = 0; i < n; i++) {
+    const lx = -o.len / 2 + 1.5 + (i * (o.len - 3)) / Math.max(1, n - 1);
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k <= 12; k++) {
+      const t = (k / 12) * Math.PI;
+      pts.push(new THREE.Vector3(0, Math.sin(t) * (o.h + 0.7), Math.cos(t) * (o.w / 2 + 0.7)));
+    }
+    const g = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 14, 1.1, 5, false);
+    const [px, pz] = at(lx);
+    b.add(g, o.ribMat ?? M().timber, px, o.y, pz, 0, ry);
+  }
+}
+
+/** Horned beast skull trophy, facing +z before the yaw. */
+function beastSkull(b: Batch, x: number, y: number, z: number, s = 1, ry = 0): void {
+  const mm = M();
+  const cos = Math.cos(ry);
+  const sin = Math.sin(ry);
+  const at = (lx: number, lz: number): [number, number] => [x + lx * cos + lz * sin, z - lx * sin + lz * cos];
+  let [px, pz] = at(0, 0);
+  b.add(new THREE.SphereGeometry(4 * s, 9, 7), mm.bone, px, y + 4 * s, pz, 0, ry, 0, 1, 0.85, 1.1);
+  [px, pz] = at(0, 4.6 * s);
+  b.add(boxGeo(4.2 * s, 3 * s, 5.4 * s), mm.bone, px, y + 2.4 * s, pz, 0, ry);
+  for (const sx of [-1, 1]) {
+    [px, pz] = at(sx * 1.7 * s, 3.7 * s);
+    b.add(boxGeo(1.5 * s, 1.3 * s, 1.2 * s), mm.shadowHole, px, y + 4.8 * s, pz, 0, ry);
+    [px, pz] = at(sx * 3.1 * s, -0.4 * s);
+    tusk(b, px, y + 5 * s, pz, ry + (sx * Math.PI) / 2, 0.6 * s);
+  }
+}
+
+function anvil(b: Batch, x: number, y: number, z: number): void {
+  const mm = M();
+  cyl(b, 3, 3.5, 5, 8, mm.timber, x, y, z);
+  box(b, 3, 2.2, 2.4, mm.iron, x, y + 5, z);
+  box(b, 7.5, 2.2, 3.2, mm.iron, x, y + 7.2, z);
+  const horn = new THREE.ConeGeometry(1.1, 4.4, 6);
+  horn.rotateZ(-Math.PI / 2);
+  b.add(horn, mm.iron, x + 5.9, y + 8.4, z);
+}
+
+/** Sword rack facing +z. */
+function weaponRack(b: Batch, x: number, y: number, z: number, n = 4): void {
+  const mm = M();
+  const half = n * 1.8 + 1.5;
+  for (const sx of [-1, 1]) box(b, 1.4, 11, 1.4, mm.timber, x + sx * half, y, z);
+  box(b, half * 2 + 2, 1.2, 1.6, mm.timber, x, y + 9.2, z);
+  box(b, half * 2 + 2, 1, 1.6, mm.timber, x, y + 1.6, z);
+  for (let i = 0; i < n; i++) {
+    const px = x - half + 2.2 + i * ((half * 2 - 4.4) / Math.max(1, n - 1));
+    b.add(boxGeo(0.6, 9, 1.6), mm.iron, px, y + 5.4, z + 1.4, -0.12, 0, 0);
+    b.add(boxGeo(3.4, 0.7, 0.9), mm.gold, px, y + 10.1, z + 0.85, -0.12, 0, 0);
+    b.add(boxGeo(0.7, 2.6, 0.7), mm.timber, px, y + 11.7, z + 0.65, -0.12, 0, 0);
+  }
+}
+
+/** Iron fire bowl on legs; the flame becomes the building's animated glow. */
+function brazier(b: Batch, c: BuildCtx, x: number, y: number, z: number, s = 1): void {
+  const mm = M();
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    b.add(boxGeo(0.9 * s, 7 * s, 0.9 * s), mm.iron, x + Math.cos(a) * 2.2 * s, y + 3.3 * s, z + Math.sin(a) * 2.2 * s, Math.sin(a) * 0.25, 0, -Math.cos(a) * 0.25);
+  }
+  cyl(b, 4 * s, 2.4 * s, 2.8 * s, 9, mm.iron, x, y + 6.2 * s, z);
+  cyl(b, 3.5 * s, 3.5 * s, 0.6 * s, 9, mm.fire, x, y + 8.5 * s, z);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(2.8 * s, 7 * s, 7), mm.fire);
+  flame.position.set(x, y + 12.3 * s, z);
+  c.glow = flame;
+  c.extras.push(flame);
+}
+
 // ---------------------------------------------------------------------------
 // Buildings
 // ---------------------------------------------------------------------------
@@ -861,12 +960,14 @@ const humanFarm: Builder = (b, c) => {
   const mm = M();
   box(b, 58, 2, 58, mm.earth, 0, -1.5, 0);
   // Cottage
-  box(b, 30, 3, 24, mm.stoneDark, -6, 0, -6);
-  timberFrame(b, 28, 13, 22, -6, 3, -6);
-  gableRoof(b, { span: 26, rise: 14, length: 30, x: -6, y: 16, z: -6, roof: mm.thatch, trim: mm.thatch, overhang: 5, thick: 4 });
-  doorAt(b, -10, 3, -6 + 11, 0, 7, 9, mm.timber);
-  windowAt(b, 2, 9, -6 + 11.3, 0, 4, 4.5);
-  box(b, 5, 14, 5, mm.stone, 4, 16, -14);
+  box(b, 24, 3, 30, mm.stoneDark, -8, 0, -8);
+  timberFrame(b, 22, 13, 28, -8, 3, -8);
+  gableRoof(b, { span: 26, rise: 14, length: 30, x: -8, y: 16, z: -8, ry: Math.PI / 2, roof: mm.thatch, trim: mm.thatch, gable: mm.plaster, overhang: 4, thick: 4 });
+  doorAt(b, -8, 3, 6.2, 0, 7, 9, mm.timber);
+  windowAt(b, -8, 21.5, 6.8, 0, 4, 4);
+  windowAt(b, 3.2, 9, -10, Math.PI / 2, 4, 4.5);
+  box(b, 5, 16, 5, mm.stone, -15, 16, -18);
+  b.add(boxGeo(9, 0.7, 5), mm.cloth(c.team), -8, 13.4, 8.6, -0.35, 0, 0);
   // Fenced crop patch with rows
   for (let i = 0; i < 4; i++) {
     box(b, 18, 1.2, 2.5, mm.earth, 16, 0, 10 + i * 4.5);
@@ -887,31 +988,32 @@ const humanBarracks: Builder = (b, c) => {
   const bannerMat = mm.banner(c.team, 'crown');
   plinth(b, 84, 76, 4);
   // Long hall, ridge along X
-  box(b, 72, 16, 46, mm.stone, 0, 4, -6);
-  timberFrame(b, 74, 12, 48, 0, 20, -6);
-  gableRoof(b, { span: 54, rise: 20, length: 76, x: 0, y: 32, z: -6, roof, overhang: 6 });
-  doorAt(b, 0, 4, -6 + 23, 0, 14, 13);
-  for (const sx of [-26, -14, 14, 26]) windowAt(b, sx, 13, -6 + 23.2, 0, 4.5, 6);
-  for (const sx of [-1, 1]) wallBanner(b, bannerMat, sx * 9, 26, -6 + 24.5, 0, 6, 12);
+  box(b, 72, 16, 46, mm.stone, 0, 4, -8);
+  timberFrame(b, 74, 12, 48, 0, 20, -8);
+  gableRoof(b, { span: 54, rise: 20, length: 76, x: 0, y: 32, z: -8, roof, overhang: 6 });
+  for (const sx of [-22, 20, 30]) windowAt(b, sx, 13, 15.2, 0, 4.5, 6);
+  // Gatehouse wing toward the yard (cross gable)
+  box(b, 26, 16, 14, mm.stone, 0, 4, 21);
+  timberFrame(b, 26, 10, 14, 0, 20, 21);
+  gableRoof(b, { span: 30, rise: 15, length: 16, x: 0, y: 30, z: 21, ry: Math.PI / 2, roof, gable: mm.plaster, overhang: 3 });
+  doorAt(b, 0, 4, 28.2, 0, 12, 13);
+  windowAt(b, 0, 25, 28.6, 0, 5, 5);
+  for (const sx of [-1, 1]) wallBanner(b, bannerMat, sx * 9.5, 18.5, 28.4, 0, 5, 10);
+  // Corner round tower
+  roundTower(b, -36, 14, 9, 46, roof);
   // Training yard: dummies + weapon rack
   for (const [dx, dz] of [
-    [-24, 30],
-    [-12, 33],
+    [20, 31],
+    [32, 34],
   ]) {
     cyl(b, 1.2, 1.2, 14, 6, mm.timber, dx, 4, dz);
     b.add(boxGeo(10, 1.6, 1.6), mm.timber, dx, 14, dz);
     b.add(new THREE.SphereGeometry(3.2, 8, 6), mm.hay, dx, 17.5, dz);
     cyl(b, 3.3, 2.8, 7, 8, mm.hay, dx, 8, dz);
   }
-  // Weapon rack
-  b.add(boxGeo(16, 1.4, 1.4), mm.timber, 20, 12, 32);
-  for (let i = 0; i < 4; i++) {
-    b.add(boxGeo(0.8, 14, 0.8), mm.iron, 14 + i * 4, 10, 32, 0.2, 0, 0);
-  }
-  box(b, 1.4, 12, 1.4, mm.timber, 12, 4, 32);
-  box(b, 1.4, 12, 1.4, mm.timber, 28, 4, 32);
-  c.banner = flagPole(mm.banner(c.team, 'none'), 36, 4, -28, 34, 12);
-  c.height = 60;
+  weaponRack(b, -22, 4, 33, 4);
+  c.banner = flagPole(mm.banner(c.team, 'none'), 36, 4, -30, 34, 12);
+  c.height = 64;
 };
 
 const humanAltar: Builder = (b, c) => {
@@ -943,26 +1045,39 @@ const humanAltar: Builder = (b, c) => {
 
 const humanBlacksmith: Builder = (b, c) => {
   const mm = M();
-  plinth(b, 56, 52, 3);
-  box(b, 40, 16, 30, mm.stone, -4, 3, -8);
-  gableRoof(b, { span: 34, rise: 14, length: 44, x: -4, y: 19, z: -8, roof: mm.roof(c.team, 'tile'), gable: mm.stone, overhang: 4 });
-  // Open-sided forge lean-to with posts
-  for (const sx of [-18, 0, 14]) box(b, 2.4, 14, 2.4, mm.timber, sx, 3, 18);
-  b.add(boxGeo(44, 2, 22), mm.roof(c.team, 'tile'), -2, 18, 12, -0.22, 0, 0);
-  // Forge + anvil
-  box(b, 12, 8, 10, mm.stoneDark, -12, 3, 10);
-  const coals = new THREE.Mesh(new THREE.BoxGeometry(8, 1.5, 6), mm.fire);
-  coals.position.set(-12, 11.6, 10);
-  c.extras.push(coals);
-  c.glow = coals;
-  box(b, 3, 6, 4, mm.timber, 6, 3, 12);
-  box(b, 9, 3, 4, mm.iron, 6, 9, 12);
-  // Tall chimney
-  box(b, 9, 40, 9, mm.stone, 14, 3, -18);
-  box(b, 11, 2.5, 11, mm.stoneDark, 14, 43, -18);
-  doorAt(b, -14, 3, 7.2, 0, 8, 11, mm.stone);
-  barrel(b, 22, 3, 16, 0.8);
-  crate(b, 22, 3, 6, 5, 0.4);
+  plinth(b, 58, 56, 3);
+  // Stone-and-timber forge house, gable end toward the street
+  box(b, 34, 12, 30, mm.stone, -9, 3, -11);
+  timberFrame(b, 34, 10, 30, -9, 15, -11);
+  gableRoof(b, { span: 36, rise: 15, length: 32, x: -9, y: 25, z: -11, ry: Math.PI / 2, roof: mm.roof(c.team, 'tile'), gable: mm.plaster, overhang: 3 });
+  doorAt(b, -9, 3, 4.6, 0, 9, 11, mm.stone);
+  windowAt(b, -9, 20, 4.8, 0, 6, 5);
+  windowAt(b, 8.6, 9, -14, Math.PI / 2, 4, 5);
+  // Team-coloured canopy over the door
+  b.add(boxGeo(16, 0.8, 7), mm.cloth(c.team), -9, 15.6, 7.6, -0.32, 0, 0);
+  for (const sx of [-1, 1]) box(b, 1, 13, 1, mm.timber, -9 + sx * 7.5, 3, 10.6);
+  wallBanner(b, mm.banner(c.team, 'crown'), -21, 22, 4.4, 0, 6, 12);
+  // Tall stone chimney with a glowing throat
+  box(b, 9, 40, 9, mm.stone, -24, 3, -24);
+  box(b, 11, 2.4, 11, mm.stoneDark, -24, 43, -24);
+  box(b, 6, 0.8, 6, mm.fire, -24, 45, -24);
+  // Open forge yard: hearth under a hood, anvil, quench barrel, sword rack
+  box(b, 13, 8, 11, mm.stoneDark, 17, 3, -8);
+  box(b, 10, 0.8, 8, mm.fire, 17, 11, -8);
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) box(b, 1, 7, 1, mm.iron, 17 + sx * 5.6, 11, -8 + sz * 4.6);
+  pyramidRoof(b, 15, 13, 7, mm.stoneDark, 17, 18, -8);
+  box(b, 4, 12, 4, mm.stone, 17, 23, -9);
+  b.add(boxGeo(5, 3.2, 7), mm.hide, 26, 7, -8, 0, 0, 0.35);
+  const flame = new THREE.Mesh(new THREE.ConeGeometry(3.2, 6, 7), mm.fire);
+  flame.position.set(17, 14.4, -8);
+  c.extras.push(flame);
+  c.glow = flame;
+  anvil(b, 15, 3, 8);
+  barrel(b, 25, 3, 7, 0.75);
+  cyl(b, 2.9, 2.9, 0.4, 10, mm.water, 25, 8.9, 7);
+  weaponRack(b, -10, 3, 20, 4);
+  for (let i = 0; i < 3; i++) box(b, 4, 1.4, 2, i === 1 ? mm.gold : mm.iron, 8 + i * 0.6, 3 + i * 1.4, 19 - (i % 2) * 1.2);
+  crate(b, 24, 3, 20, 5, 0.3);
   c.height = 50;
 };
 
@@ -1116,23 +1231,35 @@ const orcBurrow: Builder = (b, c) => {
 const orcBarracks: Builder = (b, c) => {
   const mm = M();
   box(b, 88, 3, 84, mm.earth, 0, -2, 0);
-  // Square log fort
-  box(b, 60, 22, 50, mm.plank, 0, 0, -6);
-  for (const sx of [-1, 1])
-    for (const sz of [-1, 1]) {
-      cyl(b, 5, 6, 34, 8, mm.timber, sx * 30, 0, -6 + sz * 25);
-      cone(b, 6, 8, 8, mm.timber, sx * 30, 34, -6 + sz * 25);
+  // Great hide longhouse, gate end facing the yard
+  hideVault(b, { w: 46, len: 50, h: 32, x: 0, y: 1, z: -12, ry: Math.PI / 2, ribs: 5, ribMat: mm.timber, caps: mm.plank });
+  box(b, 47, 4, 51, mm.timber, 0, 1, -12);
+  doorAt(b, 0, 1, 13.4, 0, 14, 14, mm.timber);
+  beastSkull(b, 0, 19, 13.6, 1.1);
+  tusk(b, -10, 1, 15, 0.3, 1.2);
+  tusk(b, 10, 1, 15, -0.3, 1.2);
+  wallBanner(b, mm.banner(c.team, 'axe'), -15, 22, 13.2, 0, 7, 14);
+  wallBanner(b, mm.banner(c.team, 'axe'), 15, 22, 13.2, 0, 7, 14);
+  // Corner watch posts with spiked hide caps
+  for (const sx of [-1, 1]) {
+    cyl(b, 5, 6, 30, 8, mm.timber, sx * 31, 1, 14);
+    cone(b, 8, 10, 8, mm.hide, sx * 31, 31, 14);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      b.add(new THREE.ConeGeometry(1.2, 7, 5), mm.bone, sx * 31 + Math.cos(a) * 6.4, 33, 14 + Math.sin(a) * 6.4, Math.sin(a) * 0.9, 0, -Math.cos(a) * 0.9);
     }
-  // Hide roof stretched between frames
-  gableRoof(b, { span: 54, rise: 18, length: 64, x: 0, y: 22, z: -6, roof: mm.hide, gable: mm.hide, trim: mm.timber, overhang: 3 });
-  doorAt(b, 0, 0, 19.5, 0, 16, 14, mm.timber);
-  tusk(b, -12, 0, 24, 0.2, 1.2);
-  tusk(b, 12, 0, 24, -0.2, 1.2);
-  wallBanner(b, mm.banner(c.team, 'axe'), -22, 20, 19.5, 0, 7, 14);
-  wallBanner(b, mm.banner(c.team, 'axe'), 22, 20, 19.5, 0, 7, 14);
-  // Spiked barricades in the yard
+    cyl(b, 4, 5, 22, 8, mm.timber, sx * 30, 1, -36);
+    cone(b, 5.4, 7, 8, mm.timber, sx * 30, 23, -36);
+  }
+  // Yard: spiked barricades and straw training dummies
   for (const sx of [-30, 30]) {
     for (let i = 0; i < 4; i++) b.add(new THREE.ConeGeometry(1.4, 14, 5), mm.plank, sx + i * 3 - 4.5, 5, 32, -0.7, 0, 0);
+  }
+  for (const sx of [-1, 1]) {
+    box(b, 1.6, 14, 1.6, mm.timber, sx * 13, 1, 30);
+    box(b, 10, 1.4, 1.4, mm.timber, sx * 13, 11, 30);
+    b.add(new THREE.SphereGeometry(3.2, 7, 6), mm.hay, sx * 13, 9, 30, 0, 0, 0, 1, 1.5, 0.9);
+    b.add(new THREE.SphereGeometry(2.2, 7, 6), mm.hay, sx * 13, 15.6, 30);
   }
   c.banner = flagPole(mm.banner(c.team, 'none'), 30, 34, -31, 16, 12);
   c.height = 60;
@@ -1158,21 +1285,41 @@ const orcAltar: Builder = (b, c) => {
 
 const orcWarMill: Builder = (b, c) => {
   const mm = M();
-  box(b, 60, 3, 60, mm.earth, 0, -2, 0);
-  box(b, 34, 18, 28, mm.plank, -6, 0, -6);
-  gableRoof(b, { span: 32, rise: 14, length: 38, x: -6, y: 18, z: -6, roof: mm.hide, gable: mm.plank, overhang: 3 });
-  // Saw blade wheel
-  const blade = new THREE.CylinderGeometry(12, 12, 1.6, 16);
-  b.add(blade, mm.iron, 16, 16, 6, 0, 0, Math.PI / 2);
-  for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    b.add(new THREE.ConeGeometry(1.4, 3, 4), mm.iron, 16, 16 + Math.sin(a) * 13, 6 + Math.cos(a) * 13, a, 0, 0);
+  box(b, 62, 3, 62, mm.earth, 0, -2, 0);
+  // Hide-vaulted workshop with timber ribs
+  hideVault(b, { w: 30, len: 34, h: 22, x: -10, y: 1, z: -9, ry: Math.PI / 2, ribs: 4, ribMat: mm.timber, caps: mm.plank });
+  box(b, 31, 3, 35, mm.plank, -10, 1, -9);
+  doorAt(b, -10, 1, 8.4, 0, 9, 11, mm.timber);
+  beastSkull(b, -10, 14, 8.6, 0.8);
+  tusk(b, -17, 1, 10, 0.5, 0.9);
+  tusk(b, -3, 1, 10, -0.5, 0.9);
+  // Great saw wheel facing the street, with a log on the bench
+  for (const sz of [-1, 1]) box(b, 2.6, 26, 2.6, mm.timber, 17, 1, 4 + sz * 3);
+  box(b, 3, 2.6, 9, mm.timber, 17, 25, 4);
+  const blade = new THREE.CylinderGeometry(11, 11, 1.2, 24);
+  blade.rotateX(Math.PI / 2);
+  b.add(blade, mm.steel, 17, 15, 4);
+  for (let i = 0; i < 18; i++) {
+    const a = (i / 18) * Math.PI * 2;
+    b.add(new THREE.ConeGeometry(1.2, 2.8, 4), mm.steel, 17 + Math.cos(a) * 12, 15 + Math.sin(a) * 12, 4, 0, 0, a - Math.PI / 2);
   }
-  box(b, 4, 12, 4, mm.timber, 16, 0, 6);
-  // Log pile
-  for (let i = 0; i < 3; i++) for (let j = 0; j < 3 - i; j++) b.add(new THREE.CylinderGeometry(2.6, 2.6, 22, 8), mm.plank, -18 + j * 5.2 + i * 2.6, 2.6 + i * 4.5, 20, 0, 0, Math.PI / 2);
-  doorAt(b, -6, 0, 8.2, 0, 10, 11, mm.timber);
-  tusk(b, 22, 0, -18, -0.5, 1);
+  const hub = new THREE.CylinderGeometry(2.6, 2.6, 3.4, 10);
+  hub.rotateX(Math.PI / 2);
+  b.add(hub, mm.bone, 17, 15, 4);
+  box(b, 8, 4, 26, mm.timber, 17, 1, 10);
+  b.add(new THREE.CylinderGeometry(3, 3, 22, 9), mm.plank, 17, 8, 13, Math.PI / 2, 0, 0);
+  // Log pile and brazier
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3 - i; j++) b.add(new THREE.CylinderGeometry(2.6, 2.6, 20, 8), mm.plank, 10 + j * 5.2 + i * 2.6, 3.6 + i * 4.5, -20, 0, 0, Math.PI / 2);
+  brazier(b, c, -24, 1, 20, 1);
+  anvil(b, -14, 1, 22);
+  // Spiked palisade along the back
+  for (let i = 0; i < 12; i++) {
+    const px = -28 + i * 5.1;
+    const h = 11 + ((i * 37) % 5);
+    cyl(b, 1.6, 2, h - 4, 6, mm.timber, px, 1, -29);
+    cone(b, 2, 4, 6, mm.timber, px, h - 3, -29);
+  }
+  c.banner = flagPole(mm.banner(c.team, 'none'), 27, 1, -25, 34, 11);
   c.height = 44;
 };
 
@@ -1224,18 +1371,35 @@ const orcSpiritLodge: Builder = (b, c) => {
 
 const orcBeastiary: Builder = (b, c) => {
   const mm = M();
-  box(b, 90, 3, 88, mm.earth, 0, -2, 0);
-  // Log pen
-  spikeRing(b, 40, 30, 14, 0, 0, (a) => Math.abs(a - Math.PI / 2) < 0.35);
-  // Hide shelter
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) cyl(b, 1.8, 2, 26, 6, mm.timber, sx * 22, 0, -10 + sz * 14);
-  gableRoof(b, { span: 36, rise: 12, length: 52, x: 0, y: 26, z: -10, roof: mm.hide, gable: null, overhang: 4 });
-  // Bones and feeding trough
-  box(b, 20, 4, 6, mm.plank, 8, 0, 18);
-  for (let i = 0; i < 4; i++) b.add(new THREE.CylinderGeometry(0.8, 0.8, 8, 5), mm.bone, -12 + i * 3, 1, 16, 0, i, Math.PI / 2);
-  tusk(b, -6, 0, 40, 0.3, 1);
-  tusk(b, 6, 0, 40, -0.3, 1);
-  c.banner = flagPole(mm.banner(c.team, 'none'), 26, 0, -26, 36, 12);
+  box(b, 92, 3, 90, mm.earth, 0, -2, 0);
+  // Bone-ribbed hide longhouse for the beasts
+  hideVault(b, { w: 36, len: 58, h: 26, x: -4, y: 1, z: -22, ribs: 5, ribMat: mm.bone, caps: mm.hide });
+  box(b, 59, 3, 37, mm.timber, -4, 1, -22);
+  // Gate with a great skull over the lintel
+  box(b, 15, 18, 7, mm.shadowHole, -4, 1, -5.5);
+  for (const sx of [-1, 1]) box(b, 3.4, 26, 3.4, mm.timber, -4 + sx * 9, 1, -2.4);
+  box(b, 25, 3.4, 4.4, mm.timber, -4, 26, -2.4);
+  b.add(boxGeo(19, 0.9, 8), mm.hide, -4, 21, 0.6, -0.4, 0, 0);
+  beastSkull(b, -4, 28.5, -1.4, 1.5);
+  // Front pen: palisade arc with a gap for the gate
+  spikeRing(b, 40, 30, 13, -4, -4, (a) => Math.sin(a) < 0.08 || Math.abs(a - Math.PI / 2) < 0.26);
+  tusk(b, -15, 1, 35, 0.35, 1.1);
+  tusk(b, 7, 1, 35, -0.35, 1.1);
+  // Feeding trough with meat, bone heap, tether post, hay
+  box(b, 20, 4, 7, mm.plank, 14, 1, 16);
+  for (let i = 0; i < 4; i++) b.add(new THREE.SphereGeometry(2.2, 6, 5), mm.meat, 7 + i * 4.6, 5.6, 16 + (i % 2 ? 1 : -1), 0, i, 0, 1.3, 0.8, 1);
+  for (let i = 0; i < 6; i++) b.add(new THREE.CylinderGeometry(0.8, 0.8, 8, 5), mm.bone, -26 + (i % 3) * 3, 1.8 + Math.floor(i / 3) * 1.4, 16 + (i % 2) * 2, 0, i * 0.9, Math.PI / 2);
+  beastSkull(b, -22, 1, 22, 0.7, 0.5);
+  cyl(b, 1.6, 2, 13, 6, mm.timber, -6, 1, 22);
+  const ring = new THREE.TorusGeometry(2.2, 0.5, 5, 10);
+  b.add(ring, mm.iron, -6, 11, 23.8);
+  hayBale(b, 32, 1, -6, 0.5);
+  hayBale(b, 36, 1, 4, 1.4);
+  // Tall rider perch at the back
+  cyl(b, 2, 2.6, 46, 7, mm.timber, -38, 1, -36);
+  box(b, 22, 2.4, 2.6, mm.bone, -38, 44, -36);
+  for (const sx of [-1, 1]) tusk(b, -38 + sx * 10, 46, -36, sx * 0.4, 0.5);
+  c.banner = flagPole(mm.banner(c.team, 'none'), 34, 1, -34, 36, 12);
   c.height = 50;
 };
 
