@@ -206,7 +206,7 @@ export class RTSBattleController {
           </div>
           <div class="console-center" style="align-items:stretch">
             <div style="width:104px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;border-right:1px solid rgba(217,169,78,0.35);padding-right:10px">
-              <canvas id="rts-portrait-3d" width="96" height="96" style="width:92px;height:92px;border-radius:8px;border:2px solid rgba(251,191,36,0.65);background:#090f1d;box-shadow:inset 0 0 12px rgba(0,0,0,0.8)"></canvas>
+              <canvas id="rts-portrait-3d" width="184" height="184" style="width:92px;height:92px;border-radius:8px;border:2px solid rgba(251,191,36,0.65);background:#090f1d;box-shadow:inset 0 0 12px rgba(0,0,0,0.8)"></canvas>
             </div>
             <div id="rts-center" style="flex:1;display:flex;gap:12px;min-width:0;overflow:hidden"></div>
           </div>

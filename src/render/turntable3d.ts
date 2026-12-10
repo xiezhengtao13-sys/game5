@@ -304,9 +304,22 @@ export class Portrait3DViewer {
         if (uRig.heroHalo) uRig.heroHalo.visible = false;
         this.rig = uRig;
         this.stage.add(uRig.root);
-        const hY = uRig.isHero ? 31 : 25;
-        this.camera.position.set(6, hY + 4, uRig.isHero ? 42 : 38);
-        this.camera.lookAt(0, hY - 3, 0);
+        // Frame head and shoulders wherever the head actually is (mounted riders sit high,
+        // heroes are scaled up), and pivot the idle sway around it.
+        this.stage.updateMatrixWorld(true);
+        const head = new THREE.Vector3();
+        if (uRig.head) {
+          uRig.head.getWorldPosition(head);
+        } else {
+          const box = new THREE.Box3().setFromObject(uRig.root);
+          head.set((box.min.x + box.max.x) / 2, box.max.y - (box.max.y - box.min.y) * 0.2, (box.min.z + box.max.z) / 2);
+        }
+        uRig.root.position.x -= head.x;
+        uRig.root.position.z -= head.z;
+        const sc = uRig.baseScale || 1;
+        const dist = 37 * sc;
+        this.camera.position.set(dist * 0.16, head.y + 3 * sc, dist);
+        this.camera.lookAt(0, head.y - 3 * sc, 0);
       }
     }
 
