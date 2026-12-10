@@ -405,6 +405,9 @@ export interface VfxParticle {
   text?: string;
   age: number;
   maxAge: number;
+  /** Entity a damage number belongs to, so rapid hits merge into one running total. */
+  ownerId?: string;
+  sum?: number;
 }
 
 export interface CreepCampDef {

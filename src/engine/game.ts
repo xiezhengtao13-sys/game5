@@ -3007,7 +3007,7 @@ export class RTSGame {
     } else {
       const bDef = this.getBuildingDef(target.defId);
       const dealt = applyBuildingDamage(target, raw, def.attackType, bDef.armor, bDef.armorType, this.elapsedTime);
-      this.spawnVfx({ kind: 'spark', x: target.x + (Math.random() - 0.5) * 32, y: target.y + (Math.random() - 0.5) * 24, color: '#fb923c', size: 12, text: `-${dealt}`, maxAge: 0.5 });
+      this.showDamageNumber(target.id, target.x, target.y - 10, dealt, '#fb923c', 12, 0.6);
       this.onBuildingAttacked(target);
       if (!target.alive) this.onBuildingDestroyed(target, attacker.team);
     }
@@ -3058,7 +3058,9 @@ export class RTSGame {
       attacker.hp = Math.min(attacker.maxHp, attacker.hp + dmg * lifesteal);
     }
 
-    if (!silent && (isCrit || isBackstab || dmg >= 35)) {
+    if (!silent && !isCrit && !isBackstab && dmg >= 35) {
+      this.showDamageNumber(target.id, target.x, target.y - 20, dmg, '#fef08a', 11, 0.75);
+    } else if (!silent && (isCrit || isBackstab)) {
       this.spawnVfx({
         kind: 'text',
         x: target.x,
@@ -3435,6 +3437,24 @@ export class RTSGame {
         this.vfx.splice(i, 1);
       }
     }
+  }
+
+  /**
+   * Floating "-N" over a unit or building. Hits landing within half a second of each other on the
+   * same target add into one growing number instead of stacking a column of overlapping labels.
+   */
+  private showDamageNumber(ownerId: string, x: number, y: number, amount: number, color: string, size: number, maxAge: number): void {
+    const prev = this.vfx.find((v) => v.ownerId === ownerId && v.sum !== undefined && v.age < 0.5);
+    if (prev) {
+      prev.sum = (prev.sum ?? 0) + amount;
+      prev.text = `-${Math.round(prev.sum)}`;
+      prev.x = x;
+      prev.y = y;
+      prev.age = Math.min(prev.age, 0.12);
+      prev.size = Math.min(size + 6, prev.size + 1);
+      return;
+    }
+    this.spawnVfx({ kind: 'text', x, y, color, size, text: `-${Math.round(amount)}`, maxAge, ownerId, sum: amount });
   }
 
   spawnVfx(spec: Omit<VfxParticle, 'id' | 'age'>): void {
