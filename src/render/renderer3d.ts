@@ -9,6 +9,7 @@ import { FowField, fowUniforms, patchObjectFow } from './fow3d';
 import { glbRegistry } from './gltfRegistry';
 import { snowCover } from './buildings3d';
 import { BattleParticles } from './particles3d';
+import { SnowFootprints } from './footprints3d';
 import { projectileTemplate } from './projectiles3d';
 import { TreeField } from './trees3d';
 import { makeDummyBuilding } from './turntable3d';
@@ -78,6 +79,7 @@ export class RTSRenderer3D {
   private projectileVis = new Map<string, { obj: THREE.Object3D; type: string; h0: number; h1: number; spin: number; lastX: number; lastY: number }>();
   private particles = new BattleParticles();
   private seenVfx = new WeakSet<object>();
+  private footprints: SnowFootprints | null = null;
   /** Last tool-swing phase per working unit, to time chips with the strike. */
   private workPhase = new Map<string, number>();
   /** Real-time seconds since the previous frame (for emitters that run inside sync passes). */
@@ -350,6 +352,7 @@ export class RTSRenderer3D {
   dispose(): void {
     snowCover.value = 0;
     this.particles.dispose();
+    this.footprints?.dispose();
     this.webgl.dispose();
   }
 
@@ -585,6 +588,15 @@ export class RTSRenderer3D {
     if (this.builtMapId === game.map.id && this.terrain) return;
     this.builtMapId = game.map.id;
     this.particles.clear();
+    if (this.footprints) {
+      this.scene.remove(this.footprints.mesh);
+      this.footprints.dispose();
+      this.footprints = null;
+    }
+    if (game.map.biome === 'winter') {
+      this.footprints = new SnowFootprints();
+      this.scene.add(this.footprints.mesh);
+    }
     for (const vis of this.projectileVis.values()) this.scene.remove(vis.obj);
     this.projectileVis.clear();
 
@@ -687,6 +699,7 @@ export class RTSRenderer3D {
     this.syncVfxParticles(game);
     this.syncAreaEffects(game, dt);
     this.updateBolts(game, dt);
+    this.footprints?.update(game.elapsedTime);
     // Step particles after every emitter so this frame's spawns are drawn right away
     this.particles.density = this.quality === 0 ? 0.5 : 1;
     this.particles.setViewport(this.webgl.domElement.height, this.camera.fov, 1);
@@ -827,6 +840,15 @@ export class RTSRenderer3D {
 
       const moving = Math.hypot(u.vx, u.vy) > 6;
       const walkCycle = Math.sin(u.animTimer * 1.6);
+      // Tracks in the snow, and kicked-up dust (or snow) under galloping hooves and paws
+      if (moving && !rig.isFlying) {
+        const big = !!rig.legBL;
+        this.footprints?.step(u.id, u.x, u.y, rig.root.position.y, u.facing, big ? 1.35 : u.isHero ? 1.15 : 1, t);
+        if (big && this.frameDt > 0 && Math.random() < this.frameDt * 6) {
+          const winter = !!this.footprints;
+          this.particles.smoke.spawn({ x: u.x - Math.cos(u.facing) * 10 + (Math.random() - 0.5) * 8, y: rig.root.position.y + 3, z: u.y - Math.sin(u.facing) * 10 + (Math.random() - 0.5) * 8, vx: -Math.cos(u.facing) * 12, vy: 10 + Math.random() * 8, vz: -Math.sin(u.facing) * 12, life: 0.7 + Math.random() * 0.3, size: 6, size1: 15, color: winter ? 0xf1f5f9 : 0xb8a07a, alpha: winter ? 0.45 : 0.28, drag: 0.5 });
+        }
+      }
       // Workers swing their tool while chopping or building: slow lift, fast strike
       const ot = u.order.type;
       const working = !moving && (((ot === 'gatherLumber' || ot === 'gatherGold') && u.harvestTimer > 0) || ot === 'build' || ot === 'repair');
@@ -953,6 +975,7 @@ export class RTSRenderer3D {
         }
         this.unitRigs.delete(id);
         this.workPhase.delete(id);
+        this.footprints?.forget(id);
       }
     }
   }
