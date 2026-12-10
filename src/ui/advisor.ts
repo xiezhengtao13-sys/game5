@@ -86,12 +86,24 @@ const RULES: TipRule[] = [
     urgent: true,
     check: (g, f) => {
       const team = g.teams[0];
-      if (f.t < 15 || team.foodCap >= 100 || team.foodCap - team.foodUsed > 3) return null;
+      if (f.t < 15 || team.foodCap >= g.supplyLimit(0) || team.foodCap - team.foodUsed > 3) return null;
       if (g.buildings.some((b) => b.alive && b.team === 0 && !b.completed && b.defId === f.faction.foodBuildingId)) return null;
       const food = BUILDINGS[f.faction.foodBuildingId];
       return {
         text: `人口 ${team.foodUsed}/${team.foodCap}，再造一座<b>${food?.name ?? '人口建筑'}</b>。`,
       };
+    },
+  },
+  {
+    id: 'supply_citadel_cap',
+    icon: '🔒',
+    title: '领地人口上限',
+    modes: ['expedition'],
+    check: (g) => {
+      const team = g.teams[0];
+      const limit = g.supplyLimit(0);
+      if (limit >= 100 || team.foodCap < limit || team.foodUsed < limit - 2) return null;
+      return { text: `本战人口最多 <b>${limit}</b>，无需再造人口建筑。把资源投入科技与升级；升级领地主堡可提高上限。` };
     },
   },
   {

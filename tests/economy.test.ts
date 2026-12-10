@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { SKIRMISH_MAPS } from '../src/data/maps';
+import { computeExpeditionBonuses, createInitialCitadelState } from '../src/data/citadel';
+import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../src/data/maps';
+import { RTSAI } from '../src/engine/ai';
 import { RTSGame } from '../src/engine/game';
 
 describe('RTS Economy, Base Building & Tech Tree', () => {
@@ -91,5 +93,31 @@ describe('RTS Economy, Base Building & Tech Tree', () => {
     }
     expect(hall.defId).toBe('stronghold');
     expect(game.teams[0].tier).toBe(2);
+  });
+
+  it('respects the citadel supply cap in expeditions and the AI stops building farms at it', () => {
+    const bonuses = computeExpeditionBonuses(createInitialCitadelState());
+    const game = new RTSGame({
+      map: EXPEDITION_MAPS.find((m) => m.id === 'exp_2_mine')!,
+      mode: 'expedition',
+      playerFaction: 'human',
+      enemyFaction: 'orc',
+      difficulty: 'easy',
+      protagonistClass: 'paladin',
+      metaBonuses: bonuses,
+    });
+    const limit = bonuses.caps.armySupplyCap;
+    expect(limit).toBeLessThan(100);
+    expect(game.supplyLimit(0)).toBe(limit);
+    expect(game.supplyLimit(1)).toBe(100);
+    const ai = new RTSAI(0, 'normal');
+    for (let i = 0; i < 20 * 60 * 9; i++) {
+      game.step(0.05);
+      ai.update(game, 0.05);
+    }
+    expect(game.teams[0].foodCap).toBeLessThanOrEqual(limit);
+    const farms = game.buildings.filter((b) => b.alive && b.team === 0 && b.defId === 'farm').length;
+    // Town hall gives 12 and each farm 8: a couple of spares at most, not a field of useless farms
+    expect(farms).toBeLessThanOrEqual(Math.ceil((limit - 12) / 8) + 2);
   });
 });

@@ -672,6 +672,11 @@ export class RTSGame {
     return u;
   }
 
+  /** Hard supply ceiling: 100, or the citadel's army supply cap for the player in expeditions. */
+  supplyLimit(team: TeamId): number {
+    return team === 0 ? Math.min(100, this.metaBonuses.caps.armySupplyCap) : 100;
+  }
+
   recomputeSupply(team: TeamId): void {
     const t = this.teams[team];
     if (!t) return;
@@ -698,8 +703,7 @@ export class RTSGame {
         }
       }
     }
-    const maxCap = team === 0 ? this.metaBonuses.caps.armySupplyCap : 100;
-    t.foodCap = Math.min(maxCap, cap);
+    t.foodCap = Math.min(this.supplyLimit(team), cap);
     t.foodUsed = used;
     t.tier = maxTier;
   }
@@ -1167,7 +1171,17 @@ export class RTSGame {
     const lumberCost = uDef.isHero && team.heroesTrained === 0 ? 0 : uDef.costLumber;
 
     if (team.foodUsed + uDef.foodCost > team.foodCap) {
-      if (b.team === 0) this.pushAlert('人口已满——建造更多人口建筑', '#f87171');
+      if (b.team === 0) {
+        const limit = this.supplyLimit(0);
+        this.pushAlert(
+          team.foodCap >= limit
+            ? limit < 100
+              ? `已达领地人口上限 ${limit}——升级领地主堡可提高`
+              : '已达人口上限 100'
+            : '人口已满——建造更多人口建筑',
+          '#f87171'
+        );
+      }
       return false;
     }
     if (team.gold < goldCost || team.lumber < lumberCost) {

@@ -155,7 +155,8 @@ export class RTSAI {
     if (workers.length === 0) return;
     // Supply comes first and may go up alongside other construction: with 3-food grunts a
     // 5-food margin is a single unit, so plan the next farm a little earlier
-    const needFood = teamState.foodCap - teamState.foodUsed <= 7 && teamState.foodCap < 72;
+    const needFood =
+      teamState.foodCap - teamState.foodUsed <= 7 && teamState.foodCap < Math.min(72, game.supplyLimit(this.team));
     const foodInProgress = myBuildings.some((b) => !b.completed && b.defId === faction.foodBuildingId);
     const anyBuildingInProgress = myBuildings.some((b) => !b.completed);
     if (anyBuildingInProgress && !(needFood && !foodInProgress)) return;
