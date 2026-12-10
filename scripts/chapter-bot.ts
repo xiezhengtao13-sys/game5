@@ -12,16 +12,17 @@ const warCampLv = Number(process.argv[6] ?? 0);
 const citadel = createInitialCitadelState();
 citadel.buildings.keep.level = keepLv;
 if (warCampLv > 0) citadel.buildings.war_camp = { built: true, level: warCampLv };
+const pf = (process.env.FACTION ?? 'human') as 'human' | 'orc';
 const bonuses = computeExpeditionBonuses(citadel);
 const lower = { easy: 'easy', normal: 'easy', hard: 'normal' } as const;
 const diff = relaxed ? lower[map.defaultDifficulty] : map.defaultDifficulty;
 const res: string[] = [];
 for (let k = 0; k < N; k++) {
-  const game = new RTSGame({ map, mode: 'expedition', playerFaction: 'human', enemyFaction: map.enemyFaction, difficulty: diff,
-    protagonistClass: 'paladin', metaBonuses: bonuses });
+  const game = new RTSGame({ map, mode: 'expedition', playerFaction: pf, enemyFaction: map.enemyFaction, difficulty: diff,
+    protagonistClass: pf === 'orc' ? 'blademaster' : 'paladin', metaBonuses: bonuses });
   const ai0 = new RTSAI(0, 'normal');
   for (let i = 0; i < 20 * 60 * 25 && !game.matchEnded; i++) { game.step(0.05); ai0.update(game, 0.05); }
   const s0 = game.teams[0].stats, s1 = game.teams[1].stats;
   res.push(`${game.matchEnded ? (game.victory ? 'WIN' : 'LOSS(' + game.defeatReason + ')') : 'DRAW'} ${(game.elapsedTime / 60).toFixed(1)}m g${s0.goldGathered}/${s1.goldGathered} kills${s0.enemiesKilled}/${s1.enemiesKilled}`);
 }
-console.log(map.id, diff, relaxed ? 'relaxed' : 'standard', `keep${keepLv} camp${warCampLv} supply${bonuses.caps.armySupplyCap}`, '\n  ' + res.join('\n  '));
+console.log(map.id, pf, diff, relaxed ? 'relaxed' : 'standard', `keep${keepLv} camp${warCampLv} supply${bonuses.caps.armySupplyCap}`, '\n  ' + res.join('\n  '));
