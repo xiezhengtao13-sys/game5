@@ -1700,6 +1700,12 @@ export class RTSBattleController {
     const hasBarracks = this.game.buildings.some((b) => b.alive && b.team === 0 && b.completed && b.defId === fm.barracksId);
     const raw = [
       { id: 'base', title: `建造${barracksName}`, detail: `工人按 B 打开建造：先建${farmName}（人口），再建${barracksName}（士兵）`, met: hasBarracks },
+      {
+        id: 'hero',
+        title: '召唤英雄',
+        detail: `建造${BUILDINGS[fm.altarId]?.name ?? '祭坛'}，召唤一位英雄领军`,
+        met: team.heroesTrained > 0 || mine.some((u) => u.isHero),
+      },
       { id: 'eco', title: '壮大经济', detail: '选中主城训练工人，派他们去采金、伐木', progress: `${Math.min(workers, 8)}/8`, met: workers >= 8 },
       { id: 'army', title: '组建军队', detail: '建造兵营，训练一支 6 人的队伍', progress: `${Math.min(army, 6)}/6`, met: army >= 6 },
       ...(hasCreeps
