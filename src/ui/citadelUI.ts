@@ -1260,12 +1260,16 @@ export class CitadelHubController {
     const boss = [...(m.storyZones ?? []), ...(m.creepCamps ?? [])].flatMap((c) => c.units).find((u) => u.includes('boss'));
     const foeId = boss ?? FACTION_META[m.enemyFaction ?? 'orc'].heroIds[(m.expeditionIndex ?? 1) >= 4 ? 1 : 0];
     const foe = UNITS[foeId];
-    const hint =
-      m.expeditionIndex === 2 && !this.save.completedExpeditions[EXPEDITION_MAPS[0].id]
-        ? '💡 建议先完成序章'
-        : this.save.completedExpeditions[EXPEDITION_MAPS[0].id] && !rec && !ready && !m.isStoryTutorial
-          ? '💡 战力偏低 · 先强化领地与英雄'
-          : '';
+    // Later chapters assume a grown citadel: name the keep (supply + tier 3) when it is the gap
+    const keepLv = this.save.buildings.keep?.level ?? 1;
+    const wantKeep = (m.expeditionIndex ?? 1) >= 5 ? 3 : (m.expeditionIndex ?? 1) >= 3 ? 2 : 1;
+    const caps = computeMetaCaps(this.save);
+    const prologueDone = !!this.save.completedExpeditions[EXPEDITION_MAPS[0].id];
+    let hint = '';
+    if (m.expeditionIndex === 2 && !prologueDone) hint = '💡 建议先完成序章';
+    else if (prologueDone && !rec && !m.isStoryTutorial && keepLv < wantKeep)
+      hint = `<button class="exp-hint-btn" data-goto-plot="keep" title="前往领地升级领主堡">🏰 升级领主堡 · 🍗 ${caps.armySupplyCap}→${Math.min(100, caps.armySupplyCap + 14)}${caps.techTierCap < 3 ? ' · 解锁三本' : ''} ›</button>`;
+    else if (prologueDone && !rec && !ready && !m.isStoryTutorial) hint = '💡 战力偏低 · 先强化领地与英雄';
     return `
       <div class="camp-wrap">
         <div class="camp-map">

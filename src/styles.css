@@ -1458,6 +1458,36 @@ kbd {
   border: 1px solid rgba(251, 191, 36, 0.22);
 }
 
+.exp-hint:has(.exp-hint-btn) {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.exp-hint-btn {
+  width: 100%;
+  text-align: left;
+  padding: 5px 9px;
+  border-radius: 6px;
+  font: inherit;
+  font-weight: 700;
+  color: #fde68a;
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.16), rgba(251, 191, 36, 0.05));
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  cursor: pointer;
+  animation: hint-glow 2.4s ease-in-out infinite;
+}
+
+.exp-hint-btn:hover {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.22);
+}
+
+@keyframes hint-glow {
+  0%, 100% { box-shadow: 0 0 0 rgba(251, 191, 36, 0); }
+  50% { box-shadow: 0 0 10px rgba(251, 191, 36, 0.35); }
+}
+
 .seg-toggle {
   display: inline-flex;
   padding: 2px;
