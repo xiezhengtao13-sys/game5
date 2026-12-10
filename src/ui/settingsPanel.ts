@@ -21,6 +21,7 @@ export function settingsPanelHtml(st: GameSettings): string {
       </span>
     </div>
     <label class="menu-check"><input type="checkbox" data-check="edgeScroll" ${st.edgeScroll ? 'checked' : ''}> 鼠标移到屏幕边缘时滚动镜头</label>
+    <label class="menu-check"><input type="checkbox" data-check="heroAutoCast" ${st.heroAutoCast ? 'checked' : ''}> 英雄自动施放普通技能（终极技仍需手动）</label>
     <label class="menu-check"><input type="checkbox" data-check="showTips" ${st.showTips ? 'checked' : ''}> 显示新手顾问提示</label>
     <button class="menu-btn small" data-reset-tips>↺ 重新显示所有提示（已看过 ${st.seenTips.length} 条）</button>`;
 }

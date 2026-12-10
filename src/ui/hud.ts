@@ -4,7 +4,7 @@ import { ABILITIES, BUILDINGS, FACTION_META, UNITS, UPGRADES } from '../data/fac
 import { PROTAGONIST_CLASSES, RARITY_COLORS, RARITY_LABELS, getEffectiveGearBonuses } from '../data/citadel';
 import { canLearnAbility, computeUnitEffectiveStats, getUnitDef } from '../engine/combat';
 import { TILE_SIZE } from '../engine/fog';
-import type { RTSGame } from '../engine/game';
+import { HERO_AUTOCAST_SPELLS, type RTSGame } from '../engine/game';
 import { RTSRenderer3D, type Camera3DState } from '../render/renderer3d';
 import { Portrait3DViewer } from '../render/turntable3d';
 import { portraitIcon, prewarmPortraits } from '../render/iconSnapshots';
@@ -44,8 +44,14 @@ interface CommandButtonSpec {
   unaffordable?: boolean;
   /** Matched against the visual guide to pulse the button the player should press next. */
   guideKey?: string;
+  /** Cast automatically by the hero (auto-cast setting) — shown as a small corner mark. */
+  auto?: boolean;
   onClick: () => void;
 }
+
+/** Small circular-arrow mark for auto-cast spells (a font glyph read as a letter on some systems). */
+const AUTO_ICON =
+  '<svg viewBox="0 0 16 16" width="11" height="11" aria-label="自动施放"><path d="M13 8a5 5 0 1 1-1.6-3.7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M13.2 1.8v3.6H9.6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 export class RTSBattleController {
   private container: HTMLElement;
@@ -1156,6 +1162,7 @@ export class RTSBattleController {
     if (this.introZoomSlow > 0) this.introZoomSlow -= rawDt;
     this.cam.zoom += (this.zoomTarget - this.cam.zoom) * Math.min(1, rawDt * zoomRate);
     this.updateCameraPan(rawDt);
+    this.game.heroAutoCast = this.callbacks.settings.heroAutoCast;
     this.game.step(rawDt);
 
     let buildGhost = null;
@@ -2258,6 +2265,7 @@ export class RTSBattleController {
             });
           }
 
+          const autoOn = this.callbacks.settings.heroAutoCast && lead.team === 0;
           for (const abId of leadDef.abilities) {
             const ab = ABILITIES[abId];
             const lv = lead.abilityLevels[abId] ?? 0;
@@ -2275,9 +2283,10 @@ export class RTSBattleController {
               disabled,
               learnable: canDirectLearn,
               guideKey: canDirectLearn ? 'learn' : undefined,
+              auto: autoOn && lv > 0 && HERO_AUTOCAST_SPELLS.has(abId),
               active: this.mode.kind === 'targetAbility' && this.mode.abilityId === abId,
               tooltipTitle: `${ab.name} [${ab.hotkey}] ${lv > 0 ? `Lv.${lv}` : ''}`,
-              tooltipBody: `${ab.description}${manaCost > 0 ? ` · 消耗 ${manaCost} 法力` : ''}`,
+              tooltipBody: `${ab.description}${manaCost > 0 ? ` · 消耗 ${manaCost} 法力` : ''}${autoOn && HERO_AUTOCAST_SPELLS.has(abId) ? ' · 🔁 战斗中自动施放（可在设置中关闭）' : ''}`,
               onClick: () => {
                 if (canDirectLearn) {
                   this.game.issueLearnAbility(lead.id, abId);
@@ -2411,6 +2420,7 @@ export class RTSBattleController {
         cells.push(`
           <button class="cmd-btn ${hasPi ? 'cmd-pi' : ''} ${c.active ? 'active' : ''} ${c.learnable ? 'learnable' : ''} ${guideCmd && c.guideKey === guideCmd && !c.disabled ? 'guide-pulse' : ''}" data-cmd-idx="${i}" ${c.disabled ? 'disabled' : ''}>
             ${c.hotkey ? `<span class="cmd-hotkey">${c.hotkey}</span>` : ''}
+            ${c.auto ? `<span class="cmd-auto">${AUTO_ICON}</span>` : ''}
             <span class="cmd-icon">${c.icon}</span>
             ${hasPi ? '' : `<span class="cmd-label">${c.label}</span>`}
             ${c.costText ? `<span class="cmd-cost ${c.unaffordable ? 'short' : ''}">${c.costText}</span>` : ''}

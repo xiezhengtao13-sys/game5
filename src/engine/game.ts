@@ -82,6 +82,9 @@ export interface RTSGameOptions {
   onSfx?: SfxCallback;
 }
 
+/** Basic hero spells the auto-cast helper knows how to use well. */
+export const HERO_AUTOCAST_SPELLS = new Set(['holy_light', 'divine_shield', 'blizzard', 'summon_elemental', 'feral_spirit', 'mirror_image', 'chain_lightning']);
+
 export class RTSGame {
   readonly map: MapDef;
   readonly mode: GameMode;
@@ -119,6 +122,9 @@ export class RTSGame {
   /** Once the enemy is down to its last few buildings they are revealed, so the final hunt doesn't drag on */
   enemyRemnants: BuildingEntity[] = [];
   private enemyPeakBuildings = 0;
+  /** Player heroes cast their basic (non-ultimate) spells on their own when it clearly helps */
+  heroAutoCast = false;
+  private nextHeroCastCheck = new Map<string, number>();
   /** Army supply of both sides sampled every few seconds, for the match-end strength chart */
   armyHistory: { t: number; you: number; foe: number }[] = [];
   private nextArmySample = 0;
@@ -2162,6 +2168,7 @@ export class RTSGame {
       if (def.isCaster && u.team !== 2) {
         this.tryAutoCast(u, def);
       }
+      if (u.isHero && u.team === 0 && this.heroAutoCast && !u.isIllusion) this.tryHeroAutoCast(u);
 
       // Neutral Creep & Campaign Garrison Zone Leashing (keeps tutorial enemies strictly inside their territory!)
       if (u.guardX !== undefined && u.guardY !== undefined) {
@@ -2184,6 +2191,73 @@ export class RTSGame {
 
       // Execute current order
       this.stepUnitOrder(u, def, stats, dt);
+    }
+  }
+
+  /**
+   * Helper for new players: a hero in a fight uses its basic spells (heal the wounded, shield at
+   * low health, blizzard a clump, summon...). Ultimates stay manual; spells are only cast when
+   * already in range, so the player's own order is never replaced.
+   */
+  private tryHeroAutoCast(h: UnitEntity): void {
+    const next = this.nextHeroCastCheck.get(h.id) ?? 0;
+    if (this.elapsedTime < next) return;
+    this.nextHeroCastCheck.set(h.id, this.elapsedTime + 0.4);
+    const abilities = UNITS[h.defId]?.abilities;
+    if (!abilities) return;
+    const foes = this.units.filter(
+      (e) => e.alive && e.team !== h.team && e.team !== 3 && Math.hypot(e.x - h.x, e.y - h.y) < 330 && !getUnitDef(e.defId).isWorker
+    );
+    if (foes.length === 0) return;
+    const retreating = h.order.type === 'move';
+    // The life-saver goes first: shield before trying to heal through the damage
+    const ordered = [...abilities].sort((a, b) => Number(b === 'divine_shield') - Number(a === 'divine_shield'));
+    for (const abId of ordered) {
+      const ab = ABILITIES[abId];
+      const lv = h.abilityLevels[abId] ?? 0;
+      if (!ab || lv <= 0 || ab.isUltimate || !HERO_AUTOCAST_SPELLS.has(abId)) continue;
+      if ((h.abilityCooldowns[abId] ?? 0) > 0 || h.mana < (ab.manaCost[lv - 1] ?? 0)) continue;
+      if (retreating && abId !== 'divine_shield') continue;
+      const inRange = (x: number, y: number) => Math.hypot(x - h.x, y - h.y) <= ab.range + 10;
+      switch (abId) {
+        case 'holy_light': {
+          const hurt = this.units
+            .filter((a) => a.alive && a.team === h.team && !a.isIllusion && a.hp < a.maxHp * 0.6 && inRange(a.x, a.y))
+            .sort((a, b) => Number(!!b.isHero) - Number(!!a.isHero) || a.hp / a.maxHp - b.hp / b.maxHp)[0];
+          if (hurt && this.executeAbilityNow(h, abId, lv, hurt.x, hurt.y, hurt.id)) return;
+          break;
+        }
+        case 'divine_shield':
+          if (h.hp < h.maxHp * 0.35 && this.executeAbilityNow(h, abId, lv)) return;
+          break;
+        case 'blizzard': {
+          const r = ab.radius ?? 110;
+          let best: UnitEntity | null = null;
+          let bestN = 0;
+          for (const f of foes) {
+            if (!inRange(f.x, f.y)) continue;
+            const n = foes.filter((o) => Math.hypot(o.x - f.x, o.y - f.y) <= r).length;
+            if (n > bestN) {
+              bestN = n;
+              best = f;
+            }
+          }
+          if (best && bestN >= 3 && this.executeAbilityNow(h, abId, lv, best.x, best.y)) return;
+          break;
+        }
+        case 'summon_elemental':
+        case 'feral_spirit':
+        case 'mirror_image':
+          if (foes.length >= 2 && this.executeAbilityNow(h, abId, lv)) return;
+          break;
+        case 'chain_lightning': {
+          const t = foes.filter((f) => inRange(f.x, f.y)).sort((a, b) => Math.hypot(a.x - h.x, a.y - h.y) - Math.hypot(b.x - h.x, b.y - h.y))[0];
+          if (t && foes.length >= 2 && this.executeAbilityNow(h, abId, lv, t.x, t.y, t.id)) return;
+          break;
+        }
+        default:
+          break;
+      }
     }
   }
 

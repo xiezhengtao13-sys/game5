@@ -11,6 +11,8 @@ export interface GameSettings {
   seenTips: string[];
   /** Graphics tier; 'auto' starts high and steps down if the frame rate stays low. */
   graphics: 'auto' | 'high' | 'low';
+  /** Heroes cast their basic spells on their own in a fight (ultimates stay manual). */
+  heroAutoCast: boolean;
 }
 
 const KEY = 'crownfall.settings.v1';
@@ -23,6 +25,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   showTips: true,
   seenTips: [],
   graphics: 'auto',
+  heroAutoCast: true,
 };
 
 export function loadSettings(): GameSettings {
