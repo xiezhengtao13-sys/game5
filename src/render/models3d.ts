@@ -35,6 +35,8 @@ export interface UnitRig3D {
   carryWood?: THREE.Mesh;
   shieldBubble?: THREE.Mesh;
   bladestormRing?: THREE.Group;
+  /** Soft contact shadow under ground units (the battle renderer draws these instanced instead). */
+  blob?: THREE.Mesh;
   isFlying: boolean;
   isHero: boolean;
   baseScale: number;
@@ -415,7 +417,7 @@ function rockChunk(r: number, mat: THREE.Material, x: number, y: number, z: numb
 // unit type/team, and hand out cheap clones that share geometry.
 
 const RIG_PIVOTS = ['body', 'head', 'armL', 'armR', 'legL', 'legR', 'legBL', 'legBR', 'cape', 'wingL', 'wingR', 'orb'] as const;
-const RIG_TOGGLES = ['slashArc', 'selectionRing', 'heroHalo', 'carryGold', 'carryWood', 'shieldBubble', 'bladestormRing'] as const;
+const RIG_TOGGLES = ['slashArc', 'selectionRing', 'heroHalo', 'carryGold', 'carryWood', 'shieldBubble', 'bladestormRing', 'blob'] as const;
 type RigPartKey = (typeof RIG_PIVOTS)[number] | (typeof RIG_TOGGLES)[number];
 
 const rigTemplates = new Map<string, UnitRig3D>();
@@ -485,6 +487,7 @@ function skinRig(rig: UnitRig3D): void {
   const rootInv = new THREE.Matrix4().copy(rig.root.matrixWorld).invert();
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const merged: THREE.Mesh[] = [];
+  const hidden: THREE.Mesh[] = [];
   const visit = (o: THREE.Object3D, bone: number) => {
     for (const child of o.children) {
       if (toggles.has(child) || !child.visible) continue;
@@ -492,7 +495,6 @@ function skinRig(rig: UnitRig3D): void {
       const mesh = child as THREE.Mesh;
       const mat = mesh.material as THREE.Material;
       if (
-        own === undefined &&
         mesh.isMesh &&
         !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
         !(mesh as unknown as THREE.InstancedMesh).isInstancedMesh &&
@@ -508,7 +510,7 @@ function skinRig(rig: UnitRig3D): void {
         const idx = new Uint16Array(n * 4);
         const w = new Float32Array(n * 4);
         for (let i = 0; i < n; i++) {
-          idx[i * 4] = bone;
+          idx[i * 4] = own ?? bone;
           w[i * 4] = 1;
         }
         g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
@@ -516,15 +518,17 @@ function skinRig(rig: UnitRig3D): void {
         let list = buckets.get(target);
         if (!list) buckets.set(target, (list = []));
         list.push(g);
-        merged.push(mesh);
+        // A pivot that is itself a leaf mesh (a cape) stays in place as its own bone, just no longer drawn
+        (own !== undefined ? hidden : merged).push(mesh);
         continue;
       }
       visit(child, own ?? bone);
     }
   };
   visit(rig.root, 0);
-  if (merged.length < 2) return;
+  if (merged.length + hidden.length < 2) return;
   for (const m of merged) m.parent?.remove(m);
+  for (const m of hidden) m.visible = false;
   // Pivots are plain groups, which skinning treats like bones (it only reads their world matrices)
   const skeleton = new THREE.Skeleton(bones as THREE.Bone[]);
   const sphere = new THREE.Sphere();
@@ -636,6 +640,7 @@ export function createUnitRig3D(u: UnitEntity): UnitRig3D {
       blob.position.y = 0.6;
       blob.renderOrder = -1;
       template.root.add(blob);
+      template.blob = blob;
     }
     for (const k of [...RIG_PIVOTS, ...RIG_TOGGLES] as RigPartKey[]) {
       const o = template[k] as THREE.Object3D | undefined;

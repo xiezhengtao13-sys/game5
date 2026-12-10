@@ -88,6 +88,11 @@ export class RTSRenderer3D {
   private frameDt = 0;
   private areaMeshes = new Map<string, THREE.Group>();
   private envPropsGroup = new THREE.Group();
+  /** Contact shadows of every ground unit, one instance each (see placeBlob). */
+  private blobs: THREE.InstancedMesh | null = null;
+  private blobMat = new THREE.Matrix4();
+  private blobPos = new THREE.Vector3();
+  private blobQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-Math.PI / 2, 0, 0));
   /** Drifting pollen / dust motes around the view: cheap ambient life. */
   private motes: THREE.Points;
   private moteSeeds: Float32Array;
@@ -959,6 +964,7 @@ export class RTSRenderer3D {
     const t = game.elapsedTime;
 
     const glbVer = glbRegistry.getVersion();
+    let nBlobs = 0;
     for (const u of game.units) {
       if (!u.alive) continue;
       aliveIds.add(u.id);
@@ -977,6 +983,7 @@ export class RTSRenderer3D {
       if (hiddenEnemy) continue;
 
       rig.root.position.set(u.x, this.groundY(u.x, u.y), u.y);
+      if (rig.blob) this.placeBlob(nBlobs++, rig.root.position, rig.blob);
       // In Three.js our character faces +Z, while simulation facing 0 is +X -> yaw = Math.PI/2 - facing
       rig.body.rotation.y = Math.PI / 2 - u.facing;
       // Flinch back for a moment when struck
@@ -1109,6 +1116,11 @@ export class RTSRenderer3D {
       }
     }
 
+    if (this.blobs) {
+      this.blobs.count = nBlobs;
+      this.blobs.instanceMatrix.needsUpdate = true;
+    }
+
     for (const [id, rig] of this.unitRigs.entries()) {
       if (!aliveIds.has(id)) {
         const dead = game.units.find((u) => u.id === id);
@@ -1124,6 +1136,33 @@ export class RTSRenderer3D {
         this.footprints?.forget(id);
       }
     }
+  }
+
+  /**
+   * Every ground unit's soft contact shadow, drawn as one instanced mesh: the per-rig blob is kept only
+   * as the template for its size (and hidden).
+   */
+  private placeBlob(i: number, pos: THREE.Vector3, blob: THREE.Mesh): void {
+    blob.visible = false;
+    if (!this.blobs || i >= this.blobs.instanceMatrix.count) {
+      const cap = Math.max(256, (this.blobs?.instanceMatrix.count ?? 0) * 2);
+      const prev = this.blobs;
+      const mesh = new THREE.InstancedMesh(blob.geometry, blob.material, cap);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      if (prev) {
+        mesh.instanceMatrix.array.set(prev.instanceMatrix.array);
+        this.scene.remove(prev);
+        prev.dispose();
+      }
+      // Instances move every frame, so the cached bounds would be stale
+      mesh.frustumCulled = false;
+      mesh.renderOrder = -1;
+      this.scene.add(mesh);
+      this.blobs = mesh;
+    }
+    this.blobPos.set(pos.x, pos.y + blob.position.y, pos.z);
+    this.blobMat.compose(this.blobPos, this.blobQuat, blob.scale);
+    this.blobs.setMatrixAt(i, this.blobMat);
   }
 
   /** Take a unit or building model out of the scene and free its per-instance GPU data. */
