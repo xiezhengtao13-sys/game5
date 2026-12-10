@@ -1,15 +1,22 @@
 // Dev tool: plays AI-vs-AI games and dumps the first unit per game that walks on the spot for 25s
 // (position, order, path, nearby walls and units). Usage: npx vite-node scripts/stuck-hunt.ts <mapId> [runs] [human|orc] [human|orc]
-import { SKIRMISH_MAPS } from '../src/data/maps';
+import { EXPEDITION_MAPS, SKIRMISH_MAPS } from '../src/data/maps';
+import { computeExpeditionBonuses, createInitialCitadelState } from '../src/data/citadel';
 import { RTSGame } from '../src/engine/game';
 import { RTSAI } from '../src/engine/ai';
-const map = SKIRMISH_MAPS.find((m) => m.id === (process.argv[2] ?? 'maple_woods'))!;
+const id = process.argv[2] ?? 'maple_woods';
+const map = [...SKIRMISH_MAPS, ...EXPEDITION_MAPS].find((m) => m.id === id)!;
+const expedition = map.mode === 'expedition';
 const pf = (process.argv[4] ?? 'human') as 'human' | 'orc';
 const ef = (process.argv[5] ?? 'human') as 'human' | 'orc';
 const runs = Number(process.argv[3] ?? 3);
 const T = 32;
 for (let r = 0; r < runs; r++) {
-  const game = new RTSGame({ map, mode: 'skirmish', playerFaction: pf, enemyFaction: ef, difficulty: 'normal' });
+  const citadel = createInitialCitadelState();
+  citadel.buildings.keep.level = 2;
+  const game = expedition
+    ? new RTSGame({ map, mode: 'expedition', playerFaction: 'human', enemyFaction: map.enemyFaction, difficulty: 'easy', protagonistClass: 'paladin', metaBonuses: computeExpeditionBonuses(citadel) })
+    : new RTSGame({ map, mode: 'skirmish', playerFaction: pf, enemyFaction: ef, difficulty: 'normal' });
   const ai0 = new RTSAI(0, 'normal');
   const stuck = new Map<string, { x: number; y: number; t: number }>();
   let done = false;
