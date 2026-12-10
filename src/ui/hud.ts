@@ -46,7 +46,8 @@ interface CommandButtonSpec {
   guideKey?: string;
   /** Cast automatically by the hero (auto-cast setting) — shown as a small corner mark. */
   auto?: boolean;
-  onClick: () => void;
+  /** `shift`: Shift held while clicking / pressing the hotkey (queue five units). */
+  onClick: (shift?: boolean) => void;
 }
 
 /** Small circular-arrow mark for auto-cast spells (a font glyph read as a letter on some systems). */
@@ -647,7 +648,7 @@ export class RTSBattleController {
       const match = this.currentCommands.find((c) => c.hotkey?.toUpperCase() === upper && !c.disabled);
       if (match) {
         e.preventDefault();
-        match.onClick();
+        match.onClick(e.shiftKey);
         this.refreshHUD();
       }
     }
@@ -2363,8 +2364,11 @@ export class RTSBattleController {
             disabled: !!lockedTier,
             guideKey: uDef.isHero ? 'train-hero' : `train:${uId}`,
             tooltipTitle: `招募 ${uDef.name} (${gCost}金 ${lCost}木 · ${uDef.foodCost}人口)`,
-            tooltipBody: `${uDef.role}${lockedTier ? ` <span style="color:#fca5a5">[需主城 ${uDef.requiresTier} 本]</span>` : ''}${unitStatsTooltip(uDef)}`,
-            onClick: () => this.game.issueTrainUnit(selBuilding.id, uId),
+            tooltipBody: `${uDef.role}${lockedTier ? ` <span style="color:#fca5a5">[需主城 ${uDef.requiresTier} 本]</span>` : ''}${unitStatsTooltip(uDef)}${uDef.isHero ? '' : '<div class="tt-hint"><kbd>Shift</kbd>+点击 连续招募 5 个</div>'}`,
+            onClick: (shift) => {
+              const n = shift && !uDef.isHero ? 5 : 1;
+              for (let k = 0; k < n; k++) if (!this.game.issueTrainUnit(selBuilding.id, uId)) break;
+            },
           });
         }
 
@@ -2457,10 +2461,10 @@ export class RTSBattleController {
       this.cmdGridEl.innerHTML = cmdGridHtml;
       this.cmdGridEl.querySelectorAll<HTMLElement>('[data-cmd-idx]').forEach((el) => {
         const idx = Number(el.dataset.cmdIdx);
-        el.addEventListener('click', () => {
+        el.addEventListener('click', (ev) => {
           const spec = this.currentCommands[idx];
           if (!spec) return;
-          spec.onClick();
+          spec.onClick(ev.shiftKey);
           this.refreshHUD();
         });
         el.addEventListener('mouseenter', () => {

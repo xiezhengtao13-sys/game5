@@ -2822,3 +2822,19 @@ body.at-title #app { opacity: 0; pointer-events: none; }
     animation: none;
   }
 }
+
+.tt-hint {
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.2);
+  font-size: 11px;
+  color: #94a3b8;
+}
+.tt-hint kbd {
+  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+}
