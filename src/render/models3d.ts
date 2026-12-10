@@ -189,10 +189,14 @@ class MaterialPalette {
     this.hair = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.85 });
     // Unit armour, wood and stone sample one texture array, so a soldier's textured parts draw in one call
     for (const m of [this.steel, this.gold, this.darkIron, this.wood, this.darkWood, this.stone, this.darkStone]) UNIT_LAYERS.add(m);
+    // Team cloth (and the hero tints) too: its double-sided faces are baked in as mirrored triangles
+    for (const t of [0, 1, 2, 3] as TeamId[]) UNIT_LAYERS.add(this.getTeamCloth(t));
+    for (const tint of ['#1d4ed8', '#312e81', '#b91c1c', '#7f1d1d', '#f8fafc']) UNIT_LAYERS.add(this.getTeamCloth(0, tint));
   }
 
   getTeamCloth(team: TeamId, tint?: string): THREE.MeshStandardMaterial {
-    const key = `${team}_${tint ?? ''}`;
+    // A tint fixes the colour whatever the team, so tinted cloth is shared across teams
+    const key = tint ? `tint_${tint}` : `${team}`;
     if (!this.teamMats.has(key)) {
       const hex = tint ?? (team === 0 ? '#2563eb' : team === 1 ? '#dc2626' : team === 2 ? '#d97706' : '#16a34a');
       this.teamMats.set(
@@ -498,6 +502,8 @@ function skinRig(rig: UnitRig3D): void {
         mesh.children.length === 0
       ) {
         const g = normalizeForMerge(mesh.geometry, new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld));
+        // (writing a double-sided member adds the mirrored faces, so skin attributes come after)
+        const target: THREE.Material = UNIT_LAYERS.write(g, mat) ?? (isPlainPbr(mat) ? UNIT_LAYERS.writePlain(g, plainPbrSource(mat)) : mat);
         const n = g.attributes.position.count;
         const idx = new Uint16Array(n * 4);
         const w = new Float32Array(n * 4);
@@ -507,7 +513,6 @@ function skinRig(rig: UnitRig3D): void {
         }
         g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
         g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(w, 4));
-        const target: THREE.Material = UNIT_LAYERS.write(g, mat) ?? (isPlainPbr(mat) ? UNIT_LAYERS.writePlain(g, plainPbrSource(mat)) : mat);
         let list = buckets.get(target);
         if (!list) buckets.set(target, (list = []));
         list.push(g);

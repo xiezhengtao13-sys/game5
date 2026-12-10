@@ -288,6 +288,8 @@ class ArchMaterials {
     for (const m of [this.bone, this.iron, this.gold, this.glass, this.fire, this.water, this.arcane, this.earth, this.rope, this.goldOre, this.rock, this.leaf, this.meat, this.steel]) {
       VPBR_SOURCES.set(m, plainPbrSource(m, snowy.has(m) ? 1 : 0));
     }
+    // Team awnings and drapes are double-sided: the set bakes their back faces in
+    for (const t of [0, 1, 2, 3] as TeamId[]) VPBR_SOURCES.set(this.cloth(t), plainPbrSource(this.cloth(t)));
   }
 
   roof(team: TeamId, kind: 'slate' | 'tile' = 'slate'): THREE.MeshStandardMaterial {

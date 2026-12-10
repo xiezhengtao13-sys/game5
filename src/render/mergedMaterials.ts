@@ -44,9 +44,10 @@ export interface VpbrSource {
   eb: number;
   snow: number;
   flat: boolean;
+  double?: boolean;
 }
 
-/** Whether a material is plain enough (one colour, opaque, front faces, no maps) to become vertex attributes. */
+/** Whether a material is plain enough (one colour, opaque, no maps) to become vertex attributes. */
 export function isPlainPbr(m: THREE.Material): m is THREE.MeshStandardMaterial {
   const s = m as THREE.MeshStandardMaterial;
   return (
@@ -66,7 +67,7 @@ export function isPlainPbr(m: THREE.Material): m is THREE.MeshStandardMaterial {
     !s.transparent &&
     s.opacity === 1 &&
     s.alphaTest === 0 &&
-    s.side === THREE.FrontSide &&
+    s.side !== THREE.BackSide &&
     !s.vertexColors &&
     !s.wireframe &&
     !s.userData.fowCustom
@@ -85,6 +86,7 @@ export function plainPbrSource(m: THREE.MeshStandardMaterial, snow = 0): VpbrSou
     eb: m.emissive.b * m.emissiveIntensity,
     snow,
     flat: m.flatShading,
+    double: m.side === THREE.DoubleSide,
   };
 }
 
@@ -108,6 +110,8 @@ interface LayerSource {
   eg: number;
   eb: number;
   snow: number;
+  /** Double-sided member: its faces are written twice, the copy mirrored, so the set can stay front-sided */
+  double?: boolean;
   /** The member's texture repeat and offset, baked into the UVs it writes */
   su: number;
   sv: number;
@@ -116,6 +120,25 @@ interface LayerSource {
 }
 
 const ARR_SIZE = 256;
+
+/** Append every triangle again with reversed winding and flipped normals (what double-sided shading does). */
+function addMirroredFaces(g: THREE.BufferGeometry): void {
+  for (const name of Object.keys(g.attributes)) {
+    const a = g.getAttribute(name) as THREE.BufferAttribute;
+    const n = a.count;
+    const sz = a.itemSize;
+    const src = a.array as Float32Array;
+    const out = new (src.constructor as Float32ArrayConstructor)(n * 2 * sz);
+    out.set(src, 0);
+    const flip = name === 'normal' ? -1 : 1;
+    for (let t = 0; t + 2 < n; t += 3) {
+      for (const [dst, from] of [[0, 0], [1, 2], [2, 1]]) {
+        for (let k = 0; k < sz; k++) out[(n + t + dst) * sz + k] = src[(t + from) * sz + k] * flip;
+      }
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(out, sz, a.normalized));
+  }
+}
 
 const sameTransform = (a: THREE.Texture, b: THREE.Texture): boolean => a.repeat.equals(b.repeat) && a.offset.equals(b.offset) && a.rotation === b.rotation;
 
@@ -132,7 +155,7 @@ export class LayeredSet {
 
   add(m: THREE.MeshStandardMaterial, snow = 0): void {
     if (this.mat || this.sources.has(m)) return;
-    if (m.transparent || m.side !== THREE.FrontSide || m.alphaTest > 0 || m.normalMap || m.emissiveMap || m.roughnessMap || m.metalnessMap) return;
+    if (m.transparent || m.side === THREE.BackSide || m.alphaTest > 0 || m.normalMap || m.emissiveMap || m.roughnessMap || m.metalnessMap) return;
     const tm = m.map ?? m.bumpMap;
     if (!tm) return;
     if (m.map && m.bumpMap && !sameTransform(m.map, m.bumpMap)) return;
@@ -152,6 +175,7 @@ export class LayeredSet {
       eg: m.emissive.g * m.emissiveIntensity,
       eb: m.emissive.b * m.emissiveIntensity,
       snow,
+      double: m.side === THREE.DoubleSide,
       su: tm.repeat.x,
       sv: tm.repeat.y,
       ou: tm.offset.x,
@@ -171,10 +195,11 @@ export class LayeredSet {
   writePlain(g: THREE.BufferGeometry, p: VpbrSource): THREE.MeshStandardMaterial {
     // Non-indexed, so recomputed normals are per face: the faceted look of flat-shaded rock and ore
     if (p.flat) g.computeVertexNormals();
-    return this.writeSource(g, { ...WHITE, r: p.r, g: p.g, b: p.b, rough: p.rough, metal: p.metal, er: p.er, eg: p.eg, eb: p.eb, snow: p.snow });
+    return this.writeSource(g, { ...WHITE, r: p.r, g: p.g, b: p.b, rough: p.rough, metal: p.metal, er: p.er, eg: p.eg, eb: p.eb, snow: p.snow, double: p.double });
   }
 
   private writeSource(g: THREE.BufferGeometry, src: LayerSource): THREE.MeshStandardMaterial {
+    if (src.double) addMirroredFaces(g);
     const n = g.getAttribute('position').count;
     const col = new Float32Array(n * 3);
     const arr = new Float32Array(n * 4);
