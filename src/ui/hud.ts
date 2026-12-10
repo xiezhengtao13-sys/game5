@@ -130,6 +130,8 @@ export class RTSBattleController {
   private questCollapsed = true;
   private remnantCursor = 0;
   private milestonesDone = new Set<string>();
+  /** Suggested goal currently shown in the quest panel; on-map guidance follows it when no tip is up. */
+  private activeGoalId: string | null = null;
   private currentCommands: CommandButtonSpec[] = [];
   private hudPointerDown = false;
   private get edgeScrollEnabled(): boolean {
@@ -1218,7 +1220,9 @@ export class RTSBattleController {
     this.updateHoverAndCursor();
 
     const guideOn = !this.storyIntroOpen && !this.resultShown && (!!this.game.map.isStoryTutorial || this.callbacks.settings.showTips);
-    this.guide = guideOn ? computeGuide(this.game, { mode: this.mode.kind, tipId: this.advisor.current?.id ?? null }) : {};
+    this.guide = guideOn
+      ? computeGuide(this.game, { mode: this.mode.kind, tipId: this.advisor.current?.id ?? null, goalId: this.activeGoalId })
+      : {};
 
     this.renderer.renderFrame(this.game, this.shakenCamera(rawDt, now), this.overlayCtx, this.cam.viewW, this.cam.viewH, {
       leftDragBox,
@@ -1547,6 +1551,7 @@ export class RTSBattleController {
       // Suggested goals for open battles: the next sensible step, ticked off automatically
       const steps = this.milestoneSteps();
       const active = steps.find((m) => !m.done);
+      this.activeGoalId = active?.id ?? null;
       this.questEl.style.display = 'block';
       const visible = this.questCollapsed ? (active ? [active] : []) : steps;
       const html = `
@@ -1578,6 +1583,7 @@ export class RTSBattleController {
         });
       }
     } else if (this.game.enemyRemnants.length > 0) {
+      this.activeGoalId = null;
       // Endgame helper: the enemy's last buildings, with a button that cycles the camera through them
       this.questEl.style.display = 'block';
       const n = this.game.enemyRemnants.length;
@@ -1598,6 +1604,7 @@ export class RTSBattleController {
         });
       }
     } else {
+      this.activeGoalId = null;
       this.questEl.style.display = 'none';
     }
 
@@ -1721,20 +1728,20 @@ export class RTSBattleController {
     const farmName = BUILDINGS[fm.foodBuildingId]?.name ?? '人口建筑';
     const hasBarracks = this.game.buildings.some((b) => b.alive && b.team === 0 && b.completed && b.defId === fm.barracksId);
     const raw = [
-      { id: 'base', title: `建造${barracksName}`, detail: `工人按 B 打开建造：先建${farmName}（人口），再建${barracksName}（士兵）`, met: hasBarracks },
+      { id: 'base', title: `建造${barracksName}`, detail: `选工人按 B：先建${farmName}，再建${barracksName}`, met: hasBarracks },
       {
         id: 'hero',
         title: '召唤英雄',
-        detail: `建造${BUILDINGS[fm.altarId]?.name ?? '祭坛'}，召唤一位英雄领军`,
+        detail: `建${BUILDINGS[fm.altarId]?.name ?? '祭坛'}，召唤英雄领军`,
         met: team.heroesTrained > 0 || mine.some((u) => u.isHero),
       },
-      { id: 'eco', title: '壮大经济', detail: '选中主城训练工人，派他们去采金、伐木', progress: `${Math.min(workers, 8)}/8`, met: workers >= 8 },
-      { id: 'army', title: '组建军队', detail: '建造兵营，训练一支 6 人的队伍', progress: `${Math.min(army, 6)}/6`, met: army >= 6 },
+      { id: 'eco', title: '壮大经济', detail: '主城训练工人，去采金伐木', progress: `${Math.min(workers, 8)}/8`, met: workers >= 8 },
+      { id: 'army', title: '组建军队', detail: `在${barracksName}训练士兵`, progress: `${Math.min(army, 6)}/6`, met: army >= 6 },
       ...(hasCreeps
-        ? [{ id: 'creep', title: '清剿野怪', detail: '带英雄和部队击败中立野怪，获取经验与宝物', progress: `${Math.min(team.stats.creepsKilled, 3)}/3`, met: team.stats.creepsKilled >= 3, target: campTarget }]
+        ? [{ id: 'creep', title: '清剿野怪', detail: '带英雄打野，拿经验和宝物', progress: `${Math.min(team.stats.creepsKilled, 3)}/3`, met: team.stats.creepsKilled >= 3, target: campTarget }]
         : []),
-      { id: 'tier', title: '升级主城', detail: '选中主城升级，解锁新兵种与第二位英雄', met: team.tier >= 2 },
-      { id: 'win', title: '摧毁敌方所有建筑', detail: '集结大军，选中部队右键敌方基地发起进攻', met: false, target: enemyTarget },
+      { id: 'tier', title: '升级主城', detail: '选中主城升级，解锁新兵种', met: team.tier >= 2 },
+      { id: 'win', title: '摧毁敌方所有建筑', detail: '选中部队，右键敌方基地', met: false, target: enemyTarget },
     ] as Array<{ id: string; title: string; detail: string; progress?: string; met: boolean; target?: { x: number; y: number } }>;
     return raw.map((m) => {
       if (m.met && !this.milestonesDone.has(m.id)) {

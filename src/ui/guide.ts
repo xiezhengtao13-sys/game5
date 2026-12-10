@@ -29,6 +29,8 @@ export interface GuideContext {
   mode: string;
   /** Advisor tip currently on screen (skirmish/expedition guidance follows it). */
   tipId: string | null;
+  /** Suggested goal from the quest panel; guides when no tip is on screen. */
+  goalId?: string | null;
 }
 
 const NONE: Guide = {};
@@ -38,7 +40,42 @@ export function computeGuide(g: RTSGame, ctx: GuideContext): Guide {
   if (ctx.mode === 'placeBuilding' || ctx.mode === 'targetAbility' || ctx.mode === 'targetCommand') return NONE;
   const k = new Kit(g, ctx);
   if (g.map.isStoryTutorial) return storyGuide(g, k);
-  return ctx.tipId ? tipGuide(g, k, ctx.tipId) : NONE;
+  const fromTip = ctx.tipId ? tipGuide(g, k, ctx.tipId) : NONE;
+  if (fromTip !== NONE && Object.keys(fromTip).length > 0) return fromTip;
+  return ctx.goalId ? goalGuide(g, k, ctx.goalId) : NONE;
+}
+
+/**
+ * Suggested-goal guidance. Early build steps point all the way (pick a worker, open build...);
+ * later steps only pulse the right button once the relevant building is selected, so the map
+ * is never cluttered with a marker the player has chosen to ignore.
+ */
+function goalGuide(g: RTSGame, k: Kit, goalId: string): Guide {
+  const f = k.faction;
+  const sel = k.selBuilding;
+  const selIs = (defId: string) => !!sel && sel.completed && sel.defId === defId;
+  switch (goalId) {
+    case 'base':
+      if (!k.has(f.foodBuildingId)) return k.build(f.foodBuildingId);
+      if (!k.has(f.barracksId)) return k.build(f.barracksId);
+      return NONE;
+    case 'hero': {
+      if (!k.has(f.altarId)) return k.build(f.altarId);
+      const altar = g.buildings.find((b) => b.alive && b.team === 0 && b.completed && b.defId === f.altarId);
+      return altar ? k.selectThen(altar, 'train-hero') : NONE;
+    }
+    case 'eco':
+      return sel && sel.completed && g.getBuildingDef(sel.defId).isTownHall && sel.queue.length === 0 ? { cmd: `train:${f.workerId}` } : NONE;
+    case 'army': {
+      if (!selIs(f.barracksId) || sel!.queue.length > 1) return NONE;
+      const first = (g.getBuildingDef(sel!.defId).trains ?? []).find((id) => !getUnitDef(id).isWorker && !getUnitDef(id).isHero);
+      return first ? { cmd: `train:${first}` } : NONE;
+    }
+    case 'tier':
+      return sel && sel.completed && g.getBuildingDef(sel.defId).isTownHall && sel.queue.length === 0 ? { cmd: 'upgrade' } : NONE;
+    default:
+      return NONE;
+  }
 }
 
 /** Shared lookups and the two recurring patterns: "select this, then press that". */
@@ -170,10 +207,6 @@ function tipGuide(g: RTSGame, k: Kit, tipId: string): Guide {
   const f = k.faction;
   const myBuilding = (defId: string) => g.buildings.find((b) => b.alive && b.team === 0 && b.completed && b.defId === defId);
   switch (tipId) {
-    case 'welcome':
-      if (!k.has(f.foodBuildingId)) return k.build(f.foodBuildingId);
-      if (!k.has(f.barracksId)) return k.build(f.barracksId);
-      return NONE;
     case 'supply_soon':
       return k.build(f.foodBuildingId);
     case 'train_workers':

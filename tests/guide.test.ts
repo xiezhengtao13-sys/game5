@@ -48,16 +48,16 @@ describe('Visual guidance', () => {
     expect(computeGuide(game, { mode: 'targetAbility', tipId: null })).toEqual({});
   });
 
-  it('skirmish follows the advisor tip: pick a worker, open build, pick the farm', () => {
+  it('skirmish follows the suggested goal: pick a worker, open build, pick the farm', () => {
     const game = new RTSGame({ map: SKIRMISH_MAPS[0], mode: 'skirmish', playerFaction: 'human', enemyFaction: 'orc', difficulty: 'easy' });
     expect(computeGuide(game, { mode: 'normal', tipId: null })).toEqual({});
 
     game.selectedUnitIds = new Set();
-    expect(computeGuide(game, { mode: 'normal', tipId: 'welcome' })).toMatchObject({ input: 'lmb', verb: '选工人' });
+    expect(computeGuide(game, { mode: 'normal', tipId: null, goalId: 'base' })).toMatchObject({ input: 'lmb', verb: '选工人' });
 
     const worker = game.units.find((u) => u.team === 0 && u.defId === 'peasant')!;
     game.selectedUnitIds = new Set([worker.id]);
-    expect(computeGuide(game, { mode: 'normal', tipId: 'welcome' }).cmd).toBe('build');
-    expect(computeGuide(game, { mode: 'buildMenu', tipId: 'welcome' }).cmd).toBe('build:farm');
+    expect(computeGuide(game, { mode: 'normal', tipId: null, goalId: 'base' }).cmd).toBe('build');
+    expect(computeGuide(game, { mode: 'buildMenu', tipId: null, goalId: 'base' }).cmd).toBe('build:farm');
   });
 });

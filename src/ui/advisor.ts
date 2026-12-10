@@ -95,21 +95,6 @@ const RULES: TipRule[] = [
     },
   },
   {
-    id: 'welcome',
-    icon: '👋',
-    title: '第一步',
-    modes: MATCH,
-    check: (g, f) => {
-      if (f.t < 1.5) return null;
-      const farm = BUILDINGS[f.faction.foodBuildingId]?.name ?? '人口建筑';
-      const barracks = BUILDINGS[f.faction.barracksId]?.name ?? '兵营';
-      return {
-        text: `先建<b>${farm}</b>（人口）和<b>${barracks}</b>（士兵）。`,
-        focus: f.hall ? { x: f.hall.x, y: f.hall.y } : undefined,
-      };
-    },
-  },
-  {
     id: 'skill_point',
     icon: '✨',
     title: '学习技能',
