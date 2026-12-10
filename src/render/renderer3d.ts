@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyStudioEnvironment } from './envMap';
 import { ITEMS } from '../data/creeps';
 import { BUILDINGS } from '../data/factions';
 import { getUnitDef } from '../engine/combat';
@@ -427,12 +428,12 @@ export class RTSRenderer3D {
   /** Per-map lighting mood: sky/fog tint, sun and bounce colours, exposure. */
   private applyAtmosphere(kind: NonNullable<RTSGame['map']['atmosphere']>): void {
     const presets = {
-      day: { sky: 0x9fb4c4, hemiSky: 0xd6e6f5, hemiGround: 0x4a4a2e, hemiI: 0.95, sun: 0xffecc8, sunI: 1.85, exp: 1.08, fogNear: 1500 },
-      dawn: { sky: 0xd8b9a2, hemiSky: 0xffe2cc, hemiGround: 0x4d3c30, hemiI: 0.9, sun: 0xffc596, sunI: 1.8, exp: 1.06, fogNear: 1400 },
-      golden: { sky: 0xd2b88f, hemiSky: 0xffe8bf, hemiGround: 0x52432a, hemiI: 0.9, sun: 0xffc76e, sunI: 1.95, exp: 1.05, fogNear: 1400 },
-      dusk: { sky: 0x9e7f86, hemiSky: 0xf2c0aa, hemiGround: 0x3d2b2b, hemiI: 0.82, sun: 0xff9f66, sunI: 1.75, exp: 1.02, fogNear: 1300 },
-      holy: { sky: 0xbcd6ee, hemiSky: 0xf0f7ff, hemiGround: 0x55583a, hemiI: 1.05, sun: 0xfff5e2, sunI: 1.95, exp: 1.12, fogNear: 1600 },
-      storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000 },
+      day: { sky: 0x9fb4c4, hemiSky: 0xd6e6f5, hemiGround: 0x4a4a2e, hemiI: 0.95, sun: 0xffecc8, sunI: 1.85, exp: 1.08, fogNear: 1500, env: 0.2 },
+      dawn: { sky: 0xd8b9a2, hemiSky: 0xffe2cc, hemiGround: 0x4d3c30, hemiI: 0.9, sun: 0xffc596, sunI: 1.8, exp: 1.06, fogNear: 1400, env: 0.18 },
+      golden: { sky: 0xd2b88f, hemiSky: 0xffe8bf, hemiGround: 0x52432a, hemiI: 0.9, sun: 0xffc76e, sunI: 1.95, exp: 1.05, fogNear: 1400, env: 0.18 },
+      dusk: { sky: 0x9e7f86, hemiSky: 0xf2c0aa, hemiGround: 0x3d2b2b, hemiI: 0.82, sun: 0xff9f66, sunI: 1.75, exp: 1.02, fogNear: 1300, env: 0.14 },
+      holy: { sky: 0xbcd6ee, hemiSky: 0xf0f7ff, hemiGround: 0x55583a, hemiI: 1.05, sun: 0xfff5e2, sunI: 1.95, exp: 1.12, fogNear: 1600, env: 0.24 },
+      storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000, env: 0.1 },
     } as const;
     const p = presets[kind] ?? presets.day;
     (this.scene.background as THREE.Color).setHex(p.sky);
@@ -445,6 +446,8 @@ export class RTSRenderer3D {
     this.sunLight.color.setHex(p.sun);
     this.sunLight.intensity = p.sunI;
     this.webgl.toneMappingExposure = p.exp;
+    // Faint reflections so armour and gold trim catch light; kept low to preserve each map's mood
+    applyStudioEnvironment(this.webgl, this.scene, p.env);
     this.baseHemiI = p.hemiI;
     this.moodMotes = kind !== 'storm';
     this.motes.visible = this.quality > 0 && this.moodMotes;
