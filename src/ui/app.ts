@@ -4,7 +4,7 @@ import { RTSGame } from '../engine/game';
 import { applyMatchResultToCitadel, loadCitadelSave, saveCitadelState } from '../save/storage';
 import { loadSettings, saveSettings, type GameSettings } from '../save/settings';
 import type { CitadelSaveState } from '../types';
-import { CitadelHubController, type LaunchBattleConfig } from './citadelUI';
+import { CitadelHubController, rememberSkirmish, type LaunchBattleConfig } from './citadelUI';
 import { RTSBattleController } from './hud';
 import { drawMapPreview } from '../render/mapPreview';
 import { crestSvg } from './crest';
@@ -120,6 +120,7 @@ export class CrownfallApp {
    * the map and a tip instead of a frozen screen, then fade into the battle.
    */
   private startBattle(cfg: LaunchBattleConfig): void {
+    rememberSkirmish(cfg);
     if (this.launching) return;
     this.launching = true;
     const veil = this.showVeil(cfg);

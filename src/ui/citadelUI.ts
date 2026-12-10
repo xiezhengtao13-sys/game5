@@ -93,6 +93,13 @@ function effectRows(cur: string | null, next: string | null): string {
   return `<div class="fx-rows">${rows.join('')}</div>`;
 }
 
+/** Last skirmish launched this session, so the setup screen reopens on the same choice. */
+let lastSkirmish: { mapId: string; difficulty: Difficulty; enemy: FactionId } | null = null;
+
+export function rememberSkirmish(cfg: LaunchBattleConfig): void {
+  if (cfg.mode === 'skirmish') lastSkirmish = { mapId: cfg.map.id, difficulty: cfg.difficulty, enemy: cfg.enemyFaction };
+}
+
 export class CitadelHubController {
   private container: HTMLElement;
   private save: CitadelSaveState;
@@ -163,6 +170,12 @@ export class CitadelHubController {
     this.skirmishEnemyFaction = save.selectedFaction === 'human' ? 'orc' : 'human';
     // First-timers start on Easy until they win a skirmish
     this.skirmishDiff = save.skirmishWins > 0 ? 'normal' : 'easy';
+    // Coming back from a skirmish: keep the map and difficulty last played (incl. one-click retries)
+    if (lastSkirmish) {
+      if (SKIRMISH_MAPS.some((m) => m.id === lastSkirmish!.mapId)) this.skirmishMapId = lastSkirmish.mapId;
+      this.skirmishDiff = lastSkirmish.difficulty;
+      this.skirmishEnemyFaction = lastSkirmish.enemy;
+    }
     this.expeditionRelaxed = !save.completedExpeditions[EXPEDITION_MAPS[1].id];
     try {
       this.backdrop = new HubBackdrop();
