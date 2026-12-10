@@ -26,6 +26,7 @@ import { portraitIcon } from '../render/iconSnapshots';
 import { HubBackdrop } from '../render/hubBackdrop';
 import { Citadel3DView } from '../render/citadel3d';
 import { drawMapPreview } from '../render/mapPreview';
+import { crestSvg } from './crest';
 import { CAMP_H, CAMP_NODES, CAMP_W, campaignFogHtml, campaignMapSvg } from './campaignMap';
 import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
@@ -288,7 +289,7 @@ export class CitadelHubController {
       <div class="citadel-shell${this.entered ? '' : ' entering'}">
         <div class="citadel-topbar">
           <div class="brand-group">
-            <div class="brand-emblem">👑</div>
+            <div class="brand-emblem">${crestSvg('brand-crest', 'bc')}</div>
             <div>
               <div class="brand-title">王权纪元：圣域争霸</div>
               <div class="brand-sub">Crownfall RTS</div>
