@@ -464,6 +464,12 @@ export class BattleParticles {
       }
       if (Math.random() < dt * 6 * this.density)
         this.glow.spawn({ x, y: y + 34, z, life: 0.5, size: 16, size1: 22, color: 0x86efac, alpha: 0.45 });
+    } else if (kind === 'dragonfire') {
+      // Heat shimmer: embers lifting from the marked ground before the strike
+      for (let k = this.n(dt * 26); k > 0; k--) {
+        const [px, pz] = inDisc();
+        this.glow.spawn({ x: px, y: y + 3, z: pz, vy: rand(30, 70), life: rand(0.5, 0.9), size: rand(2.5, 4.5), size1: 0.6, color: 0xfdba74, color1: 0xdc2626, alpha: 0.9, drag: 0.3 });
+      }
     } else if (kind === 'farsight') {
       for (let k = this.n(dt * 14); k > 0; k--) {
         const a = rand(0, Math.PI * 2);

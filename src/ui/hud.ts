@@ -79,6 +79,7 @@ export class RTSBattleController {
   private topbarEl!: HTMLElement;
   private heroDockEl!: HTMLElement;
   private questEl!: HTMLElement;
+  private bossEl!: HTMLElement;
   private squadBarEl!: HTMLElement;
   private alertsEl!: HTMLElement;
   private storyEl!: HTMLElement;
@@ -174,6 +175,7 @@ export class RTSBattleController {
     center: '',
     cmdHeader: '',
     cmdGrid: '',
+    boss: '',
   };
 
   constructor(container: HTMLElement, game: RTSGame, callbacks: BattleViewCallbacks) {
@@ -227,6 +229,7 @@ export class RTSBattleController {
         <div class="rts-hero-dock" id="rts-hero-dock"></div>
         <div class="rts-quest-panel" id="rts-quest-panel" style="display:none"></div>
         <div class="rts-alerts" id="rts-alerts"></div>
+        <div class="rts-bossbar" id="rts-bossbar" style="display:none"></div>
         <div id="rts-story-banner"></div>
         <div class="rts-squad-bar" id="rts-squad-bar"></div>
         <div class="rts-advisor" id="rts-advisor"></div>
@@ -262,6 +265,7 @@ export class RTSBattleController {
     this.topbarEl = this.container.querySelector('#rts-topbar')!;
     this.heroDockEl = this.container.querySelector('#rts-hero-dock')!;
     this.questEl = this.container.querySelector('#rts-quest-panel')!;
+    this.bossEl = this.container.querySelector('#rts-bossbar')!;
     this.squadBarEl = this.container.querySelector('#rts-squad-bar')!;
     this.alertsEl = this.container.querySelector('#rts-alerts')!;
     this.storyEl = this.container.querySelector('#rts-story-banner')!;
@@ -997,6 +1001,12 @@ export class RTSBattleController {
 
     // 2. Enemy unit click -> fighters attack (workers NEVER fight!)
     const targetUnit = this.hitTestUnit(wx, wy);
+    // Right-click the escort wagon: these units go back to guarding it
+    if (targetUnit && targetUnit.scripted && targetUnit.id === this.game.escortId) {
+      const n = this.game.setEscortFollow(selUnits.map((u) => u.id));
+      if (n) this.game.pushAlert(`🛡️ ${n} 个单位回到车队护卫`, '#4ade80');
+      return;
+    }
     if (targetUnit && targetUnit.team !== 0) {
       if (fighters.length > 0) {
         this.game.issueAttackUnit(fighters.map((u) => u.id), targetUnit.id, true);
@@ -1606,6 +1616,25 @@ export class RTSBattleController {
       });
     }
 
+    // Boss bar: once the chapter boss has been seen, its health and phase marks sit under the top bar
+    const boss = this.game.bossUnit;
+    const br = this.game.map.rules?.boss;
+    if (boss && br && this.game.bossSeen) {
+      const def = getUnitDef(boss.defId);
+      const pct = Math.max(0, boss.hp / boss.maxHp) * 100;
+      const marks = (br.phases ?? []).map((f) => `<i style="left:${f * 100}%"></i>`).join('');
+      const html = `
+        <div class="bb-name">${portraitIcon('unit', boss.defId, '🐉', 'bb-pi')}<span>${def.name}${def.title ? ` · ${def.title}` : ''}</span></div>
+        <div class="bb-track"><div class="bb-fill" style="width:${pct.toFixed(1)}%"></div>${marks}</div>`;
+      if (this.bossEl.style.display !== 'flex') this.bossEl.style.display = 'flex';
+      if (html !== this.lastHtml.boss) {
+        this.lastHtml.boss = html;
+        this.bossEl.innerHTML = html;
+      }
+    } else if (this.bossEl.style.display !== 'none') {
+      this.bossEl.style.display = 'none';
+    }
+
     // 3. Campaign Quest Panel (Collapsible!)
     const quests = this.game.getCampaignQuests();
     if (quests.length > 0) {
@@ -1624,6 +1653,11 @@ export class RTSBattleController {
           }
           <button class="quest-btn" id="btn-toggle-quest" title="${this.questCollapsed ? '展开全部步骤' : '只显示当前目标'}">${this.questCollapsed ? '▾' : '▴'}</button>
         </div>
+        ${
+          this.game.escortWagon?.alive && this.game.escortState !== 'arrived'
+            ? `<button class="quest-escort-btn" id="btn-escort-all" title="全军回到车队周围护卫（右键点辎重车也可以）">🛡️ 全军护卫车队</button>`
+            : ''
+        }
         ${visibleQuests
           .map((q) => {
             const isAct = activeQ?.id === q.id;
@@ -1647,6 +1681,12 @@ export class RTSBattleController {
         this.questEl.querySelector('#btn-toggle-quest')?.addEventListener('click', () => {
           this.questCollapsed = !this.questCollapsed;
           this.refreshHUD();
+        });
+        this.questEl.querySelector('#btn-escort-all')?.addEventListener('click', () => {
+          const n = this.game.setEscortFollow('all');
+          this.game.pushAlert(n ? `🛡️ 全军（${n}）回到车队护卫` : '没有可护卫的部队', n ? '#4ade80' : '#fbbf24');
+          const w = this.game.escortWagon;
+          if (w) this.centerCameraOn(w.x, w.y);
         });
       }
     } else if (this.game.enemyRemnants.length === 0 && this.callbacks.settings.showTips && this.milestoneSteps().length > 0) {
@@ -2758,16 +2798,29 @@ export class RTSBattleController {
           : '远征凯旋 · 荣耀加冕！'
       : finalResult.defeatReason === 'hero_died'
         ? '领主陨落 · 起兵失败'
-        : '主城陷落 · 战略撤退';
+        : finalResult.defeatReason === 'escort_lost'
+          ? '辎重被劫 · 护送失败'
+          : '主城陷落 · 战略撤退';
 
+    const vr = this.game.victoryReason;
     const subtitle =
       win && isStory
         ? '你亲手率领义军攻陷了第一座城池，晨曦城从此成为你的永久大本营！'
         : finalResult.defeatReason === 'hero_died'
           ? '主角英雄一旦阵亡，义军便会群龙无首。'
-          : win
-            ? '敌方所有建筑已被摧毁。'
-            : '你的所有建筑都已被摧毁。';
+          : finalResult.defeatReason === 'escort_lost'
+            ? '王室辎重车被摧毁了。护卫要紧跟车队，遇袭时先清掉围攻的敌人。'
+            : win
+              ? vr === 'survived'
+                ? '你守住了阵地，直到最后一刻。'
+                : vr === 'escorted'
+                  ? '辎重车穿过重重伏击，安全抵达目的地。'
+                  : vr === 'boss_slain'
+                    ? '巨龙轰然坠地，龙巢之火就此熄灭。'
+                    : '敌方所有建筑已被摧毁。'
+              : this.game.map.rules?.heroStart
+                ? '你的部队已全军覆没。'
+                : '你的所有建筑都已被摧毁。';
     const diffLabel = { easy: '简单', normal: '普通', hard: '困难' }[this.game.difficulty];
 
     const rows = isStory

@@ -23,3 +23,12 @@ if (id === 'exp_7_maple' && !game.matchEnded) {
   for (let i = 0; i < 40; i++) game.step(0.05);
   console.log('after freeing town', count(), game.alerts.map((a) => a.text).slice(-2));
 }
+// Escort: march the whole army with the wagon, killing whatever threatens it
+if (id === 'exp_9_dragonspine' && game.matchEnded === false) {
+  console.log('escort state', game.escortState, 'wp', game.escortWaypoint);
+}
+// Boss: teleport the army next to the dragon and let it fight
+if (id === 'exp_10_dragonlair' && !game.matchEnded) {
+  const boss = game.bossUnit!;
+  console.log('boss', boss.defId, boss.hp, '/', boss.maxHp);
+}

@@ -29,6 +29,8 @@ const OPENERS: Record<string, string> = {
   exp_6_frostvigil: '霜狼要趁夜踏平要塞。守到破晓！',
   exp_7_maple: '赤枫林里的百姓在等我们。先救人，再讨贼！',
   exp_8_twinkings: '叛王与兽人王结盟了……那就一起击败他们。',
+  exp_9_dragonspine: '王冠与军饷就在这辆车上。全军护卫，寸步不离！',
+  exp_10_dragonlair: '焚天者就在北方。拿下龙祭坛，再去屠龙！',
 };
 
 /** Timed story beats per chapter (seconds of game time) */
@@ -43,6 +45,11 @@ const BEATS: Record<string, Array<{ at: number; text: string }>> = {
     { at: 200, text: '先断叛王一臂——拿下狮心堡！' },
     { at: 820, text: '叛王亲自来了。让他有来无回！' },
   ],
+  exp_9_dragonspine: [{ at: 40, text: '跟紧车队！有人掉队，就点「全军护卫」。' }],
+  exp_10_dragonlair: [
+    { at: 300, text: '升满科技，攒够大军——巨龙可不是兽人。' },
+    { at: 900, text: '时候到了。北上，屠龙！' },
+  ],
 };
 
 const QUEST_LINES: Record<string, string> = {
@@ -55,6 +62,8 @@ const QUEST_LINES: Record<string, string> = {
   f_camp: '霜狼战帐倒了——不必等天亮了！',
   m_fort: '桥堡拿下！叛军领主就在东北。',
   t_lion: '狮心堡陷落！只剩兽人王庭了。',
+  d_pass: '龙脊关已破！车队，进关！',
+  l_altar: '祭坛倒了！雏龙不会再来袭扰。',
 };
 
 const TAUNTS: Record<string, string> = {
@@ -71,6 +80,8 @@ const MAP_TAUNTS: Record<string, Record<string, string>> = {
   exp_6_frostvigil: { farseer: '雪原会埋葬你的要塞。', blademaster: '天亮之前，这里只剩灰烬。' },
   exp_7_maple: { bandit_chief: '枫林镇归领主大人了，滚回去！', archmage: '叛军？不，我们才是这片林子的主人。' },
   exp_8_twinkings: { paladin: '王冠属于我。你只是个篡位的流亡者！', archmage: '狮心堡从未陷落，今天也不会。' },
+  exp_9_dragonspine: { blademaster: '王冠？留下它，饶你们不死。' },
+  exp_10_dragonlair: { farseer: '巨龙之火，将吞没一切。', elder_dragon: '渺小的人类……我睡了三百年，醒来第一餐就是你。' },
 };
 
 /** Own heroes announcing themselves when summoned */
@@ -81,7 +92,7 @@ const ARRIVALS: Record<string, string> = {
   farseer: '先祖指引，我已到来。',
 };
 
-const BOSSES = new Set(['warlord_boss', 'bandit_chief']);
+const BOSSES = new Set(['warlord_boss', 'bandit_chief', 'elder_dragon']);
 
 export class SpeechDirector {
   private el: HTMLElement;

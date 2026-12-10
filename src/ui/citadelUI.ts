@@ -27,7 +27,7 @@ import { HubBackdrop } from '../render/hubBackdrop';
 import { Citadel3DView } from '../render/citadel3d';
 import { drawMapPreview } from '../render/mapPreview';
 import { crestSvg } from './crest';
-import { CAMP_H, CAMP_W, campNodes, campaignFogHtml, campaignMapSvg, campaignMapSvg2 } from './campaignMap';
+import { CAMP_H, CAMP_W, campNodes, campaignFogHtml, campaignMapSvg, campaignMapSvg2, campaignMapSvg3 } from './campaignMap';
 import type { SfxCallback } from '../engine/game';
 import { glbRegistry } from '../render/gltfRegistry';
 import { Showcase3DViewer } from '../render/turntable3d';
@@ -1276,7 +1276,7 @@ export class CitadelHubController {
   private campaignMapHtml(nextExp: MapDef | undefined, power: number, pickedCls: ProtagonistClassId): string {
     const sel = EXPEDITION_MAPS.find((m) => m.id === this.selectedExpId) ?? nextExp ?? EXPEDITION_MAPS[EXPEDITION_MAPS.length - 1];
     // Each act has its own painted map; the selected chapter decides which one is shown
-    const act: 1 | 2 = sel.act ?? 1;
+    const act: 1 | 2 | 3 = sel.act ?? 1;
     const actMaps = EXPEDITION_MAPS.filter((m) => (m.act ?? 1) === act);
     const actNodes = campNodes(act);
     const nextInAct = nextExp ? actMaps.indexOf(nextExp) : -1;
@@ -1285,8 +1285,10 @@ export class CitadelHubController {
     const reachKey = act * 100 + reached;
     const animateRoad = reachKey !== this.drawnReach;
     this.drawnReach = reachKey;
-    const act1Done = EXPEDITION_MAPS.filter((m) => (m.act ?? 1) === 1).every((m) => this.save.completedExpeditions[m.id]);
-    const firstOf = (a: 1 | 2) => {
+    const actDoneN = (a: number) => EXPEDITION_MAPS.filter((m) => (m.act ?? 1) === a).every((m) => this.save.completedExpeditions[m.id]);
+    const act1Done = actDoneN(1);
+    const act2Done = actDoneN(2);
+    const firstOf = (a: 1 | 2 | 3) => {
       const list = EXPEDITION_MAPS.filter((m) => (m.act ?? 1) === a);
       return (list.find((m) => !this.save.completedExpeditions[m.id]) ?? list[list.length - 1]).id;
     };
@@ -1294,6 +1296,7 @@ export class CitadelHubController {
       <div class="cm-acts">
         <button class="${act === 1 ? 'active' : ''}" data-sel-exp="${firstOf(1)}">Ⅰ · 王冠之路</button>
         <button class="${act === 2 ? 'active' : ''} ${act1Done ? '' : 'locked'}" data-sel-exp="${firstOf(2)}" title="${act1Done ? '第二幕：北境远征' : '建议先完成第一幕'}">${act1Done ? '' : '🔒 '}Ⅱ · 北境远征</button>
+        <button class="${act === 3 ? 'active' : ''} ${act2Done ? '' : 'locked'}" data-sel-exp="${firstOf(3)}" title="${act2Done ? '第三幕：龙脊之巅' : '建议先完成第二幕'}">${act2Done ? '' : '🔒 '}Ⅲ · 龙脊之巅</button>
       </div>`;
     const nodes = actMaps.map((m, i) => {
       const n = actNodes[i];
@@ -1327,19 +1330,20 @@ export class CitadelHubController {
     // Later chapters assume a grown citadel: name the keep (supply + tier 3) when it is the gap
     const keepLv = this.save.buildings.keep?.level ?? 1;
     const expIdx = m.expeditionIndex ?? 1;
-    const wantKeep = expIdx >= 6 ? 4 : expIdx >= 5 ? 3 : expIdx >= 3 ? 2 : 1;
+    const wantKeep = expIdx >= 9 ? 5 : expIdx >= 6 ? 4 : expIdx >= 5 ? 3 : expIdx >= 3 ? 2 : 1;
     const caps = computeMetaCaps(this.save);
     const prologueDone = !!this.save.completedExpeditions[EXPEDITION_MAPS[0].id];
     let hint = '';
     if (m.expeditionIndex === 2 && !prologueDone) hint = '💡 建议先完成序章';
     else if (act === 2 && !act1Done && !rec) hint = '💡 第二幕难度更高 · 建议先完成第一幕';
+    else if (act === 3 && !act2Done && !rec) hint = '💡 第三幕是最终决战 · 建议先完成第二幕';
     else if (prologueDone && !rec && !m.isStoryTutorial && keepLv < wantKeep)
       hint = `<button class="exp-hint-btn" data-goto-plot="keep" title="前往领地升级领主堡">🏰 升级领主堡 · 🍗 ${caps.armySupplyCap}→${Math.min(100, caps.armySupplyCap + 14)}${caps.techTierCap < 3 ? ' · 解锁三本' : ''} ›</button>`;
     else if (prologueDone && !rec && !ready && !m.isStoryTutorial) hint = '💡 战力偏低 · 先强化领地与英雄';
     return `
       <div class="camp-wrap">
         <div class="camp-map">
-          ${act === 2 ? campaignMapSvg2(reached, animateRoad) : campaignMapSvg(reached, animateRoad)}
+          ${act === 3 ? campaignMapSvg3(reached, animateRoad) : act === 2 ? campaignMapSvg2(reached, animateRoad) : campaignMapSvg(reached, animateRoad)}
           ${campaignFogHtml(reached, act)}
           ${nodes}
           ${actTabs}

@@ -299,6 +299,12 @@ export interface UnitEntity {
   zoneId?: string;
   /** Spawned by a chapter wave: marches on the player, outside the enemy AI's control. */
   waveUnit?: boolean;
+  /** Moved by chapter script only (escort wagon): ignores player orders */
+  scripted?: boolean;
+  /** Per-unit base HP multiplier (difficulty-scaled bosses) */
+  hpScale?: number;
+  /** Escort chapters: false once the player gives this unit its own orders (undefined = guards the wagon) */
+  escortFollow?: boolean;
   guardX?: number;
   guardY?: number;
   zoneRadius?: number;
@@ -382,7 +388,7 @@ export interface Projectile {
 
 export interface AreaEffect {
   id: string;
-  kind: 'blizzard' | 'earthquake' | 'healing_ward' | 'farsight';
+  kind: 'blizzard' | 'earthquake' | 'healing_ward' | 'farsight' | 'dragonfire';
   team: TeamId;
   sourceId: string;
   x: number;
@@ -474,7 +480,7 @@ export interface ChapterQuest {
   detail: string;
   /** zone: that story zone is cleared · survive: the hold-out timer ran out · hall: the player owns a town hall ·
    *  destroyAll: no enemy building stands. */
-  kind: 'zone' | 'survive' | 'hall' | 'destroyAll';
+  kind: 'zone' | 'survive' | 'hall' | 'destroyAll' | 'escort' | 'boss';
   zone?: string;
   target?: { tileX: number; tileY: number };
 }
@@ -497,6 +503,37 @@ export interface ChapterRules {
   /** The enemy AI sends no attack before this (seconds). */
   aiFirstAttackSec?: number;
   quests?: ChapterQuest[];
+  /** Escort: a scripted wagon rolls along the path while the player's troops guard it. */
+  escort?: EscortRules;
+  /** A world boss: phases summon adds, and it calls down telegraphed fire strikes. */
+  boss?: BossRules;
+}
+
+export interface EscortRules {
+  unitId: string;
+  /** Waypoints; the wagon starts on the first and wins the chapter on reaching the last */
+  path: { tileX: number; tileY: number }[];
+  /** A player unit must be this close for the wagon to roll (default 7 tiles) */
+  guardTiles?: number;
+  /** Enemy forces strike when the wagon reaches a waypoint */
+  ambushes?: { waypoint: number; gate: number; units: string[]; label?: string; heroLevel?: number }[];
+  /** Reinforcements join at a waypoint */
+  reinforce?: { waypoint: number; units: UnitRole[]; label?: string }[];
+}
+
+export interface BossRules {
+  defId: string;
+  /** Killing the boss wins the chapter */
+  killToWin?: boolean;
+  /** HP fractions where a new phase starts (descending), each summoning `summon` */
+  phases?: number[];
+  summon?: string[];
+  /** Seconds between fire strikes while engaged (shortens each phase) */
+  strikeEvery?: number;
+  strikeDamage?: number;
+  strikeRadius?: number;
+  /** Telegraph time before a strike lands */
+  strikeDelay?: number;
 }
 
 export interface CampaignQuestStep {
@@ -538,12 +575,14 @@ export interface MapDef {
   rivers: { x1: number; y1: number; x2: number; y2: number; width: number }[];
   bridges: { tileX: number; tileY: number; w: number; h: number }[];
   forestClusters: { tileX: number; tileY: number; rx: number; ry: number; density: number }[];
+  /** Round patches of a ground type painted over the base terrain (plazas, scorched rock) */
+  groundPatches?: { tileX: number; tileY: number; r: number; tile: 'stone' | 'dirt' | 'blight' }[];
   /** Lighting mood for the battle scene (default: clear day). */
-  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost' | 'harvest' | 'night';
+  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost' | 'harvest' | 'night' | 'inferno';
   /** Ground cover: green meadows (default), snow with frozen rivers and snowfall, or autumn leaves. */
   biome?: 'temperate' | 'winter' | 'autumn';
   /** Campaign act (world map page); default 1. */
-  act?: 1 | 2;
+  act?: 1 | 2 | 3;
   rules?: ChapterRules;
   rewards?: {
     crownGold: number;
@@ -692,7 +731,7 @@ export interface CitadelSaveState {
 
 export interface MatchResult {
   victory: boolean;
-  defeatReason?: 'hero_died' | 'base_destroyed';
+  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost';
   mode: GameMode;
   mapId: string;
   mapName: string;

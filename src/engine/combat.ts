@@ -75,7 +75,7 @@ export function computeUnitEffectiveStats(
   let str = 0;
   let agi = 0;
   let int = 0;
-  let maxHp = def.maxHp;
+  let maxHp = Math.round(def.maxHp * (u.hpScale ?? 1));
   let maxMana = def.maxMana;
   let hpRegen = def.hpRegen;
   let manaRegen = def.manaRegen;

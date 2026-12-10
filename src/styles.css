@@ -3010,3 +3010,67 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 /* Wounded protagonist waiting to rejoin (Act II chapters) */
 .hero-dock-btn.wounded { cursor: default; opacity: 0.85; border-color: rgba(245, 158, 11, 0.6) !important; }
 .hero-dock-btn.wounded .hd-face { filter: grayscale(0.85) brightness(0.8); }
+
+/* Escort chapters: send the whole army back to the wagon */
+.quest-escort-btn {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 5px 8px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  color: #bbf7d0;
+  background: rgba(22, 101, 52, 0.55);
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.quest-escort-btn:hover { background: rgba(22, 101, 52, 0.8); color: #fff; }
+
+/* World boss health bar under the top bar */
+.rts-bossbar {
+  position: absolute;
+  top: 50px;
+  left: 50%;
+  transform: translateX(-50%);
+  zoom: var(--ui-zoom, 1);
+  width: min(520px, 46vw);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 30;
+  pointer-events: none;
+}
+.rts-bossbar .bb-name {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 900;
+  letter-spacing: 2px;
+  color: #fecaca;
+  text-shadow: 0 1px 3px #000, 0 0 10px rgba(239, 68, 68, 0.6);
+}
+.rts-bossbar .bb-pi { width: 24px; height: 24px; border-radius: 50%; box-shadow: 0 0 0 1.5px #ef4444; }
+.rts-bossbar .bb-track {
+  position: relative;
+  height: 10px;
+  border-radius: 6px;
+  background: rgba(15, 10, 10, 0.82);
+  box-shadow: 0 0 0 1.5px rgba(127, 29, 29, 0.9), 0 2px 10px rgba(0, 0, 0, 0.6);
+  overflow: hidden;
+}
+.rts-bossbar .bb-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #7f1d1d, #dc2626 60%, #f97316);
+  transition: width 0.25s;
+}
+.rts-bossbar .bb-track i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: rgba(254, 243, 199, 0.85);
+}

@@ -27,9 +27,15 @@ export const CAMP_NODES_2: Array<{ x: number; y: number; label: string; glyph: s
 
 const REGION_TINT_2 = ['#a9bccd', '#b4532a', '#4b4f6e'];
 
+/** Act III: the dragon's spine mountains and the burning lair beyond them */
+export const CAMP_NODES_3: Array<{ x: number; y: number; label: string; glyph: string }> = [
+  { x: 260, y: 270, label: '龙脊山道', glyph: '九' },
+  { x: 760, y: 130, label: '焚天龙巢', glyph: '十' },
+];
+
 /** Nodes of one act's map */
-export function campNodes(act: 1 | 2): Array<{ x: number; y: number; label: string; glyph: string }> {
-  return act === 2 ? CAMP_NODES_2 : CAMP_NODES;
+export function campNodes(act: 1 | 2 | 3): Array<{ x: number; y: number; label: string; glyph: string }> {
+  return act === 3 ? CAMP_NODES_3 : act === 2 ? CAMP_NODES_2 : CAMP_NODES;
 }
 
 function rng(seed: number): () => number {
@@ -191,8 +197,61 @@ export function campaignMapSvg2(reached: number, animate = true): string {
   </svg>`;
 }
 
+/**
+ * Act III map: a snowy ridge of jagged peaks (the dragon's spine) with a pass road climbing
+ * through it, then scorched badlands and a smoking volcanic lair glowing in the north-east.
+ */
+export function campaignMapSvg3(reached: number, animate = true): string {
+  const r = rng(20261211);
+  const road = roadPath(CAMP_NODES_3);
+  const done = reached > 0 ? roadPath(CAMP_NODES_3.slice(0, reached + 1)) : '';
+  // The spine: a diagonal chain of tall jagged peaks with snow caps
+  let spine = '';
+  for (let i = 0; i < 14; i++) {
+    const x = 60 + i * 52 + (r() - 0.5) * 20;
+    const y = 330 - i * 18 + (r() - 0.5) * 24;
+    const h = 60 + r() * 50;
+    const w = 34 + r() * 22;
+    spine += `<path d="M${x - w},${y} L${x - w * 0.2},${y - h} L${x + w * 0.1},${y - h * 0.82} L${x + w},${y} Z" fill="#3f3a40"/>`;
+    spine += `<path d="M${x - w * 0.2},${y - h} L${x + w * 0.1},${y - h * 0.82} L${x + w},${y} L${x + w * 0.35},${y} Z" fill="#2a262c"/>`;
+    if (i < 8) spine += `<path d="M${x - w * 0.42},${y - h * 0.62} L${x - w * 0.2},${y - h} L${x + w * 0.1},${y - h * 0.82} L${x + w * 0.02},${y - h * 0.62} Z" fill="#e2e8f0" opacity="0.9"/>`;
+  }
+  const lava = `<path d="M690,175 C720,190 760,200 800,230 C840,260 880,300 930,${CAMP_H}" stroke="#7c2d12" stroke-width="12" fill="none" stroke-linecap="round"/>
+    <path d="M690,175 C720,190 760,200 800,230 C840,260 880,300 930,${CAMP_H}" stroke="#fb923c" stroke-width="4" fill="none" stroke-linecap="round" opacity="0.9" filter="url(#cm3-glow)"/>`;
+  const volcano = `<path d="M690,175 L735,95 L785,95 L830,175 Z" fill="#2b1d1a"/>
+    <path d="M735,95 L785,95 L775,108 L745,108 Z" fill="#f97316" filter="url(#cm3-glow)"/>
+    <ellipse cx="760" cy="70" rx="46" ry="22" fill="#57534e" opacity="0.55"/>
+    <ellipse cx="785" cy="42" rx="60" ry="26" fill="#44403c" opacity="0.45"/>`;
+  const embers = Array.from({ length: 30 }, () => `<circle cx="${(640 + r() * 340).toFixed(0)}" cy="${(r() * 300).toFixed(0)}" r="${(0.8 + r() * 1.6).toFixed(1)}" fill="#fdba74" opacity="${(0.4 + r() * 0.5).toFixed(2)}"/>`).join('');
+  return `<svg class="cm-svg" viewBox="0 0 ${CAMP_W} ${CAMP_H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs>
+      <filter id="cm3-blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="50"/></filter>
+      <filter id="cm3-glow" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <radialGradient id="cm3-vig" cx="50%" cy="50%" r="70%"><stop offset="55%" stop-color="#000" stop-opacity="0"/><stop offset="100%" stop-color="#000" stop-opacity="0.72"/></radialGradient>
+      <radialGradient id="cm3-heat" cx="76%" cy="30%" r="40%"><stop offset="0" stop-color="#ea580c" stop-opacity="0.55"/><stop offset="1" stop-color="#ea580c" stop-opacity="0"/></radialGradient>
+    </defs>
+    <rect width="${CAMP_W}" height="${CAMP_H}" fill="#3a3632"/>
+    <g filter="url(#cm3-blur)">
+      <ellipse cx="240" cy="280" rx="260" ry="170" fill="#9aa7b4" opacity="0.6"/>
+      <ellipse cx="770" cy="150" rx="260" ry="190" fill="#7c2d12" opacity="0.6"/>
+    </g>
+    <rect width="${CAMP_W}" height="${CAMP_H}" fill="url(#cm3-heat)"/>
+    ${forest(r, 90, 340, 14, 45, '#24412e', '#182c20', true)}
+    ${forest(r, 420, 350, 10, 40, '#24412e', '#182c20', true)}
+    ${spine}
+    ${lava}
+    ${volcano}
+    ${forest(r, 600, 300, 8, 30, '#2a2320', '#1c1715')}
+    <path d="${road}" stroke="#2a1d10" stroke-width="11" fill="none" stroke-linecap="round" opacity="0.85"/>
+    <path d="${road}" stroke="#c9a96a" stroke-width="2.4" fill="none" stroke-dasharray="3 9" stroke-linecap="round" opacity="0.6"/>
+    ${done ? `<path class="cm-done ${animate ? 'anim' : ''}" d="${done}" stroke="#fbbf24" stroke-width="4" fill="none" stroke-linecap="round" filter="url(#cm3-glow)"/>` : ''}
+    ${embers}
+    <rect width="${CAMP_W}" height="${CAMP_H}" fill="url(#cm3-vig)"/>
+  </svg>`;
+}
+
 /** Soft drifting clouds over the regions the player hasn't reached yet (composited HTML, no SVG filters) */
-export function campaignFogHtml(reached: number, act: 1 | 2 = 1): string {
+export function campaignFogHtml(reached: number, act: 1 | 2 | 3 = 1): string {
   return campNodes(act).slice(reached + 1)
     .map(
       (n, i) => `<i class="cm-cloud" style="left:${((n.x - 150) / CAMP_W) * 100}%;top:${((n.y - 85) / CAMP_H) * 100}%;animation-delay:${-i * 3}s"></i>`

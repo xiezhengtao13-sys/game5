@@ -153,6 +153,7 @@ export class RTSRenderer3D {
   private builtMapId = '';
   private hemi: THREE.HemisphereLight;
   private baseHemiI = 0.95;
+  private emberMode = false;
   private dawnBlend: { from: LightingPreset; to: LightingPreset } | null = null;
   private lastDawnK = -1;
   private tmpColor = new THREE.Color();
@@ -371,10 +372,18 @@ export class RTSRenderer3D {
       const speed = 6 + h * 10;
       const wx = cx + mod(a * W - cx + t * speed + Math.sin(t * 0.4 + ph) * 18, W);
       const wz = cz + mod(b * D - cz + t * speed * 0.35 + Math.cos(t * 0.33 + ph) * 14, D);
-      const wy = this.groundY(wx, wz) + 14 + h * 80 + Math.sin(t * 0.9 + ph) * 7;
-      pos.setXYZ(i, wx, wy, wz);
       const tw = 0.25 + 0.75 * Math.pow(0.5 + 0.5 * Math.sin(t * (1.1 + h) + ph * 3), 2);
-      col.setXYZ(i, 1.0 * tw * 0.55, 0.92 * tw * 0.55, 0.62 * tw * 0.55);
+      if (this.emberMode) {
+        // Embers drift up from the scorched ground and fade as they climb
+        const rise = mod(h * 140 + t * (16 + h * 22), 150);
+        pos.setXYZ(i, wx + Math.sin(t * 1.3 + ph) * 6, this.groundY(wx, wz) + 6 + rise, wz);
+        const k = tw * (1 - rise / 170);
+        col.setXYZ(i, 1.0 * k, 0.42 * k, 0.1 * k);
+      } else {
+        const wy = this.groundY(wx, wz) + 14 + h * 80 + Math.sin(t * 0.9 + ph) * 7;
+        pos.setXYZ(i, wx, wy, wz);
+        col.setXYZ(i, 1.0 * tw * 0.55, 0.92 * tw * 0.55, 0.62 * tw * 0.55);
+      }
     }
     pos.needsUpdate = true;
     col.needsUpdate = true;
@@ -494,6 +503,7 @@ export class RTSRenderer3D {
       storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000, env: 0.1 },
       frost: { sky: 0xb9c6d3, hemiSky: 0xe2ecf7, hemiGround: 0x56606c, hemiI: 0.92, sun: 0xfff0dc, sunI: 1.55, exp: 0.98, fogNear: 1250, env: 0.2 },
       harvest: { sky: 0xc9b393, hemiSky: 0xffe5c2, hemiGround: 0x5a3b22, hemiI: 0.92, sun: 0xffc98a, sunI: 1.9, exp: 1.05, fogNear: 1450, env: 0.18 },
+      inferno: { sky: 0x4a2c26, hemiSky: 0xffb895, hemiGround: 0x3a1a10, hemiI: 0.82, sun: 0xff9a5c, sunI: 1.65, exp: 1.0, fogNear: 1100, env: 0.14 },
       night: { sky: 0x101a2b, hemiSky: 0x5a78b0, hemiGround: 0x141a26, hemiI: 0.5, sun: 0x8fb0ff, sunI: 0.62, exp: 0.66, fogNear: 900, env: 0.08 },
     } as const;
     const p = presets[kind] ?? presets.day;
@@ -504,6 +514,7 @@ export class RTSRenderer3D {
     this.dawnBlend = kind === 'night' ? { from: p, to: presets.dawn } : null;
     this.lastDawnK = -1;
     this.moodMotes = kind !== 'storm';
+    this.emberMode = kind === 'inferno';
     this.motes.visible = this.quality > 0 && this.moodMotes;
     if (kind === 'storm' && !this.rain) {
       const N = 700;
@@ -1617,6 +1628,24 @@ export class RTSRenderer3D {
         const k = 0.92 + Math.sin(game.elapsedTime * 5) * 0.08;
         pulse.scale.set(k, k, 1);
       }
+      if (ae.kind === 'dragonfire') {
+        // Fill grows over the telegraph, then the scorched disc glows orange and fades
+        const fill = g.getObjectByName('fill') as THREE.Mesh | undefined;
+        const burn = 0.7;
+        const landed = ae.duration < burn;
+        const p = landed ? 1 : Math.min(1, (ae.maxDuration - ae.duration) / Math.max(0.1, ae.maxDuration - burn));
+        if (fill) {
+          fill.scale.set(Math.max(0.01, p), Math.max(0.01, p), 1);
+          const mat = fill.material as THREE.MeshBasicMaterial;
+          mat.color.setHex(landed ? 0xf97316 : 0xdc2626);
+          mat.opacity = landed ? 0.7 * (ae.duration / burn) : 0.25 + p * 0.25;
+        }
+        if (pulse) {
+          const k = 1 + Math.sin(game.elapsedTime * (10 + p * 14)) * 0.04;
+          pulse.scale.set(k, k, 1);
+          pulse.visible = !landed;
+        }
+      }
       if (dt > 0 && game.fog.isWorldVisible(ae.x, ae.y)) this.particles.areaTick(ae.kind, ae.x, gy, ae.y, ae.radius, dt);
     }
     for (const [id, g] of this.areaMeshes.entries()) {
@@ -2560,6 +2589,25 @@ function buildAreaEffectMesh(kind: string, radius: number): THREE.Group {
   const spin = new THREE.Group();
   spin.name = 'spin';
   g.add(spin);
+  if (kind === 'dragonfire') {
+    // Telegraph: a red warning ring with a disc that fills toward the rim as the strike nears
+    const rim = flat(new THREE.RingGeometry(radius - 5, radius, 48), 0xef4444, 0.9, 2.4, true);
+    rim.name = 'pulse';
+    g.add(rim);
+    g.add(flat(new THREE.CircleGeometry(radius, 40), 0x7f1d1d, 0.22, 1.8));
+    const fill = flat(new THREE.CircleGeometry(radius, 40), 0xdc2626, 0.38, 2.0, true);
+    fill.name = 'fill';
+    fill.scale.set(0.01, 0.01, 1);
+    g.add(fill);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      const tick = flat(new THREE.PlaneGeometry(4, 12), 0xfca5a5, 0.8, 2.5, true);
+      tick.rotation.z = -a;
+      tick.position.set(Math.cos(a) * (radius - 12), 2.5, Math.sin(a) * (radius - 12));
+      spin.add(tick);
+    }
+    return g;
+  }
   if (kind === 'earthquake') {
     // Dark churned ground with radiating cracks
     g.add(flat(new THREE.CircleGeometry(radius, 40), 0x3f2a16, 0.38, 1.8));

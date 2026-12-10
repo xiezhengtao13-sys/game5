@@ -7,8 +7,10 @@ import type {
   BuildingDef,
   BuildingEntity,
   CampaignQuestStep,
+  BossRules,
   ChapterQuest,
   ChapterWave,
+  EscortRules,
   Difficulty,
   FactionId,
   GameMode,
@@ -148,7 +150,8 @@ export class RTSGame {
   /** Army supply of both sides sampled every few seconds, for the match-end strength chart */
   armyHistory: { t: number; you: number; foe: number }[] = [];
   private nextArmySample = 0;
-  defeatReason?: 'hero_died' | 'base_destroyed';
+  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost';
+  victoryReason?: 'survived' | 'escorted' | 'boss_slain';
   lastAlertPos: { x: number; y: number } | null = null;
 
   // Story campaign dynamic state
@@ -169,6 +172,14 @@ export class RTSGame {
   outpostCaptured = false;
   /** Chapter rules: story zones already freed, waves already sent (count of time-sorted waves). */
   clearedZones: string[] = [];
+  /** Escort chapters: the wagon, the waypoint it is heading for, and why it is (not) moving */
+  escortId: string | null = null;
+  escortWaypoint = 1;
+  escortState: 'rolling' | 'waiting' | 'blocked' | 'arrived' = 'waiting';
+  /** Boss chapters: phases already triggered, time to the next fire strike, first sighting */
+  bossPhase = 0;
+  bossStrikeTimer = 6;
+  bossSeen = false;
   wavesSent = 0;
   private chapterTimer = 0;
   storyBannerText: string | null = null;
@@ -283,6 +294,23 @@ export class RTSGame {
     // Paint dirt roads between start bases & center
     this.paintRoad(m.playerStart.tileX + 1.5, m.playerStart.tileY + 1.5, cx, cy, 2.2);
     this.paintRoad(m.enemyStart.tileX + 1.5, m.enemyStart.tileY + 1.5, cx, cy, 2.2);
+    // Scorched rock, quarries and plazas painted by the map
+    for (const gp of m.groundPatches ?? []) {
+      for (let dy = -gp.r; dy <= gp.r; dy++) {
+        for (let dx = -gp.r; dx <= gp.r; dx++) {
+          const tx = gp.tileX + dx;
+          const ty = gp.tileY + dy;
+          if (this.grid.inBounds(tx, ty) && Math.hypot(dx, dy) <= gp.r) this.grid.setTerrain(tx, ty, gp.tile);
+        }
+      }
+    }
+    // The escort wagon's road
+    const escortPath = m.rules?.escort?.path ?? [];
+    for (let i = 1; i < escortPath.length; i++) {
+      const a = escortPath[i - 1];
+      const b = escortPath[i];
+      this.paintRoad(a.tileX + 0.5, a.tileY + 0.5, b.tileX + 0.5, b.tileY + 0.5, 1.6);
+    }
 
     // 2. Paint rivers
     for (const r of m.rivers) {
@@ -355,8 +383,24 @@ export class RTSGame {
       ...(m.storyZones ?? []).map((z) => ({ x: z.tileX + 0.5, y: z.tileY + 0.5, r: 6 })),
     ];
 
+    for (const g of m.rules?.gates ?? []) clearZones.push({ x: g.tileX + 0.5, y: g.tileY + 0.5, r: 3 });
+    // Keep a clear corridor along the escort road so woods never block the wagon
+    const nearEscortRoad = (tx: number, ty: number) => {
+      const px = tx + 0.5;
+      const py = ty + 0.5;
+      for (let i = 1; i < escortPath.length; i++) {
+        const ax = escortPath[i - 1].tileX + 0.5;
+        const ay = escortPath[i - 1].tileY + 0.5;
+        const bx = escortPath[i].tileX + 0.5;
+        const by = escortPath[i].tileY + 0.5;
+        const L2 = (bx - ax) ** 2 + (by - ay) ** 2 || 1;
+        const t = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / L2));
+        if (Math.hypot(px - (ax + t * (bx - ax)), py - (ay + t * (by - ay))) < 3.2) return true;
+      }
+      return false;
+    };
     const isInClearZone = (tx: number, ty: number) =>
-      clearZones.some((z) => Math.hypot(tx + 0.5 - z.x, ty + 0.5 - z.y) < z.r);
+      clearZones.some((z) => Math.hypot(tx + 0.5 - z.x, ty + 0.5 - z.y) < z.r) || nearEscortRoad(tx, ty);
 
     // 5. Forest clusters (harvestable trees!). Each tile rolls a hash shared with its point-mirror
     //    tile, so mirrored cluster data grows mirrored woods; overlapping clusters use the densest.
@@ -449,6 +493,14 @@ export class RTSGame {
       if (!r?.noEnemyBase) this.setupStartingBase(1, m.enemyStart.tileX, m.enemyStart.tileY);
       for (const seg of m.wallSegments ?? []) this.spawnBuilding('stone_wall', 1, 'neutral', seg.tileX, seg.tileY, true);
       this.spawnStoryZones(this.teams[1].faction);
+      if (r?.escort) this.spawnEscort(r.escort);
+      // The world boss is tougher on hard and gentler on easy
+      const boss = r?.boss ? this.units.find((u) => u.defId === r.boss!.defId) : undefined;
+      if (boss) {
+        boss.hpScale = { easy: 0.75, normal: 1, hard: 1.2 }[this.difficulty];
+        boss.maxHp = Math.round(getUnitDef(boss.defId).maxHp * boss.hpScale);
+        boss.hp = boss.maxHp;
+      }
       if (r?.protagonist && !r.heroStart) {
         const hall = this.buildings.find((b) => b.alive && b.team === 0);
         if (hall) this.spawnProtagonist(hall.x + 90, hall.y - 70);
@@ -539,6 +591,189 @@ export class RTSGame {
     return null;
   }
 
+  private spawnEscort(er: EscortRules): void {
+    const p0 = er.path[0];
+    const fId = this.teams[0].faction;
+    const w = this.spawnUnit(er.unitId, 0, fId, (p0.tileX + 0.5) * TILE_SIZE, (p0.tileY + 0.5) * TILE_SIZE);
+    w.scripted = true;
+    this.escortId = w.id;
+  }
+
+  get escortWagon(): UnitEntity | undefined {
+    return this.escortId ? this.units.find((u) => u.id === this.escortId) : undefined;
+  }
+
+  /** The wagon rolls toward its next waypoint while guarded and unthreatened. */
+  private tickEscort(er: EscortRules): void {
+    const wagon = this.escortWagon;
+    if (!wagon?.alive || this.escortState === 'arrived') return;
+    const fId = this.teams[0].faction;
+    const tgt = er.path[this.escortWaypoint];
+    if (!tgt) return;
+    const tx = (tgt.tileX + 0.5) * TILE_SIZE;
+    const ty = (tgt.tileY + 0.5) * TILE_SIZE;
+    if (Math.hypot(wagon.x - tx, wagon.y - ty) < 44) {
+      const reached = this.escortWaypoint++;
+      for (const rf of er.reinforce ?? []) {
+        if (rf.waypoint !== reached) continue;
+        rf.units.forEach((role, i) => {
+          const ang = (i / Math.max(1, rf.units.length)) * Math.PI * 2;
+          this.spawnUnit(ROLE_UNITS[fId][role], 0, fId, wagon.x + Math.cos(ang) * 70, wagon.y + Math.sin(ang) * 70);
+        });
+        this.recomputeSupply(0);
+        this.spawnVfx({ kind: 'levelup', x: wagon.x, y: wagon.y, color: '#4ade80', size: 60, text: '援军抵达！', maxAge: 1.4 });
+        this.pushAlert(rf.label ?? `🎺 援军抵达 · ${rf.units.length} 名士兵`, '#4ade80', wagon.x, wagon.y);
+        this.onSfx?.('levelup');
+      }
+      for (const am of er.ambushes ?? []) {
+        if (am.waypoint !== reached) continue;
+        this.sendWave({ at: 0, gate: am.gate, units: am.units, heroLevel: am.heroLevel, label: am.label }, wagon);
+      }
+      if (this.escortWaypoint >= er.path.length) {
+        this.escortState = 'arrived';
+        this.issueScripted(wagon, null);
+        return;
+      }
+    }
+    const guardR = (er.guardTiles ?? 7) * TILE_SIZE;
+    const guarded = this.units.some(
+      (u) => u.alive && u.team === 0 && !u.scripted && !u.isIllusion && Math.hypot(u.x - wagon.x, u.y - wagon.y) <= guardR
+    );
+    const threatened = this.units.some((u) => u.alive && u.team === 1 && Math.hypot(u.x - wagon.x, u.y - wagon.y) <= 5 * TILE_SIZE);
+    const next = guarded ? (threatened ? 'blocked' : 'rolling') : 'waiting';
+    if (next !== this.escortState && this.escortState === 'rolling' && next === 'waiting') {
+      this.pushAlert('⏸ 辎重车停下了——派部队靠近护卫', '#fbbf24', wagon.x, wagon.y);
+    }
+    this.escortState = next;
+    const nt = this.escortWaypoint < er.path.length ? er.path[this.escortWaypoint] : null;
+    this.issueScripted(wagon, next === 'rolling' && nt ? { x: (nt.tileX + 0.5) * TILE_SIZE, y: (nt.tileY + 0.5) * TILE_SIZE } : null);
+    this.escortGuardsFollow(wagon, nt);
+  }
+
+  /**
+   * Guards on escort duty keep station around the wagon: a ring a little ahead of it, melee on the
+   * outside. They attack-move there, so they fight whatever they meet; units busy fighting are left alone.
+   */
+  private escortGuardsFollow(wagon: UnitEntity, next: { tileX: number; tileY: number } | null): void {
+    const guards = this.units.filter((u) => {
+      if (!u.alive || u.team !== 0 || u.scripted || u.escortFollow === false || u.isIllusion) return false;
+      const def = getUnitDef(u.defId);
+      return !def.isWorker && !def.isNonCombatant;
+    });
+    if (!guards.length) return;
+    const dir = next ? Math.atan2((next.tileY + 0.5) * TILE_SIZE - wagon.y, (next.tileX + 0.5) * TILE_SIZE - wagon.x) : 0;
+    const ax = wagon.x + Math.cos(dir) * 40;
+    const ay = wagon.y + Math.sin(dir) * 40;
+    guards.forEach((u, i) => {
+      if (u.order.type === 'attackUnit' || u.order.type === 'attackBuilding' || u.order.type === 'castAbility' || u.order.type === 'pickupItem') return;
+      const ranged = (getUnitDef(u.defId).attackRange ?? 0) > 100;
+      const ring = ranged ? 70 : 110;
+      const ang = dir + (i / guards.length) * Math.PI * 2;
+      const tx = ax + Math.cos(ang) * ring;
+      const ty = ay + Math.sin(ang) * ring;
+      const far = Math.hypot(u.x - tx, u.y - ty) > 80;
+      const stale = u.order.type !== 'attackMove' || Math.hypot((u.order.targetX ?? 0) - tx, (u.order.targetY ?? 0) - ty) > 96;
+      if (far && (u.order.type === 'idle' || stale)) this.assignTravelOrder(u, { type: 'attackMove', targetX: tx, targetY: ty }, false);
+    });
+  }
+
+  /** Orders for script-driven units (player commands skip them) */
+  private issueScripted(u: UnitEntity, to: { x: number; y: number } | null): void {
+    if (!to) {
+      if (u.order.type !== 'idle') {
+        u.orderQueue = undefined;
+        u.order = { type: 'idle' };
+        u.path = [];
+      }
+      return;
+    }
+    if (u.order.type === 'move' && u.order.targetX === to.x && u.order.targetY === to.y) return;
+    this.assignTravelOrder(u, { type: 'move', targetX: to.x, targetY: to.y }, false);
+  }
+
+  get bossUnit(): UnitEntity | undefined {
+    const id = this.map.rules?.boss?.defId;
+    return id ? this.units.find((u) => u.alive && u.team === 1 && u.defId === id) : undefined;
+  }
+
+  /** Boss phases (summons) and telegraphed fire strikes on the thickest knot of the player's army. */
+  private tickBoss(br: BossRules): void {
+    const boss = this.bossUnit;
+    if (!boss) return;
+    if (!this.bossSeen && this.fog.isWorldVisible(boss.x, boss.y)) this.bossSeen = true;
+    const phases = br.phases ?? [];
+    while (this.bossPhase < phases.length && boss.hp / boss.maxHp <= phases[this.bossPhase]) {
+      this.bossPhase++;
+      const summon = br.summon ?? [];
+      const n = Math.max(1, Math.round(summon.length * WAVE_SCALE[this.difficulty]));
+      const ids: string[] = [];
+      for (let i = 0; i < n; i++) {
+        const ang = (i / n) * Math.PI * 2;
+        const add = this.spawnUnit(summon[i % summon.length], 1, boss.faction, boss.x + Math.cos(ang) * 90, boss.y + Math.sin(ang) * 90);
+        add.waveUnit = true;
+        ids.push(add.id);
+      }
+      const target = this.findNearestPlayerUnit(boss.x, boss.y);
+      if (target && ids.length) this.issueAttackMove(ids, target.x, target.y);
+      this.spawnVfx({ kind: 'explosion', x: boss.x, y: boss.y, color: '#f97316', size: 120, maxAge: 0.9 });
+      const def = getUnitDef(boss.defId);
+      this.pushAlert(`🐉 ${def.name}怒吼！${n ? `${n} 只雏龙飞出巢穴` : ''}`, '#f97316', boss.x, boss.y);
+      this.onSfx?.('boom');
+    }
+    const engageR = 11 * TILE_SIZE;
+    const near = this.units.filter(
+      (u) => u.alive && u.team === 0 && !u.isIllusion && Math.hypot(u.x - boss.x, u.y - boss.y) <= engageR
+    );
+    if (!near.length) {
+      this.bossStrikeTimer = Math.max(this.bossStrikeTimer, 4);
+      return;
+    }
+    this.bossStrikeTimer -= 0.5;
+    if (this.bossStrikeTimer > 0) return;
+    this.bossStrikeTimer = Math.max(5, (br.strikeEvery ?? 11) - this.bossPhase * 2);
+    const radius = br.strikeRadius ?? 84;
+    // Aim at the unit with the most allies around it; later phases rain a second strike
+    const scored = near
+      .map((u) => ({ u, n: near.filter((o) => Math.hypot(o.x - u.x, o.y - u.y) <= radius).length }))
+      .sort((a, b) => b.n - a.n);
+    const strikes = this.bossPhase >= 2 ? 2 : 1;
+    const delay = br.strikeDelay ?? 1.9;
+    for (let k = 0; k < Math.min(strikes, scored.length); k++) {
+      const t = scored[k === 0 ? 0 : Math.min(scored.length - 1, Math.floor(scored.length / 2))].u;
+      this.areaEffects.push({
+        id: `fire_${this.elapsedTime.toFixed(2)}_${k}`,
+        kind: 'dragonfire',
+        team: 1,
+        sourceId: boss.id,
+        x: t.x + (k ? 40 : 0),
+        y: t.y,
+        radius,
+        duration: delay + 0.7,
+        maxDuration: delay + 0.7,
+        tickTimer: delay,
+        tickInterval: 99,
+        damagePerTick: Math.round((br.strikeDamage ?? 160) * (this.difficulty === 'hard' ? 1.2 : this.difficulty === 'easy' ? 0.75 : 1)),
+        healPerTick: 0,
+      });
+    }
+    this.pushAlert('🔥 火雨将至——快把部队移出红圈！', '#f97316', scored[0].u.x, scored[0].u.y);
+    this.onSfx?.('spell');
+  }
+
+  private findNearestPlayerUnit(x: number, y: number): UnitEntity | null {
+    let best: UnitEntity | null = null;
+    let bestD = Infinity;
+    for (const u of this.units) {
+      if (!u.alive || u.team !== 0 || u.scripted) continue;
+      const d = Math.hypot(u.x - x, u.y - y);
+      if (d < bestD) {
+        bestD = d;
+        best = u;
+      }
+    }
+    return best;
+  }
+
   /** Chapter rules: freed zones hand over reinforcements, timed waves march on the player. */
   private tickChapter(dt: number): void {
     this.chapterTimer -= dt;
@@ -619,6 +854,10 @@ export class RTSGame {
       this.sendWave(w);
     }
 
+    const rules = this.map.rules!;
+    if (rules.escort) this.tickEscort(rules.escort);
+    if (rules.boss) this.tickBoss(rules.boss);
+
     // Wave units that ran out of targets march on the nearest player building
     for (const u of this.units) {
       if (!u.alive || !u.waveUnit || u.order.type !== 'idle') continue;
@@ -650,7 +889,7 @@ export class RTSGame {
     return best;
   }
 
-  private sendWave(w: ChapterWave): void {
+  private sendWave(w: ChapterWave, aimAt?: { x: number; y: number }): void {
     const gate = this.map.rules?.gates?.[w.gate];
     if (!gate) return;
     const scale = WAVE_SCALE[this.difficulty];
@@ -669,7 +908,7 @@ export class RTSGame {
       u.waveUnit = true;
       ids.push(u.id);
     });
-    const target = this.findNearestPlayerTarget(gx, gy);
+    const target = aimAt ?? this.findNearestPlayerTarget(gx, gy);
     if (target) this.issueAttackMove(ids, target.x, target.y);
     this.pushAlert(w.label ?? `⚠️ 敌军从${gate.name}来袭！`, '#ef4444', gx, gy);
     this.onSfx?.('alert');
@@ -698,9 +937,22 @@ export class RTSGame {
       } else if (q.kind === 'destroyAll') {
         completed = enemyLeft === 0;
         progressText = completed ? '' : `余 ${enemyLeft}`;
+      } else if (q.kind === 'escort' && r.escort) {
+        completed = this.escortState === 'arrived';
+        const legs = r.escort.path.length - 1;
+        const icon = { rolling: '▶', waiting: '⏸', blocked: '⚔️', arrived: '' }[this.escortState];
+        progressText = completed ? '' : `${icon} ${Math.min(legs, this.escortWaypoint - 1)}/${legs}`;
+      } else if (q.kind === 'boss' && r.boss) {
+        const boss = this.bossUnit;
+        completed = !boss;
+        progressText = boss ? `❤ ${Math.ceil((boss.hp / boss.maxHp) * 100)}%` : '';
       }
       const zone = q.zone ? this.map.storyZones?.find((z) => z.id === q.zone) : undefined;
-      const tgt = q.target ?? (zone ? { tileX: zone.tileX, tileY: zone.tileY } : undefined);
+      const wagon = q.kind === 'escort' ? this.escortWagon : undefined;
+      const tgt =
+        wagon?.alive && !q.target
+          ? { tileX: Math.floor(wagon.x / TILE_SIZE), tileY: Math.floor(wagon.y / TILE_SIZE) }
+          : (q.target ?? (zone ? { tileX: zone.tileX, tileY: zone.tileY } : undefined));
       return {
         id: q.id,
         title: q.title,
@@ -1043,9 +1295,31 @@ export class RTSGame {
     }
   }
 
+  /** Units a command applies to; a player order also takes a unit off wagon-guard duty */
   private getUnitsByIds(ids: string[]): UnitEntity[] {
     const idSet = new Set(ids);
-    return this.units.filter((u) => u.alive && idSet.has(u.id));
+    const list = this.units.filter((u) => u.alive && !u.scripted && idSet.has(u.id));
+    if (this.escortId) for (const u of list) if (u.team === 0) u.escortFollow = false;
+    return list;
+  }
+
+  /** Escort chapters: these units (or the whole army) go back to guarding the wagon */
+  setEscortFollow(ids: string[] | 'all'): number {
+    const set = ids === 'all' ? null : new Set(ids);
+    let n = 0;
+    for (const u of this.units) {
+      if (!u.alive || u.team !== 0 || u.scripted || (set && !set.has(u.id))) continue;
+      const def = getUnitDef(u.defId);
+      if (def.isWorker || def.isNonCombatant) continue;
+      u.escortFollow = true;
+      n++;
+    }
+    const w = this.escortWagon;
+    if (n && w) {
+      this.spawnVfx({ kind: 'move_ping', x: w.x, y: w.y, color: '#4ade80', size: 30, maxAge: 0.5 });
+      this.onSfx?.('order');
+    }
+    return n;
   }
 
   /**
@@ -3825,6 +4099,24 @@ export class RTSGame {
               if (!b.alive) this.onBuildingDestroyed(b, ae.team);
             }
           }
+        } else if (ae.kind === 'dragonfire') {
+          // The telegraphed strike lands: everything still inside the ring burns
+          this.spawnVfx({ kind: 'explosion', x: ae.x, y: ae.y, color: '#f97316', size: ae.radius * 1.4, maxAge: 0.8 });
+          this.onSfx?.('boom');
+          for (const e of this.units) {
+            if (!e.alive || e.team === ae.team || e.team === 2 || e.team === 3) continue;
+            if (Math.hypot(e.x - ae.x, e.y - ae.y) <= ae.radius + getUnitDef(e.defId).radius * 0.5) {
+              this.damageUnit(source, e, ae.damagePerTick, 'magic');
+            }
+          }
+          for (const b of this.buildings) {
+            if (!b.alive || b.team !== 0) continue;
+            if (Math.hypot(b.x - ae.x, b.y - ae.y) <= ae.radius + 32) {
+              const bDef = this.getBuildingDef(b.defId);
+              applyBuildingDamage(b, Math.round(ae.damagePerTick * 0.6), 'magic', bDef.armor, bDef.armorType, this.elapsedTime);
+              if (!b.alive) this.onBuildingDestroyed(b, ae.team);
+            }
+          }
         } else if (ae.kind === 'healing_ward') {
           this.spawnVfx({ kind: 'ring', x: ae.x, y: ae.y, color: '#4ade80', size: ae.radius, maxAge: 0.65 });
           for (const a of this.units) {
@@ -3920,12 +4212,25 @@ export class RTSGame {
     const survived = !!rules?.surviveSeconds && this.elapsedTime >= rules.surviveSeconds;
     // A hero-start chapter is lost only when nothing of the player's is left at all
     const wipedOut =
-      !playerBuildings && (!rules?.heroStart || (!this.protagonistReturn && !this.units.some((u) => u.alive && u.team === 0)));
-    if (!enemyBuildings || survived) {
+      !playerBuildings &&
+      (!rules?.heroStart || (!this.protagonistReturn && !this.units.some((u) => u.alive && u.team === 0 && !u.scripted)));
+    const escorted = !!rules?.escort && this.escortState === 'arrived';
+    const escortLost = !!rules?.escort && !this.escortWagon?.alive;
+    const bossSlain = !!rules?.boss?.killToWin && !this.bossUnit;
+    // Escort chapters end only on arrival; the enemy's buildings are scenery there
+    if ((!enemyBuildings && !rules?.escort && !rules?.boss?.killToWin) || survived || escorted || bossSlain) {
       this.matchEnded = true;
       this.victory = true;
+      this.victoryReason = escorted ? 'escorted' : bossSlain ? 'boss_slain' : survived && enemyBuildings ? 'survived' : undefined;
       if (survived && enemyBuildings) this.pushAlert('🏆 坚守成功！', '#fde047');
+      if (escorted) this.pushAlert('🏆 辎重车安全抵达！', '#fde047');
+      if (bossSlain) this.pushAlert('🏆 巨龙伏诛！', '#fde047');
       this.onSfx?.('victory');
+    } else if (escortLost) {
+      this.matchEnded = true;
+      this.victory = false;
+      this.defeatReason = 'escort_lost';
+      this.onSfx?.('defeat');
     } else if (wipedOut) {
       this.matchEnded = true;
       this.victory = false;

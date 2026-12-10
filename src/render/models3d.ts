@@ -657,8 +657,9 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
   const body = new THREE.Group();
   root.add(body);
 
-  const isFlying = u.defId === 'gryphon' || u.defId === 'wind_rider' || u.defId === 'forest_drake';
-  const isHero = u.isHero || u.defId === 'warlord_boss';
+  const isDragon = u.defId === 'forest_drake' || u.defId === 'elder_dragon' || u.defId === 'dragon_whelp';
+  const isFlying = u.defId === 'gryphon' || u.defId === 'wind_rider' || isDragon;
+  const isHero = u.isHero || u.defId === 'warlord_boss' || u.defId === 'elder_dragon';
   const isMounted = u.defId === 'knight' || u.defId === 'raider';
   const isWorker = u.defId === 'peasant' || u.defId === 'peon';
   const isRobed =
@@ -670,7 +671,13 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     u.defId === 'witch_doctor';
 
   const baseScale =
-    u.defId === 'warlord_boss'
+    u.defId === 'elder_dragon'
+      ? 2.6
+      : u.defId === 'dragon_whelp'
+        ? 0.82
+        : u.defId === 'royal_wagon'
+          ? 1.15
+          : u.defId === 'warlord_boss'
       ? 1.45
       : u.defId === 'granite_golem'
         ? 1.48
@@ -1108,7 +1115,16 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     armR = arm(1);
     body.add(legL, legR, armL, armR);
   } else if (isFlying) {
-    const beastColor = u.defId === 'forest_drake' ? 0x15803d : u.defId === 'wind_rider' ? 0x92400e : 0xe5e0d8;
+    const beastColor =
+      u.defId === 'elder_dragon'
+        ? 0x7f1d1d
+        : u.defId === 'dragon_whelp'
+          ? 0xc2410c
+          : u.defId === 'forest_drake'
+            ? 0x15803d
+            : u.defId === 'wind_rider'
+              ? 0x92400e
+              : 0xe5e0d8;
     const beastMat = new THREE.MeshStandardMaterial({ color: beastColor, roughness: 0.65 });
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(6.2, 13, 8, 12), beastMat);
     torso.rotation.x = Math.PI / 2;
@@ -1116,7 +1132,7 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     const neck = makeCurvedTube([[0, 34, 8], [0, 38, 13], [0, 39, 17]], 3.6, beastMat);
     const tail = makeCurvedTube([[0, 32, -9], [0, 30, -17], [0, 33, -24]], 2.0, beastMat);
     body.add(torso, neck, tail);
-    if (u.defId === 'forest_drake' || u.defId === 'wind_rider') {
+    if (isDragon || u.defId === 'wind_rider') {
       // Dragon/wyvern head: horned snout, amber eyes, a ridge of bone spines down the back
       const dh = new THREE.Group();
       dh.position.set(0, 39.5, 18.5);
@@ -1140,6 +1156,29 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
         sp.rotation.x = -0.4;
         body.add(sp);
       }
+      if (u.defId === 'elder_dragon' || u.defId === 'dragon_whelp') {
+        // Molten throat and belly plates; the elder also wears a crown of swept-back horns and a spiked tail
+        const ember = new THREE.MeshStandardMaterial({ color: 0xfb923c, emissive: 0xea580c, emissiveIntensity: 1.6 });
+        const throat = new THREE.Mesh(new THREE.SphereGeometry(2.6, 10, 8), ember);
+        throat.scale.set(1, 1.3, 0.8);
+        throat.position.set(0, 35.5, 12.5);
+        body.add(throat);
+        const plateM = new THREE.MeshStandardMaterial({ color: 0xd6a35a, roughness: 0.5, metalness: 0.2 });
+        for (let i = 0; i < 4; i++) {
+          const plate = new THREE.Mesh(new THREE.BoxGeometry(6.4 - i * 0.6, 0.8, 3), plateM);
+          plate.position.set(0, 27.4 + i * 0.2, 6 - i * 4.2);
+          body.add(plate);
+        }
+        if (u.defId === 'elder_dragon') {
+          for (const sx of [-1, 1]) {
+            const big = makeCurvedTube([[sx * 1.2, 42, 17], [sx * 3.6, 45, 13], [sx * 4.4, 46, 8]], 0.9, pal.bone);
+            body.add(big);
+          }
+          const club = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), pal.bone);
+          club.position.set(0, 33, -25);
+          body.add(club);
+        }
+      }
     } else {
       const beak = new THREE.Mesh(new THREE.ConeGeometry(3.2, 7.5, 7), pal.gold);
       beak.rotation.x = Math.PI / 2;
@@ -1147,28 +1186,47 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       body.add(beak);
     }
 
-    // Sculpted swept feather wings
+    // Wings: swept feathers for gryphons and wyverns, scalloped membranes with bone fingers for dragons
     const wingShape = new THREE.Shape();
     wingShape.moveTo(0, 0);
-    wingShape.quadraticCurveTo(10, 5, 23, 2);
-    wingShape.quadraticCurveTo(18, -7, 12, -8);
-    wingShape.lineTo(0, -5);
+    if (isDragon) {
+      wingShape.quadraticCurveTo(12, 7, 25, 4);
+      wingShape.lineTo(20, -3);
+      wingShape.quadraticCurveTo(17, -2, 15, -8);
+      wingShape.quadraticCurveTo(11, -4, 8, -10);
+      wingShape.quadraticCurveTo(5, -5, 0, -7);
+    } else {
+      wingShape.quadraticCurveTo(10, 5, 23, 2);
+      wingShape.quadraticCurveTo(18, -7, 12, -8);
+      wingShape.lineTo(0, -5);
+    }
     wingShape.closePath();
-    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: 1.2, bevelEnabled: true, bevelSize: 0.4, bevelThickness: 0.4 });
+    const wingGeo = new THREE.ExtrudeGeometry(wingShape, { depth: isDragon ? 0.5 : 1.2, bevelEnabled: true, bevelSize: 0.4, bevelThickness: 0.4 });
     wingGeo.rotateX(Math.PI / 2);
+    const wingMat = isDragon
+      ? new THREE.MeshStandardMaterial({ color: new THREE.Color(beastColor).multiplyScalar(0.62), roughness: 0.8, side: THREE.DoubleSide })
+      : beastMat;
+    const fingers = (g: THREE.Object3D, sx: number) => {
+      if (!isDragon) return;
+      for (const [tx, tz] of [[25, 4], [15, -8], [8, -10]] as const) {
+        g.add(makeCurvedTube([[0, 0.6, 0], [sx * tx * 0.5, 1.4, tz * 0.3 + 1.5], [sx * tx, 0.8, -tz]], 0.45, pal.bone));
+      }
+    };
 
     wingL = new THREE.Group();
     wingL.position.set(-5, 36, 2);
-    const wl = new THREE.Mesh(wingGeo, beastMat);
+    const wl = new THREE.Mesh(wingGeo, wingMat);
     wl.scale.x = -1;
     wingL.add(wl);
+    fingers(wingL, -1);
 
     wingR = new THREE.Group();
     wingR.position.set(5, 36, 2);
-    wingR.add(new THREE.Mesh(wingGeo, beastMat));
+    wingR.add(new THREE.Mesh(wingGeo, wingMat));
+    fingers(wingR, 1);
     body.add(wingL, wingR);
 
-    if (u.defId !== 'forest_drake') {
+    if (!isDragon) {
       const rider = new THREE.Mesh(getSculptedCuirassGeo(), clothMat);
       rider.scale.setScalar(0.75);
       rider.position.set(0, 37, 0);
@@ -1227,6 +1285,95 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       body.add(rHead);
       head = rHead;
     }
+  } else if (u.defId === 'royal_wagon') {
+    // Royal supply wagon: a draught horse in the shafts, a covered cart in the team colour with a
+    // strongbox of crown gold at the tail and the royal banner on a pole
+    const coat = new THREE.MeshStandardMaterial({ color: 0x6b4a32, roughness: 0.8 });
+    const mane = new THREE.MeshStandardMaterial({ color: 0x2b1a10, roughness: 0.85 });
+    const hoof = { mat: mane, r: 1.9, sy: 0.6, sz: 1.2 };
+    const horse = new THREE.Mesh(new THREE.CapsuleGeometry(4.8, 11, 8, 12), coat);
+    horse.rotation.x = Math.PI / 2;
+    horse.position.set(0, 13, 17);
+    const neck = makeCurvedTube([[0, 15, 23], [0, 19.5, 26], [0, 22, 27.5]], 2.6, coat);
+    const hh = new THREE.Group();
+    hh.position.set(0, 22.5, 29);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(3.6, 3.8, 6.4), coat);
+    skull.position.z = 1.4;
+    skull.rotation.x = 0.35;
+    const maneTuft = new THREE.Mesh(new THREE.BoxGeometry(1.2, 4.5, 6), mane);
+    maneTuft.position.set(0, 1.5, -3);
+    hh.add(skull, maneTuft);
+    head = hh;
+    legL = makeLimb(-2.8, 11, 22, 1.7, 4.4, 4.2, coat, 0.4, hoof);
+    legR = makeLimb(2.8, 11, 22, 1.7, 4.4, 4.2, coat, 0.4, hoof);
+    legBL = makeLimb(-2.9, 11, 12, 1.9, 4.4, 4.2, coat, -0.3, hoof);
+    legBR = makeLimb(2.9, 11, 12, 1.9, 4.4, 4.2, coat, -0.3, hoof);
+    body.add(horse, neck, hh, legL, legR, legBL, legBR);
+    // Shafts from the cart to the horse's flanks
+    for (const sx of [-1, 1]) {
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 18, 6), pal.darkWood);
+      shaft.rotation.x = Math.PI / 2 - 0.12;
+      shaft.position.set(sx * 5.4, 11.5, 10);
+      body.add(shaft);
+    }
+    // Cart bed on four spoked wheels
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(14, 3, 22), pal.wood);
+    bed.position.set(0, 10, -8);
+    const sideM = pal.darkWood;
+    for (const sx of [-1, 1]) {
+      const side = new THREE.Mesh(new THREE.BoxGeometry(1, 4, 22), sideM);
+      side.position.set(sx * 7, 13, -8);
+      body.add(side);
+    }
+    body.add(bed);
+    const wheel = (x: number, z: number) => {
+      const w = new THREE.Group();
+      w.position.set(x, 6.2, z);
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.8, 6, 18), pal.darkIron);
+      rim.rotation.y = Math.PI / 2;
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 2.6, 8), pal.darkWood);
+      hub.rotation.z = Math.PI / 2;
+      w.add(rim, hub);
+      for (let k = 0; k < 4; k++) {
+        const sp = new THREE.Mesh(new THREE.BoxGeometry(0.7, 10.6, 0.9), pal.wood);
+        sp.rotation.x = (k / 4) * Math.PI;
+        w.add(sp);
+      }
+      return w;
+    };
+    for (const sx of [-8, 8]) for (const z of [-15, -1]) body.add(wheel(sx, z));
+    // Arched canvas cover over hoops, in the team colour
+    const cover = new THREE.Mesh(new THREE.CylinderGeometry(7.4, 7.4, 16, 16, 1, true, -Math.PI / 2, Math.PI), clothMat);
+    cover.rotation.x = Math.PI / 2;
+    cover.rotation.y = Math.PI / 2;
+    cover.position.set(0, 13.5, -6);
+    const coverIn = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 7.2, 16, 16, 1, true, -Math.PI / 2, Math.PI), pal.linen);
+    coverIn.rotation.copy(cover.rotation);
+    coverIn.position.copy(cover.position);
+    coverIn.scale.set(0.98, 1, 0.98);
+    body.add(cover, coverIn);
+    for (const z of [-13.5, -6, 1.5]) {
+      const hoop = new THREE.Mesh(new THREE.TorusGeometry(7.5, 0.45, 6, 16, Math.PI), pal.darkWood);
+      hoop.position.set(0, 13.5, z);
+      body.add(hoop);
+    }
+    // Strongbox at the tail: gold-banded chest with a lid of coins
+    const chest = new THREE.Mesh(new THREE.BoxGeometry(8, 5, 5), pal.darkWood);
+    chest.position.set(0, 14, -17.5);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(8.3, 1, 5.3), pal.gold);
+    band.position.set(0, 15.2, -17.5);
+    const coins = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 3, 1.6, 10), pal.gold);
+    coins.position.set(0, 17.2, -17.5);
+    body.add(chest, band, coins);
+    // Royal banner
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 26, 6), pal.wood);
+    pole.position.set(-6, 22, -16);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.4, 7, 9), clothMat);
+    flag.position.set(-6, 31, -20.4);
+    const crownM = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.5, 6, 10), pal.gold);
+    crownM.position.set(-5.7, 31, -20.4);
+    crownM.rotation.y = Math.PI / 2;
+    body.add(pole, flag, crownM);
   } else if (u.defId === 'demolisher') {
     // Orc catapult: spiked wheels, timber chassis, A-frame with an axle, and a throwing arm with a
     // counterweight and a burning boulder. The arm is authored pointing forward and flipped by a
