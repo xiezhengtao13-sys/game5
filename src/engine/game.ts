@@ -2651,7 +2651,8 @@ export class RTSGame {
         u.pathIndex = 0;
       }
       const dist = Math.hypot(tree.x - u.x, tree.y - u.y);
-      if (dist <= 56) {
+      // 48 still covers a diagonal neighbour tile (45px) but keeps choppers at the trunk
+      if (dist <= 48) {
         u.facing = Math.atan2(tree.y - u.y, tree.x - u.x);
         u.animTimer += dt * 7;
         u.harvestTimer += dt * gatherMult;

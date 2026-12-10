@@ -78,6 +78,8 @@ export class RTSRenderer3D {
   private projectileVis = new Map<string, { obj: THREE.Object3D; type: string; h0: number; h1: number; spin: number; lastX: number; lastY: number }>();
   private particles = new BattleParticles();
   private seenVfx = new WeakSet<object>();
+  /** Last tool-swing phase per working unit, to time chips with the strike. */
+  private workPhase = new Map<string, number>();
   /** Real-time seconds since the previous frame (for emitters that run inside sync passes). */
   private frameDt = 0;
   private areaMeshes = new Map<string, THREE.Group>();
@@ -825,19 +827,39 @@ export class RTSRenderer3D {
 
       const moving = Math.hypot(u.vx, u.vy) > 6;
       const walkCycle = Math.sin(u.animTimer * 1.6);
-      // Wood chips fly while a worker chops
-      if (!moving && u.order.type === 'gatherLumber' && u.harvestTimer > 0 && this.frameDt > 0 && Math.random() < this.frameDt * 3.2) {
-        const order = u.order;
-        const tree = game.trees.find((tr) => tr.id === order.targetTreeId);
-        const reach = tree ? Math.max(10, Math.hypot(tree.x - u.x, tree.y - u.y) - 10) : 15;
-        const cx = u.x + Math.cos(u.facing) * reach;
-        const cz = u.y + Math.sin(u.facing) * reach;
-        const cy = rig.root.position.y + 10;
-        for (let k = 0; k < 3; k++) {
-          const a = u.facing + Math.PI + (Math.random() - 0.5) * 2.2;
-          const sp = 30 + Math.random() * 40;
-          this.particles.smoke.spawn({ x: cx, y: cy, z: cz, vx: Math.cos(a) * sp, vy: 50 + Math.random() * 50, vz: Math.sin(a) * sp, life: 0.55 + Math.random() * 0.3, size: 3 + Math.random() * 1.6, color: Math.random() < 0.5 ? 0xd6b27a : 0xa47148, alpha: 1, gravity: 260 });
+      // Workers swing their tool while chopping or building: slow lift, fast strike
+      const ot = u.order.type;
+      const working = !moving && ((ot === 'gatherLumber' && u.harvestTimer > 0) || ot === 'build' || ot === 'repair');
+      const seed = u.x * 0.013 + u.y * 0.007;
+      let workSwing: number | null = null;
+      if (working) {
+        const phase = (((t + seed) / 0.85) % 1 + 1) % 1;
+        if (phase < 0.62) {
+          const e = phase / 0.62;
+          workSwing = -0.5 - 2.2 * (e * e * (3 - 2 * e));
+        } else {
+          workSwing = -2.7 + 2.2 * Math.min(1, ((phase - 0.62) / 0.38) * 1.6);
         }
+        const prev = this.workPhase.get(u.id) ?? phase;
+        this.workPhase.set(u.id, phase);
+        // The tool lands: chips from the trunk, sawdust at the scaffold
+        if (prev < 0.84 && phase >= 0.84 && this.frameDt > 0) {
+          const order = u.order;
+          const tree = order.type === 'gatherLumber' ? game.trees.find((tr) => tr.id === order.targetTreeId) : undefined;
+          const reach = tree ? Math.max(10, Math.hypot(tree.x - u.x, tree.y - u.y) - 10) : 18;
+          const cx = u.x + Math.cos(u.facing) * reach;
+          const cz = u.y + Math.sin(u.facing) * reach;
+          const cy = rig.root.position.y + (tree ? 10 : 6);
+          const n = tree ? 4 : 2;
+          for (let k = 0; k < n; k++) {
+            const a = u.facing + Math.PI + (Math.random() - 0.5) * 2.2;
+            const sp = 30 + Math.random() * 40;
+            this.particles.smoke.spawn({ x: cx, y: cy, z: cz, vx: Math.cos(a) * sp, vy: 50 + Math.random() * 50, vz: Math.sin(a) * sp, life: 0.55 + Math.random() * 0.3, size: 3 + Math.random() * 1.6, color: Math.random() < 0.5 ? 0xd6b27a : 0xa47148, alpha: 1, gravity: 260 });
+          }
+          if (!tree) this.particles.smoke.spawn({ x: cx, y: cy, z: cz, vy: 10, life: 0.6, size: 5, size1: 12, color: 0xc8b48c, alpha: 0.4 });
+        }
+      } else if (this.workPhase.has(u.id)) {
+        this.workPhase.delete(u.id);
       }
       if (rig.legL && rig.legR) {
         rig.legL.rotation.x = moving ? walkCycle * 0.65 : 0;
@@ -846,7 +868,7 @@ export class RTSRenderer3D {
         if (rig.legBL) rig.legBL.rotation.x = rig.legR.rotation.x;
       }
       if (rig.armL) {
-        rig.armL.rotation.x = moving ? -walkCycle * 0.45 : 0;
+        rig.armL.rotation.x = moving ? -walkCycle * 0.45 : workSwing !== null ? workSwing * 0.35 : Math.sin(t * 1.9 + seed + 1.3) * 0.04;
       }
       const ranged = !!getUnitDef(u.defId).projectileType;
       if (rig.armR && u.defId === 'demolisher') {
@@ -859,8 +881,11 @@ export class RTSRenderer3D {
           rig.armR.rotation.x = -1.25 + (u.attackAnimTimer / 0.25) * 0.4;
         } else if (u.attackAnimTimer > 0) {
           rig.armR.rotation.x = -1.6 + Math.sin(u.attackAnimTimer * 24) * 1.4;
+        } else if (workSwing !== null) {
+          rig.armR.rotation.x = workSwing;
         } else {
-          rig.armR.rotation.x = moving ? walkCycle * 0.45 : -0.12;
+          // Idle: arms hang with a slow breathing sway
+          rig.armR.rotation.x = moving ? walkCycle * 0.45 : -0.12 + Math.sin(t * 1.9 + seed) * 0.05;
         }
       }
       if (rig.slashArc) {
@@ -878,7 +903,7 @@ export class RTSRenderer3D {
         rig.wingR.rotation.z = -flap;
         rig.body.position.y = Math.sin(t * 4 + u.y) * 3.5;
       } else {
-        rig.body.position.y = moving ? Math.abs(walkCycle) * 2.2 : 0;
+        rig.body.position.y = moving ? Math.abs(walkCycle) * 2.2 : Math.sin(t * 1.9 + seed) * 0.35;
       }
       if (rig.orb) {
         rig.orb.rotation.y = t * 2.6;
@@ -909,6 +934,7 @@ export class RTSRenderer3D {
           this.retire(rig.root, false);
         }
         this.unitRigs.delete(id);
+        this.workPhase.delete(id);
       }
     }
   }
