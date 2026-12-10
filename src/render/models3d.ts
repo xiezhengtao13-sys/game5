@@ -19,6 +19,9 @@ export interface UnitRig3D {
   armR?: THREE.Object3D;
   legL?: THREE.Object3D;
   legR?: THREE.Object3D;
+  /** Hind legs of four-legged beasts (they trot: each swings with the opposite fore leg). */
+  legBL?: THREE.Object3D;
+  legBR?: THREE.Object3D;
   cape?: THREE.Object3D;
   wingL?: THREE.Object3D;
   wingR?: THREE.Object3D;
@@ -361,7 +364,7 @@ function makeCurvedTube(points: [number, number, number][], radius: number, mat:
 // into one merged mesh per material, build that template once per
 // unit type/team, and hand out cheap clones that share geometry.
 
-const RIG_PIVOTS = ['body', 'head', 'armL', 'armR', 'legL', 'legR', 'cape', 'wingL', 'wingR', 'orb'] as const;
+const RIG_PIVOTS = ['body', 'head', 'armL', 'armR', 'legL', 'legR', 'legBL', 'legBR', 'cape', 'wingL', 'wingR', 'orb'] as const;
 const RIG_TOGGLES = ['slashArc', 'selectionRing', 'heroHalo', 'carryGold', 'carryWood', 'shieldBubble', 'bladestormRing'] as const;
 type RigPartKey = (typeof RIG_PIVOTS)[number] | (typeof RIG_TOGGLES)[number];
 
@@ -633,6 +636,8 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
   let armR: THREE.Object3D | undefined;
   let legL: THREE.Object3D | undefined;
   let legR: THREE.Object3D | undefined;
+  let legBL: THREE.Object3D | undefined;
+  let legBR: THREE.Object3D | undefined;
   let cape: THREE.Object3D | undefined;
   let wingL: THREE.Object3D | undefined;
   let wingR: THREE.Object3D | undefined;
@@ -678,6 +683,64 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     armL = makeCurvedTube([[-9, 24, 0], [-14, 21, 5], [-11, 16, 10]], 2.6, pal.iceCrystal);
     armR = makeCurvedTube([[9, 24, 0], [14, 21, 5], [11, 16, 10]], 2.6, pal.iceCrystal);
     body.add(armL, armR);
+  } else if (u.defId === 'frost_wolf') {
+    // Shaggy white wolf: deep chest, grey saddle, ruff, icy eyes, four jointed legs
+    const fur = new THREE.MeshStandardMaterial({ color: 0xd3dae2, roughness: 0.9 });
+    const saddle = new THREE.MeshStandardMaterial({ color: 0x66727f, roughness: 0.9 });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6 });
+    const eye = new THREE.MeshStandardMaterial({ color: 0xbaf0ff, emissive: 0x38bdf8, emissiveIntensity: 1.6 });
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(5, 12, 8, 12), fur);
+    torso.rotation.x = Math.PI / 2;
+    torso.position.set(0, 13.5, -0.5);
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(6.3, 12, 10), fur);
+    chest.scale.set(1, 1.1, 1.05);
+    chest.position.set(0, 14, 6);
+    const back = new THREE.Mesh(new THREE.CapsuleGeometry(3.4, 11, 6, 10), saddle);
+    back.rotation.x = Math.PI / 2;
+    back.position.set(0, 17.4, -1.5);
+    const ruff = new THREE.Mesh(new THREE.ConeGeometry(6.6, 7, 10, 1, true), fur);
+    ruff.rotation.x = Math.PI / 2 + 0.5;
+    ruff.position.set(0, 17.5, 9.5);
+    const hd = new THREE.Group();
+    hd.position.set(0, 19.5, 12.5);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(4.2, 12, 10), fur);
+    skull.scale.set(1, 0.92, 1.12);
+    const snout = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.6, 6.4, 8), fur);
+    snout.rotation.x = Math.PI / 2;
+    snout.position.set(0, -1.2, 5.2);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 6), dark);
+    nose.position.set(0, -0.9, 8.4);
+    hd.add(skull, snout, nose);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(1.5, 4.6, 5), saddle);
+      ear.position.set(sx * 2.3, 3.8, -0.6);
+      ear.rotation.z = -sx * 0.28;
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 6), eye);
+      e.position.set(sx * 1.9, 0.9, 3.5);
+      hd.add(ear, e);
+    }
+    head = hd;
+    const tail = makeCurvedTube([[0, 15, -9], [0, 14, -14], [0, 10.5, -18.5]], 2.1, fur);
+    const tailTip = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 6), saddle);
+    tailTip.position.set(0, 10.3, -18.8);
+    const buildLeg = (x: number, z: number, thick: number) => {
+      const lg = new THREE.Group();
+      lg.position.set(x, 12, z);
+      const upper = new THREE.Mesh(new THREE.CapsuleGeometry(thick, 5, 4, 8), fur);
+      upper.position.y = -3.6;
+      const lower = new THREE.Mesh(new THREE.CapsuleGeometry(thick * 0.72, 4.2, 4, 8), fur);
+      lower.position.set(0, -8.2, 0.4);
+      const paw = new THREE.Mesh(new THREE.SphereGeometry(thick * 0.95, 8, 6), saddle);
+      paw.scale.set(1, 0.6, 1.3);
+      paw.position.set(0, -11.2, 1);
+      lg.add(upper, lower, paw);
+      return lg;
+    };
+    legL = buildLeg(-3, 7, 1.9);
+    legR = buildLeg(3, 7, 1.9);
+    legBL = buildLeg(-3.2, -7, 2.1);
+    legBR = buildLeg(3.2, -7, 2.1);
+    body.add(torso, chest, back, ruff, hd, tail, tailTip, legL, legR, legBL, legBR);
   } else if (u.defId === 'spirit_wolf') {
     const wolfMat = new THREE.MeshStandardMaterial({
       color: 0xa855f7,
@@ -1319,6 +1382,8 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     armR,
     legL,
     legR,
+    legBL,
+    legBR,
     cape,
     wingL,
     wingR,

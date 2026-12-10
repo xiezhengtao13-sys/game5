@@ -785,6 +785,8 @@ export class RTSRenderer3D {
       if (rig.legL && rig.legR) {
         rig.legL.rotation.x = moving ? walkCycle * 0.65 : 0;
         rig.legR.rotation.x = moving ? -walkCycle * 0.65 : 0;
+        if (rig.legBR) rig.legBR.rotation.x = rig.legL.rotation.x;
+        if (rig.legBL) rig.legBL.rotation.x = rig.legR.rotation.x;
       }
       if (rig.armL) {
         rig.armL.rotation.x = moving ? -walkCycle * 0.45 : 0;

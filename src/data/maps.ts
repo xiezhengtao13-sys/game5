@@ -230,8 +230,8 @@ function frozenLake(): MapDef {
     shops: [{ tileX: 22, tileY: 24 }],
     creepCamps: [
       { id: 'fl_green_n', mirrorId: 'fl_green_s', tier: 'easy', tileX: 25, tileY: 10, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
-      { id: 'fl_nw', mirrorId: 'fl_se', tier: 'medium', tileX: 16, tileY: 14, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
-      { id: 'fl_ne', mirrorId: 'fl_sw', tier: 'medium', tileX: 55, tileY: 27, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
+      { id: 'fl_nw', mirrorId: 'fl_se', tier: 'medium', tileX: 16, tileY: 14, units: ['ogre_warrior', 'frost_wolf', 'gnoll_scout'], dropRarity: 'rare' },
+      { id: 'fl_ne', mirrorId: 'fl_sw', tier: 'medium', tileX: 55, tileY: 27, units: ['frost_wolf', 'frost_wolf', 'gnoll_poacher'], dropRarity: 'rare' },
       {
         id: 'fl_red_n',
         mirrorId: 'fl_red_s',
