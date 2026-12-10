@@ -259,6 +259,8 @@ export class Portrait3DViewer {
   private stage: THREE.Group;
   private currentKey = '';
   private rig: UnitRig3D | null = null;
+  /** Units hiding behind a big shield turn their weapon side to the portrait camera. */
+  private baseYaw = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -291,6 +293,7 @@ export class Portrait3DViewer {
       this.currentKey = key;
       this.stage.clear();
       this.rig = null;
+      this.baseYaw = 0;
       if (isBuilding) {
         const bRig = createBuildingRig3D(makeDummyBuilding(defId));
         bRig.selectionRing.visible = false;
@@ -303,6 +306,7 @@ export class Portrait3DViewer {
         uRig.selectionRing.visible = false;
         if (uRig.heroHalo) uRig.heroHalo.visible = false;
         this.rig = uRig;
+        this.baseYaw = defId === 'grunt' ? 0.8 : 0;
         this.stage.add(uRig.root);
         // Frame head and shoulders wherever the head actually is (mounted riders sit high,
         // heroes are scaled up), and pivot the idle sway around it.
@@ -318,12 +322,12 @@ export class Portrait3DViewer {
         uRig.root.position.z -= head.z;
         const sc = uRig.baseScale || 1;
         const dist = 37 * sc;
-        this.camera.position.set(dist * 0.16, head.y + 3 * sc, dist);
+        this.camera.position.set(dist * 0.16, head.y + 5.5 * sc, dist);
         this.camera.lookAt(0, head.y - 3 * sc, 0);
       }
     }
 
-    this.stage.rotation.y = Math.sin(time * 0.9) * 0.35;
+    this.stage.rotation.y = this.baseYaw + Math.sin(time * 0.9) * (this.baseYaw ? 0.18 : 0.35);
     if (this.rig) {
       this.rig.body.position.y = Math.sin(time * 2.6) * 0.8;
       if (this.rig.orb) this.rig.orb.rotation.y = time * 2.5;

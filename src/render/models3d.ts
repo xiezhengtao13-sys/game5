@@ -72,6 +72,12 @@ class MaterialPalette {
   foliageBush: THREE.MeshStandardMaterial;
   mossyRock: THREE.MeshStandardMaterial;
   mossCap: THREE.MeshStandardMaterial;
+  bone: THREE.MeshStandardMaterial;
+  fur: THREE.MeshStandardMaterial;
+  leather: THREE.MeshStandardMaterial;
+  linen: THREE.MeshStandardMaterial;
+  featherRed: THREE.MeshStandardMaterial;
+  hair: THREE.MeshStandardMaterial;
 
   private teamMats = new Map<string, THREE.MeshStandardMaterial>();
   private roofMats = new Map<string, THREE.MeshStandardMaterial>();
@@ -170,6 +176,12 @@ class MaterialPalette {
     this.foliageBush = new THREE.MeshStandardMaterial({ color: 0x2f8f47, roughness: 0.82 });
     this.mossyRock = new THREE.MeshStandardMaterial({ color: 0x8a867c, roughness: 0.95, flatShading: true });
     this.mossCap = new THREE.MeshStandardMaterial({ color: 0x4f7a32, roughness: 0.95, flatShading: true });
+    this.bone = new THREE.MeshStandardMaterial({ color: 0xe9dfc8, roughness: 0.58 });
+    this.fur = new THREE.MeshStandardMaterial({ color: 0x6b6158, roughness: 0.92, flatShading: true });
+    this.leather = new THREE.MeshStandardMaterial({ color: 0x7c4a2a, roughness: 0.78 });
+    this.linen = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.66 });
+    this.featherRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7, side: THREE.DoubleSide });
+    this.hair = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.85 });
   }
 
   getTeamCloth(team: TeamId, tint?: string): THREE.MeshStandardMaterial {
@@ -726,9 +738,60 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       const rider = new THREE.Mesh(getSculptedCuirassGeo(), clothMat);
       rider.scale.setScalar(0.75);
       rider.position.set(0, 37, 0);
-      const rHead = new THREE.Mesh(new THREE.SphereGeometry(3.8, 12, 10), pal.steel);
-      rHead.position.set(0, 49, 0);
-      body.add(rider, rHead);
+      body.add(rider);
+      // Rider's head: a face, and the unit's own headgear (winged helm / orc leather cap)
+      const isOrcRider = u.defId === 'wind_rider';
+      const rHead = new THREE.Group();
+      rHead.position.set(0, 48.6, 0);
+      const skull = new THREE.Mesh(new THREE.SphereGeometry(3.8, 12, 10), isOrcRider ? pal.skinOrc : pal.skinHuman);
+      const brow = new THREE.Mesh(new THREE.BoxGeometry(4.9, 1.1, 1.2), pal.darkIron);
+      brow.position.set(0, 0.5, 3.4);
+      rHead.add(skull, brow);
+      if (isOrcRider) {
+        const cap = new THREE.Mesh(new THREE.SphereGeometry(4.1, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), pal.leather);
+        cap.position.y = 0.7;
+        const knot = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 1.2, 3, 8), pal.hair);
+        knot.position.set(0, 5.4, -1);
+        knot.rotation.x = -0.4;
+        rHead.add(cap, knot);
+        for (const sx of [-1, 1]) {
+          const g = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 0.7, 10), pal.iceCrystal);
+          g.rotation.x = Math.PI / 2;
+          g.position.set(sx * 1.35, 2.0, 3.6);
+          const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.5, 1.9, 6), pal.bone);
+          tusk.position.set(sx * 1.45, -1.7, 3.3);
+          tusk.rotation.set(-0.2, 0, -sx * 0.25);
+          rHead.add(g, tusk);
+        }
+        // Throwing spear
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 26, 6), pal.wood);
+        shaft.position.set(6, 45, 2);
+        shaft.rotation.x = 0.5;
+        const tip = new THREE.Mesh(new THREE.ConeGeometry(1.1, 4, 6), pal.steel);
+        tip.position.set(6, 45 + 13 * Math.cos(0.5), 2 + 13 * Math.sin(0.5));
+        tip.rotation.x = 0.5;
+        body.add(shaft, tip);
+      } else {
+        const helm = new THREE.Mesh(new THREE.SphereGeometry(4.2, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), pal.steel);
+        helm.position.y = 0.7;
+        rHead.add(helm);
+        for (const sx of [-1, 1]) {
+          const wing = new THREE.Mesh(new THREE.BoxGeometry(0.45, 3, 4.8), pal.linen);
+          wing.position.set(sx * 4.2, 3.6, -0.5);
+          wing.rotation.set(0.35, 0, -sx * 0.45);
+          rHead.add(wing);
+        }
+        // Storm hammer
+        const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.55, 14, 6), pal.wood);
+        handle.position.set(6, 46, 2);
+        handle.rotation.x = 0.35;
+        const hammer = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.4, 3.4), pal.steel);
+        hammer.position.set(6, 46 + 7 * Math.cos(0.35), 2 + 7 * Math.sin(0.35));
+        hammer.rotation.x = 0.35;
+        body.add(handle, hammer);
+      }
+      body.add(rHead);
+      head = rHead;
     }
   } else if (u.defId === 'demolisher') {
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(20, 6.5, 26), pal.wood);
@@ -970,10 +1033,106 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
         pal.darkIron
       );
       headGroup.add(band, ponytail);
+    } else if (u.defId === 'peon') {
+      // Knotted leather bandana instead of the peasant's straw hat
+      const band = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.9, 8, 16), pal.leather);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 1.8;
+      const knot = new THREE.Mesh(new THREE.BoxGeometry(1.6, 1.6, 1.6), pal.leather);
+      knot.position.set(0, 1.8, -4.8);
+      const tail = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.2, 0.4), pal.leather);
+      tail.position.set(0.6, 0, -5.3);
+      tail.rotation.z = 0.3;
+      headGroup.add(band, knot, tail);
     } else if (isWorker) {
       const brim = new THREE.Mesh(new THREE.CylinderGeometry(3.4, 7.6, 2.6, 14), pal.wood);
       brim.position.y = 3.6;
       headGroup.add(brim);
+    } else if (u.defId === 'rifleman') {
+      // Brimmed steel kettle hat with a team-colour band
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(7.4, 7.4, 0.7, 20), pal.steel);
+      brim.position.y = 2.1;
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(4.9, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), pal.steel);
+      dome.position.y = 2.0;
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(4.95, 4.95, 1.1, 16, 1, true), clothMat);
+      band.position.y = 2.9;
+      headGroup.add(brim, dome, band);
+    } else if (u.defId === 'priest') {
+      // White mitre with a gold stripe
+      const mitre = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 4.6, 7.6, 14), pal.linen);
+      mitre.position.y = 5.6;
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.1, 7.6, 0.5), pal.gold);
+      stripe.position.set(0, 5.6, 3.85);
+      stripe.rotation.x = -0.22;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(4.55, 0.55, 8, 18), pal.gold);
+      rim.rotation.x = Math.PI / 2;
+      rim.position.y = 1.9;
+      headGroup.add(mitre, stripe, rim);
+    } else if (u.defId === 'headhunter') {
+      // Bone headband and a red mohawk
+      const band = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.7, 8, 16), pal.bone);
+      band.rotation.x = Math.PI / 2;
+      band.position.y = 1.6;
+      headGroup.add(band);
+      for (let i = 0; i < 5; i++) {
+        const spike = new THREE.Mesh(new THREE.ConeGeometry(0.95, 3.6 - Math.abs(i - 2) * 0.5, 6), pal.featherRed);
+        spike.position.set(0, 4.6 - Math.abs(i - 2) * 0.35, 2.8 - i * 1.7);
+        spike.rotation.x = -0.25 + i * 0.12;
+        headGroup.add(spike);
+      }
+    } else if (u.defId === 'shaman') {
+      // Bone skull-cap crowned with feathers
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(4.9, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.45), pal.bone);
+      cap.position.y = 0.9;
+      headGroup.add(cap);
+      for (const [x, rz, mat] of [[-1.6, 0.35, pal.featherRed], [0, 0, pal.linen], [1.6, -0.35, pal.featherRed]] as const) {
+        const f = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 0.3), mat);
+        f.position.set(x, 7.2, -2.2);
+        f.rotation.set(-0.35, 0, rz);
+        headGroup.add(f);
+      }
+    } else if (u.defId === 'witch_doctor') {
+      // Painted bone mask and a fan of feathers
+      const mask = new THREE.Mesh(new THREE.BoxGeometry(6.2, 7.4, 0.9), pal.bone);
+      mask.position.set(0, -0.2, 4.7);
+      headGroup.add(mask);
+      for (const sx of [-1, 1]) {
+        const eye = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.8, 0.3), pal.darkIron);
+        eye.position.set(sx * 1.4, 0.8, 5.2);
+        headGroup.add(eye);
+      }
+      const paint = new THREE.Mesh(new THREE.BoxGeometry(0.7, 5.2, 0.3), pal.featherRed);
+      paint.position.set(0, -0.6, 5.2);
+      headGroup.add(paint);
+      for (let i = 0; i < 5; i++) {
+        const f = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.6, 0.3), i % 2 ? pal.linen : pal.featherRed);
+        f.position.set((i - 2) * 1.6, 6.8, 2.2);
+        f.rotation.z = -(i - 2) * 0.28;
+        headGroup.add(f);
+      }
+    } else if (u.defId === 'farseer') {
+      // Wolf-pelt hood: the wolf's head sits on top, ears up
+      const hood = new THREE.Mesh(new THREE.SphereGeometry(5.4, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), pal.fur);
+      hood.position.y = 0.4;
+      const snout = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.4, 4.2), pal.fur);
+      snout.position.set(0, 4.6, 3.4);
+      const nose = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1, 0.8), pal.hair);
+      nose.position.set(0, 4.9, 5.6);
+      headGroup.add(hood, snout, nose);
+      for (const sx of [-1, 1]) {
+        const ear = new THREE.Mesh(new THREE.ConeGeometry(1.2, 3, 6), pal.fur);
+        ear.position.set(sx * 2.6, 6.2, 0.6);
+        ear.rotation.z = -sx * 0.25;
+        headGroup.add(ear);
+      }
+    } else if (u.defId === 'raider') {
+      // Leather cap with a black topknot
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(4.85, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5), pal.leather);
+      cap.position.y = 0.8;
+      const knot = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 3.6, 8), pal.hair);
+      knot.position.set(0, 6.4, -1.2);
+      knot.rotation.x = -0.4;
+      headGroup.add(cap, knot);
     } else if (['footman', 'knight', 'spirit_guardian'].includes(u.defId)) {
       const helm = new THREE.Mesh(
         new THREE.SphereGeometry(5.0, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.65),
@@ -986,6 +1145,15 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       const hood = new THREE.Mesh(new THREE.ConeGeometry(5.6, 7.2, 12), clothMat);
       hood.position.y = 4.4;
       headGroup.add(hood);
+    }
+    // Orcs show their tusks under whatever they wear (not behind a mask)
+    if (skinMat === pal.skinOrc && u.defId !== 'witch_doctor') {
+      for (const sx of [-1, 1]) {
+        const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.6, 2.2, 6), pal.bone);
+        tusk.position.set(sx * 1.7, -2.0, 3.9);
+        tusk.rotation.set(-0.2, 0, -sx * 0.25);
+        headGroup.add(tusk);
+      }
     }
     body.add(headGroup);
     head = headGroup;
