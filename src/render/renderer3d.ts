@@ -21,6 +21,7 @@ import {
   createBuildingRig3D,
   createBushMesh3D,
   createUnitRig3D,
+  releaseRig,
   type BuildingRig3D,
   type UnitRig3D,
 } from './models3d';
@@ -963,7 +964,7 @@ export class RTSRenderer3D {
       aliveIds.add(u.id);
       let rig = this.unitRigs.get(u.id);
       if (!rig || rig.glbVersion !== glbVer) {
-        if (rig) this.scene.remove(rig.root);
+        if (rig) this.dropRoot(rig.root);
         rig = createUnitRig3D(u);
         patchObjectFow(rig.root);
         this.scene.add(rig.root);
@@ -1112,7 +1113,7 @@ export class RTSRenderer3D {
       if (!aliveIds.has(id)) {
         const dead = game.units.find((u) => u.id === id);
         // Expired summons/illusions vanish in their puff of smoke instead of falling
-        if (dead && dead.summonLifetime !== undefined && dead.summonLifetime <= 0) this.scene.remove(rig.root);
+        if (dead && dead.summonLifetime !== undefined && dead.summonLifetime <= 0) this.dropRoot(rig.root);
         else {
           rig.selectionRing.visible = false;
           if (rig.heroHalo) rig.heroHalo.visible = false;
@@ -1125,9 +1126,15 @@ export class RTSRenderer3D {
     }
   }
 
+  /** Take a unit or building model out of the scene and free its per-instance GPU data. */
+  private dropRoot(root: THREE.Object3D): void {
+    this.scene.remove(root);
+    releaseRig(root);
+  }
+
   private retire(root: THREE.Object3D, building: boolean): void {
     if (!root.visible) {
-      this.scene.remove(root);
+      this.dropRoot(root);
       return;
     }
     root.rotation.order = 'YXZ';
@@ -1147,7 +1154,7 @@ export class RTSRenderer3D {
       tilt: Math.random() < 0.5 ? -1 : 1,
       drop: building ? Math.max(60, this.tmpBox.setFromObject(root).max.y - root.position.y) : 14,
     });
-    if (this.fallers.length > 48) this.scene.remove(this.fallers.shift()!.root);
+    if (this.fallers.length > 48) this.dropRoot(this.fallers.shift()!.root);
   }
 
   private spawnRubble(x: number, z: number, radius: number): void {
@@ -1235,7 +1242,7 @@ export class RTSRenderer3D {
         f.root.position.y = f.ground + (f.y0 - f.ground) * (1 - fall * fall) - f.drop * sink;
       }
       if (k >= 1) {
-        this.scene.remove(f.root);
+        this.dropRoot(f.root);
         this.fallers.splice(i, 1);
       }
     }

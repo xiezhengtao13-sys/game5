@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingEntity, TeamId, UnitEntity } from '../types';
 import { buildBuildingModel } from './buildings3d';
+import { isPlainPbr, LayeredSet, plainPbrSource, vertexPbrMaterial, writePlainPbr } from './mergedMaterials';
 import { getUnitDef } from '../engine/combat';
 import { glbRegistry } from './gltfRegistry';
 import {
@@ -186,6 +187,8 @@ class MaterialPalette {
     this.linen = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.66 });
     this.featherRed = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.7, side: THREE.DoubleSide });
     this.hair = new THREE.MeshStandardMaterial({ color: 0x1c1917, roughness: 0.85 });
+    // Unit armour, wood and stone sample one texture array, so a soldier's textured parts draw in one call
+    for (const m of [this.steel, this.gold, this.darkIron, this.wood, this.darkWood, this.stone, this.darkStone]) UNIT_LAYERS.add(m);
   }
 
   getTeamCloth(team: TeamId, tint?: string): THREE.MeshStandardMaterial {
@@ -228,6 +231,7 @@ class MaterialPalette {
   }
 }
 
+const UNIT_LAYERS = new LayeredSet('unit');
 let sharedPalette: MaterialPalette | null = null;
 export function getPalette(): MaterialPalette {
   if (!sharedPalette) sharedPalette = new MaterialPalette();
@@ -459,66 +463,130 @@ function normalizeForMerge(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.B
   return g;
 }
 
-function bakeRig(rig: UnitRig3D): void {
-  const pivots = new Set<THREE.Object3D>([rig.root]);
-  for (const k of RIG_PIVOTS) {
-    const o = rig[k] as THREE.Object3D | undefined;
-    if (o) pivots.add(o);
-  }
+/**
+ * Bake a procedural rig into skinned meshes: every part stays attached to its pivot (the pivots act as bones),
+ * but the whole unit draws in a few calls instead of one per part and material. Plain-coloured parts share one
+ * vertex-coloured material; textured ones keep their own.
+ */
+function skinRig(rig: UnitRig3D): void {
+  const pivotKeys = RIG_PIVOTS.filter((k) => rig[k]);
+  const bones: THREE.Object3D[] = [rig.root, ...pivotKeys.map((k) => rig[k] as THREE.Object3D)];
+  const boneIndex = new Map(bones.map((b, i) => [b, i]));
   const toggles = new Set<THREE.Object3D>();
   for (const k of RIG_TOGGLES) {
     const o = rig[k] as THREE.Object3D | undefined;
     if (o) toggles.add(o);
   }
   rig.root.updateMatrixWorld(true);
-
-  const hasPivotBelow = (o: THREE.Object3D): boolean => {
-    let found = false;
-    o.traverse((c) => {
-      if (c !== o && (pivots.has(c) || toggles.has(c))) found = true;
-    });
-    return found;
-  };
-
-  for (const pivot of pivots) {
-    const inv = new THREE.Matrix4().copy(pivot.matrixWorld).invert();
-    const buckets = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; meshes: THREE.Mesh[] }>();
-    const visit = (o: THREE.Object3D) => {
-      for (const child of o.children) {
-        if (pivots.has(child) || toggles.has(child)) continue;
-        const mesh = child as THREE.Mesh;
-        if (
-          mesh.isMesh &&
-          !(mesh as unknown as THREE.InstancedMesh).isInstancedMesh &&
-          !Array.isArray(mesh.material) &&
-          mesh.visible &&
-          !hasPivotBelow(mesh)
-        ) {
-          const rel = new THREE.Matrix4().multiplyMatrices(inv, mesh.matrixWorld);
-          let b = buckets.get(mesh.material);
-          if (!b) {
-            b = { geos: [], meshes: [] };
-            buckets.set(mesh.material, b);
-          }
-          b.geos.push(normalizeForMerge(mesh.geometry, rel));
-          b.meshes.push(mesh);
+  const rootInv = new THREE.Matrix4().copy(rig.root.matrixWorld).invert();
+  const plain = vertexPbrMaterial();
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  const merged: THREE.Mesh[] = [];
+  const visit = (o: THREE.Object3D, bone: number) => {
+    for (const child of o.children) {
+      if (toggles.has(child) || !child.visible) continue;
+      const own = boneIndex.get(child);
+      const mesh = child as THREE.Mesh;
+      const mat = mesh.material as THREE.Material;
+      if (
+        own === undefined &&
+        mesh.isMesh &&
+        !(mesh as THREE.SkinnedMesh).isSkinnedMesh &&
+        !(mesh as unknown as THREE.InstancedMesh).isInstancedMesh &&
+        !Array.isArray(mat) &&
+        (mat as THREE.MeshStandardMaterial).isMeshStandardMaterial &&
+        mesh.renderOrder === 0 &&
+        mesh.children.length === 0
+      ) {
+        const g = normalizeForMerge(mesh.geometry, new THREE.Matrix4().multiplyMatrices(rootInv, mesh.matrixWorld));
+        const n = g.attributes.position.count;
+        const idx = new Uint16Array(n * 4);
+        const w = new Float32Array(n * 4);
+        for (let i = 0; i < n; i++) {
+          idx[i * 4] = bone;
+          w[i * 4] = 1;
         }
-        visit(child);
+        g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+        g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(w, 4));
+        let target: THREE.Material = mat;
+        const layered = UNIT_LAYERS.write(g, mat);
+        if (layered) target = layered;
+        else if (isPlainPbr(mat)) {
+          writePlainPbr(g, plainPbrSource(mat));
+          target = plain;
+        }
+        let list = buckets.get(target);
+        if (!list) buckets.set(target, (list = []));
+        list.push(g);
+        merged.push(mesh);
+        continue;
       }
-    };
-    visit(pivot);
-    for (const [mat, b] of buckets) {
-      if (b.meshes.length < 2) continue;
-      const merged = mergeGeometries(b.geos, false);
-      if (!merged) continue;
-      merged.computeBoundingSphere();
-      for (const m of b.meshes) m.parent?.remove(m);
-      const bakedMesh = new THREE.Mesh(merged, mat);
-      bakedMesh.castShadow = true;
-      bakedMesh.receiveShadow = true;
-      pivot.add(bakedMesh);
+      visit(child, own ?? bone);
     }
+  };
+  visit(rig.root, 0);
+  if (merged.length < 2) return;
+  for (const m of merged) m.parent?.remove(m);
+  // Pivots are plain groups, which skinning treats like bones (it only reads their world matrices)
+  const skeleton = new THREE.Skeleton(bones as THREE.Bone[]);
+  const sphere = new THREE.Sphere();
+  for (const [mat, list] of buckets) {
+    const geo = mergeGeometries(list, false);
+    list.forEach((g) => g.dispose());
+    if (!geo) continue;
+    const sm = new THREE.SkinnedMesh(geo, rigidSkinning(mat));
+    sm.customDepthMaterial = rigidDepthMaterial();
+    sm.castShadow = true;
+    sm.receiveShadow = true;
+    sm.userData.boneKeys = ['', ...pivotKeys];
+    rig.root.add(sm);
+    sm.bind(skeleton);
+    // Bounds come from the rest pose (computing them from bones needs a posed skeleton); the culling
+    // sphere is padded so swinging limbs and bobbing flyers are never clipped
+    geo.computeBoundingBox();
+    geo.computeBoundingSphere();
+    sm.boundingBox = geo.boundingBox!.clone();
+    sphere.copy(geo.boundingSphere!);
+    sphere.radius = sphere.radius * 1.35 + 8;
+    sm.boundingSphere = sphere.clone();
   }
+}
+
+/**
+ * Every vertex of a baked rig follows exactly one pivot, so its shaders read one bone matrix instead of the
+ * usual four weighted ones (a quarter of the bone texture reads, in the colour and the shadow pass alike).
+ */
+const RIGID_SKIN: [string, string][] = [
+  ['#include <skinbase_vertex>', '#ifdef USE_SKINNING\n\tmat4 boneMatX = getBoneMatrix( skinIndex.x );\n#endif'],
+  [
+    '#include <skinnormal_vertex>',
+    '#ifdef USE_SKINNING\n\tmat4 skinMatrix = bindMatrixInverse * boneMatX * bindMatrix;\n\tobjectNormal = vec4( skinMatrix * vec4( objectNormal, 0.0 ) ).xyz;\n\t#ifdef USE_TANGENT\n\t\tobjectTangent = vec4( skinMatrix * vec4( objectTangent, 0.0 ) ).xyz;\n\t#endif\n#endif',
+  ],
+  ['#include <skinning_vertex>', '#ifdef USE_SKINNING\n\ttransformed = ( bindMatrixInverse * ( boneMatX * ( bindMatrix * vec4( transformed, 1.0 ) ) ) ).xyz;\n#endif'],
+];
+const rigidPatched = new WeakSet<THREE.Material>();
+function rigidSkinning<T extends THREE.Material>(mat: T): T {
+  if (rigidPatched.has(mat)) return mat;
+  rigidPatched.add(mat);
+  const prev = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev.call(mat, shader, renderer);
+    for (const [from, to] of RIGID_SKIN) shader.vertexShader = shader.vertexShader.replace(from, to);
+  };
+  const prevKey = mat.customProgramCacheKey.bind(mat);
+  mat.customProgramCacheKey = () => `${prevKey()}|rigid1`;
+  mat.needsUpdate = true;
+  return mat;
+}
+let rigidDepth: THREE.MeshDepthMaterial | null = null;
+const rigidDepthMaterial = (): THREE.MeshDepthMaterial => (rigidDepth ??= rigidSkinning(new THREE.MeshDepthMaterial()));
+
+/** Free a unit rig's per-instance GPU data (bone textures) once it leaves the scene. */
+export function releaseRig(root: THREE.Object3D): void {
+  root.traverse((o) => {
+    const sm = o as THREE.SkinnedMesh;
+    if (sm.isSkinnedMesh) sm.skeleton.dispose();
+  });
 }
 
 function cloneRig(t: UnitRig3D): UnitRig3D {
@@ -534,6 +602,18 @@ function cloneRig(t: UnitRig3D): UnitRig3D {
     if (k === 'body' || k === 'selectionRing') continue;
     (rig as unknown as Record<string, unknown>)[k] = t[k] ? find(k) : undefined;
   }
+  // A cloned skinned mesh still points at the template's bones: give each copy its own skeleton
+  let skeleton: THREE.Skeleton | null = null;
+  for (const child of root.children) {
+    const sm = child as THREE.SkinnedMesh;
+    if (!sm.isSkinnedMesh || !sm.userData.boneKeys) continue;
+    if (!skeleton) {
+      const bones = (sm.userData.boneKeys as string[]).map((k) => (k ? find(k)! : root));
+      skeleton = new THREE.Skeleton(bones as THREE.Bone[], sm.skeleton.boneInverses);
+    }
+    sm.bind(skeleton, sm.bindMatrix);
+    sm.customDepthMaterial = rigidDepthMaterial();
+  }
   return rig;
 }
 
@@ -543,7 +623,7 @@ export function createUnitRig3D(u: UnitEntity): UnitRig3D {
   let template = rigTemplates.get(key);
   if (!template || template.glbVersion !== glbVer) {
     template = buildUnitRig3D(u);
-    if (!glbRegistry.cloneModel(u.defId)) bakeRig(template);
+    if (!glbRegistry.cloneModel(u.defId)) skinRig(template);
     // Soft contact shadow keeps units grounded at RTS zoom levels
     if (!template.isFlying) {
       const blob = new THREE.Mesh(
