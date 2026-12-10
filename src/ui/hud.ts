@@ -85,6 +85,8 @@ export class RTSBattleController {
 
   private cam: Camera3DState = { targetX: 400, targetY: 400, zoom: 0.9, viewW: 1280, viewH: 720 };
   private zoomTarget = 0.9;
+  /** Wheel zoom keeps the ground point under the cursor fixed (screen pos + world pos at the wheel tick). */
+  private zoomAnchor: { sx: number; sy: number; wx: number; wy: number } | null = null;
   private keysDown = new Set<string>();
   // (-1,-1) = pointer position unknown / outside the window; edge scrolling waits for the first real mousemove
   private mouseScreen = { x: -1, y: -1 };
@@ -386,6 +388,7 @@ export class RTSBattleController {
   };
 
   private centerCameraOn(wx: number, wy: number): void {
+    this.zoomAnchor = null;
     this.cam.targetX = wx;
     this.cam.targetY = wy;
     this.clampCamera();
@@ -759,6 +762,7 @@ export class RTSBattleController {
     this.mouseWorld = this.screenToWorld(this.mouseScreen.x, this.mouseScreen.y);
 
     if (this.middleDragStart) {
+      this.zoomAnchor = null;
       const dx = (e.clientX - this.middleDragStart.x) / this.cam.zoom;
       const dy = (e.clientY - this.middleDragStart.y) / this.cam.zoom;
       this.cam.targetX = this.middleDragStart.camX - dx;
@@ -817,6 +821,11 @@ export class RTSBattleController {
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
     this.zoomTarget = Math.max(0.5, Math.min(1.6, this.zoomTarget * factor));
+    const rect = this.canvas3d.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const w = this.screenToWorld(sx, sy);
+    this.zoomAnchor = { sx, sy, wx: w.x, wy: w.y };
   };
 
   private onMinimapMouseDown = (e: MouseEvent): void => {
@@ -1160,7 +1169,19 @@ export class RTSBattleController {
 
     const zoomRate = this.introZoomSlow > 0 ? 2.2 : 12;
     if (this.introZoomSlow > 0) this.introZoomSlow -= rawDt;
+    const prevZoom = this.cam.zoom;
     this.cam.zoom += (this.zoomTarget - this.cam.zoom) * Math.min(1, rawDt * zoomRate);
+    if (this.zoomAnchor) {
+      // Zoom toward the cursor: shift the camera so the anchored ground point stays under it
+      if (Math.abs(this.cam.zoom - prevZoom) > 1e-5) {
+        this.renderer.updateCamera(this.cam);
+        const w = this.screenToWorld(this.zoomAnchor.sx, this.zoomAnchor.sy);
+        this.cam.targetX += this.zoomAnchor.wx - w.x;
+        this.cam.targetY += this.zoomAnchor.wy - w.y;
+        this.clampCamera();
+      }
+      if (Math.abs(this.zoomTarget - this.cam.zoom) < 0.002) this.zoomAnchor = null;
+    }
     this.updateCameraPan(rawDt);
     this.game.heroAutoCast = this.callbacks.settings.heroAutoCast;
     this.game.step(rawDt);
@@ -1360,6 +1381,7 @@ export class RTSBattleController {
     }
 
     if (dx !== 0 || dy !== 0) {
+      this.zoomAnchor = null;
       this.cam.targetX += dx * panSpeed * dt;
       this.cam.targetY += dy * panSpeed * dt;
       this.clampCamera();
