@@ -352,6 +352,47 @@ function makeCurvedTube(points: [number, number, number][], radius: number, mat:
   return new THREE.Mesh(new THREE.TubeGeometry(curve, 12, radius, 8, false), mat);
 }
 
+/**
+ * A two-segment limb hanging from a pivot at (x, y, z): upper and lower capsules, the lower one
+ * offset forward by `bend`, and an optional end piece (paw, hoof, fist). Returns the pivot group.
+ */
+function makeLimb(
+  x: number,
+  y: number,
+  z: number,
+  r: number,
+  l1: number,
+  l2: number,
+  mat: THREE.Material,
+  bend = 0,
+  end?: { mat: THREE.Material; r: number; sx?: number; sy?: number; sz?: number }
+): THREE.Group {
+  const g = new THREE.Group();
+  g.position.set(x, y, z);
+  const upper = new THREE.Mesh(new THREE.CapsuleGeometry(r, l1, 4, 8), mat);
+  upper.position.y = -(l1 / 2 + r * 0.4);
+  const lower = new THREE.Mesh(new THREE.CapsuleGeometry(r * 0.8, l2, 4, 8), mat);
+  const lowY = -(l1 + r * 0.6 + l2 / 2);
+  lower.position.set(0, lowY, bend);
+  g.add(upper, lower);
+  if (end) {
+    const e = new THREE.Mesh(new THREE.SphereGeometry(end.r, 8, 6), end.mat);
+    e.scale.set(end.sx ?? 1, end.sy ?? 1, end.sz ?? 1);
+    e.position.set(0, lowY - l2 / 2 - r * 0.5, bend * 1.25);
+    g.add(e);
+  }
+  return g;
+}
+
+/** Faceted boulder chunk for rock creatures. */
+function rockChunk(r: number, mat: THREE.Material, x: number, y: number, z: number, sx = 1, sy = 1, sz = 1, rot = 0): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 0), mat);
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  m.rotation.set(rot * 0.7, rot, rot * 0.4);
+  return m;
+}
+
 // ==========================================
 // 3D ARTICULATED UNIT & HERO BUILDER (V2 SCULPTED)
 // ==========================================
@@ -741,6 +782,240 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     legBL = buildLeg(-3.2, -7, 2.1);
     legBR = buildLeg(3.2, -7, 2.1);
     body.add(torso, chest, back, ruff, hd, tail, tailTip, legL, legR, legBL, legBR);
+  } else if (u.defId === 'gnoll_scout' || u.defId === 'gnoll_poacher') {
+    // Hunched hyena-men: spotted fur, long snout, round ears, leather harness
+    const poacher = u.defId === 'gnoll_poacher';
+    const furM = new THREE.MeshStandardMaterial({ color: poacher ? 0x9a7748 : 0xb38b57, roughness: 0.9 });
+    const spotM = new THREE.MeshStandardMaterial({ color: 0x4a3420, roughness: 0.9 });
+    const eyeM = new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 1.1 });
+    legL = makeLimb(-2.8, 11.5, -0.6, 1.9, 4, 4.4, furM, 1.3, { mat: spotM, r: 1.8, sy: 0.55, sz: 1.5 });
+    legR = makeLimb(2.8, 11.5, -0.6, 1.9, 4, 4.4, furM, 1.3, { mat: spotM, r: 1.8, sy: 0.55, sz: 1.5 });
+    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(4.3, 6, 6, 10), furM);
+    torso.rotation.x = 0.45;
+    torso.position.set(0, 16, 0.6);
+    const harness = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.6, 6, 14), pal.leather);
+    harness.rotation.set(Math.PI / 2 + 0.45, 0.5, 0);
+    harness.position.set(0, 17, 1.2);
+    const loin = new THREE.Mesh(new THREE.BoxGeometry(5.5, 5, 1), pal.leather);
+    loin.position.set(0, 10.4, 2.6);
+    const mane = makeCurvedTube([[0, 22, -0.5], [0, 19.5, -3.4], [0, 15, -4.6]], 1.3, spotM);
+    const tail = makeCurvedTube([[0, 12.5, -3.6], [0, 11, -6.5], [0, 8.5, -8]], 1, spotM);
+    body.add(legL, legR, torso, harness, loin, mane, tail);
+    for (const [sx, sy, sz] of [[-2.4, 18.5, -2.6], [2.2, 16.5, -3.2], [-1.2, 14.4, -3.4], [2.8, 19.6, -1.4]]) {
+      const spot = new THREE.Mesh(new THREE.SphereGeometry(1.1, 6, 5), spotM);
+      spot.scale.set(1, 1, 0.4);
+      spot.position.set(sx, sy, sz);
+      body.add(spot);
+    }
+    const hd = new THREE.Group();
+    hd.position.set(0, 22.6, 4.4);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(3.4, 12, 10), furM);
+    const snout = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 2.1, 6.2, 8), furM);
+    snout.rotation.x = Math.PI / 2;
+    snout.position.set(0, -1, 4.4);
+    const muzzle = new THREE.Mesh(new THREE.SphereGeometry(1.35, 8, 6), spotM);
+    muzzle.scale.set(1, 0.9, 1.2);
+    muzzle.position.set(0, -1, 7.2);
+    const nose = new THREE.Mesh(new THREE.SphereGeometry(0.8, 8, 6), pal.darkIron);
+    nose.position.set(0, -0.4, 8.2);
+    const crest = makeCurvedTube([[0, 3.6, 1], [0, 3.9, -1.6], [0, 2.4, -3.6]], 1, spotM);
+    hd.add(skull, snout, muzzle, nose, crest);
+    for (const sx of [-1, 1]) {
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(1.7, 8, 6), spotM);
+      ear.scale.set(0.9, 1.5, 0.35);
+      ear.position.set(sx * 2.5, 3.4, -0.8);
+      ear.rotation.z = -sx * 0.35;
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.6, 6, 5), eyeM);
+      e.position.set(sx * 1.4, 0.8, 2.8);
+      hd.add(ear, e);
+    }
+    head = hd;
+    body.add(hd);
+    armL = makeLimb(-4.8, 19.6, 1.8, 1.4, 4.2, 4, furM, 1.4, { mat: spotM, r: 1.3 });
+    armR = makeLimb(4.8, 19.6, 1.8, 1.4, 4.2, 4, furM, 1.4, { mat: spotM, r: 1.3 });
+    if (poacher) {
+      const bow = makeCurvedTube([[0, -15.5, 1.5], [0, -10, 5], [0, -4.5, 1.5]], 0.5, pal.darkWood);
+      const str = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 11, 4), pal.linen);
+      str.position.set(0, -10, 1.5);
+      armL.add(bow, str);
+      const quiver = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.1, 7, 8), pal.leather);
+      quiver.position.set(-1.8, 18, -4.2);
+      quiver.rotation.z = 0.4;
+      body.add(quiver);
+    } else {
+      const club = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 1.2, 10, 6), pal.darkWood);
+      club.rotation.x = Math.PI / 2 - 0.5;
+      club.position.set(0, -10.4, 5.5);
+      const stone = rockChunk(1.9, pal.darkStone, 0, -8.2, 9.6);
+      armR.add(club, stone);
+    }
+    body.add(armL, armR);
+  } else if (u.defId === 'centaur_raider') {
+    // Horse body with a war-painted rider torso: four trotting legs, spear and round shield
+    const coat = new THREE.MeshStandardMaterial({ color: 0x7b4a2a, roughness: 0.75 });
+    const maneM = new THREE.MeshStandardMaterial({ color: 0x2b1a10, roughness: 0.85 });
+    const skinC = new THREE.MeshStandardMaterial({ color: 0xc28d62, roughness: 0.7 });
+    const hoofM = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.6 });
+    const barrel = new THREE.Mesh(new THREE.CapsuleGeometry(5.4, 12, 8, 12), coat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 14.5, -1);
+    const rump = new THREE.Mesh(new THREE.SphereGeometry(5.8, 12, 10), coat);
+    rump.position.set(0, 15, -8);
+    const tail = makeCurvedTube([[0, 17, -12.5], [0, 13.5, -16.5], [0, 8, -17.5]], 1.6, maneM);
+    const hoof = { mat: hoofM, r: 1.5, sy: 0.7 };
+    legL = makeLimb(-3.1, 12.5, 6, 1.7, 4.6, 4.8, coat, 0.5, hoof);
+    legR = makeLimb(3.1, 12.5, 6, 1.7, 4.6, 4.8, coat, 0.5, hoof);
+    legBL = makeLimb(-3.3, 12.5, -8, 1.9, 4.6, 4.8, coat, -0.6, hoof);
+    legBR = makeLimb(3.3, 12.5, -8, 1.9, 4.6, 4.8, coat, -0.6, hoof);
+    const torsoH = new THREE.Mesh(new THREE.CapsuleGeometry(3.4, 6.4, 6, 10), skinC);
+    torsoH.position.set(0, 24, 7.4);
+    torsoH.rotation.x = 0.12;
+    const strap = new THREE.Mesh(new THREE.BoxGeometry(1.4, 10, 7.2), pal.leather);
+    strap.position.set(0, 24.6, 7.6);
+    strap.rotation.set(0.12, 0, 0.7);
+    const sash = new THREE.Mesh(new THREE.TorusGeometry(3.9, 0.8, 6, 14), clothMat);
+    sash.rotation.x = Math.PI / 2;
+    sash.position.set(0, 19.6, 7);
+    const paint = new THREE.Mesh(new THREE.BoxGeometry(5, 0.8, 0.6), pal.featherRed);
+    paint.position.set(0, 26.5, 10.8);
+    body.add(barrel, rump, tail, legL, legR, legBL, legBR, torsoH, strap, sash, paint);
+    const hd = new THREE.Group();
+    hd.position.set(0, 32, 8.6);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(3.6, 12, 10), skinC);
+    const hair = new THREE.Mesh(new THREE.SphereGeometry(3.9, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), maneM);
+    hair.position.set(0, 0.4, -0.5);
+    const tailHair = makeCurvedTube([[0, 1, -3.4], [0, -2.5, -5.2], [0, -6, -5.4]], 1.1, maneM);
+    const band = new THREE.Mesh(new THREE.TorusGeometry(3.7, 0.45, 6, 14), pal.featherRed);
+    band.rotation.x = Math.PI / 2;
+    band.position.y = 1.4;
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(4.6, 1, 1.1), pal.darkIron);
+    brow.position.set(0, 0.5, 3.2);
+    const feather = new THREE.Mesh(new THREE.ConeGeometry(0.7, 5, 5), pal.featherRed);
+    feather.position.set(2.6, 3.6, -1.6);
+    feather.rotation.z = -0.5;
+    hd.add(skull, hair, tailHair, band, brow, feather);
+    head = hd;
+    body.add(hd);
+    armL = makeLimb(-4.6, 27.6, 7.6, 1.3, 4.4, 4, skinC, 1.5, { mat: skinC, r: 1.2 });
+    armR = makeLimb(4.6, 27.6, 7.6, 1.3, 4.4, 4, skinC, 1.5, { mat: skinC, r: 1.2 });
+    const shield = new THREE.Mesh(new THREE.CylinderGeometry(4, 4, 0.8, 12), pal.leather);
+    shield.rotation.z = Math.PI / 2;
+    shield.position.set(-1.4, -7.5, 1.6);
+    const boss = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), pal.bone);
+    boss.position.set(-1.9, -7.5, 1.6);
+    armL.add(shield, boss);
+    const spear = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 24, 6), pal.darkWood);
+    spear.rotation.x = Math.PI / 2;
+    spear.position.set(0, -9.5, 6);
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(1, 4, 6), pal.steel);
+    tip.rotation.x = Math.PI / 2;
+    tip.position.set(0, -9.5, 19.5);
+    armR.add(spear, tip);
+    body.add(armL, armR);
+  } else if (u.defId === 'ogre_warrior') {
+    // Pot-bellied brute: grey-green hide, underbite tusks, top-knot, one spiked pauldron, studded club
+    const skinO = new THREE.MeshStandardMaterial({ color: 0x8e9a74, roughness: 0.8 });
+    legL = makeLimb(-4, 12, 0, 2.8, 3, 3.4, skinO, 0.5, { mat: pal.leather, r: 2.6, sy: 0.6, sz: 1.3 });
+    legR = makeLimb(4, 12, 0, 2.8, 3, 3.4, skinO, 0.5, { mat: pal.leather, r: 2.6, sy: 0.6, sz: 1.3 });
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(7.2, 14, 12), skinO);
+    belly.scale.set(1.1, 1, 1);
+    belly.position.set(0, 16.5, 1.4);
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(6.4, 14, 12), skinO);
+    chest.scale.set(1.3, 0.9, 1);
+    chest.position.set(0, 22.5, -0.6);
+    const loin = new THREE.Mesh(new THREE.BoxGeometry(9, 6, 1), pal.leather);
+    loin.position.set(0, 10.6, 6.4);
+    const belt = new THREE.Mesh(new THREE.TorusGeometry(7.4, 1, 6, 16), pal.leather);
+    belt.rotation.x = Math.PI / 2;
+    belt.position.y = 13;
+    const pad = new THREE.Mesh(new THREE.SphereGeometry(4, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55), pal.darkIron);
+    pad.position.set(-7.4, 25.4, -0.4);
+    pad.rotation.z = 0.5;
+    const spike = new THREE.Mesh(new THREE.ConeGeometry(1.1, 4.6, 6), pal.steel);
+    spike.position.set(-9, 28.4, -0.4);
+    spike.rotation.z = 0.6;
+    body.add(legL, legR, belly, chest, loin, belt, pad, spike);
+    const hd = new THREE.Group();
+    hd.position.set(0, 28.6, 2.6);
+    const skull = new THREE.Mesh(new THREE.SphereGeometry(3.8, 12, 10), skinO);
+    const jaw = new THREE.Mesh(new THREE.BoxGeometry(6, 2.8, 4.6), skinO);
+    jaw.position.set(0, -2.4, 1.4);
+    const brow = new THREE.Mesh(new THREE.BoxGeometry(6, 1.3, 1.6), pal.darkIron);
+    brow.position.set(0, 0.9, 3.1);
+    const knot = new THREE.Mesh(new THREE.ConeGeometry(1.4, 4, 6), pal.hair);
+    knot.position.set(0, 4.4, -0.8);
+    hd.add(skull, jaw, brow, knot);
+    for (const sx of [-1, 1]) {
+      const t = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.6, 5), pal.bone);
+      t.position.set(sx * 1.9, -0.6, 3.7);
+      const ear = new THREE.Mesh(new THREE.SphereGeometry(1.1, 6, 5), skinO);
+      ear.scale.set(0.5, 1, 1);
+      ear.position.set(sx * 3.9, 0.3, 0);
+      hd.add(t, ear);
+    }
+    head = hd;
+    body.add(hd);
+    armL = makeLimb(-8.6, 23.6, 0, 2.5, 5.2, 5.2, skinO, 1, { mat: skinO, r: 2.7 });
+    armR = makeLimb(8.6, 23.6, 0, 2.5, 5.2, 5.2, skinO, 1, { mat: skinO, r: 2.7 });
+    // Handle in the fist, heavy end swung forward and down
+    const club = new THREE.Mesh(new THREE.CylinderGeometry(1, 3, 15, 8), pal.wood);
+    club.rotation.x = -1.04;
+    club.position.set(0, -17, 7.4);
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2;
+      const stud = new THREE.Mesh(new THREE.ConeGeometry(0.6, 2.2, 5), pal.steel);
+      stud.position.set(Math.cos(a) * 2.7, -5 + (i % 2) * 1.6, Math.sin(a) * 2.7);
+      stud.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(Math.cos(a), 0, Math.sin(a)));
+      club.add(stud);
+    }
+    armR.add(club);
+    body.add(armL, armR);
+  } else if (u.defId === 'granite_golem') {
+    // Living rock: faceted boulders, moss on the shoulders, glowing amber eyes and crystal shards
+    const rockM = new THREE.MeshStandardMaterial({ color: 0x8c867a, roughness: 0.95, flatShading: true });
+    const rockD = new THREE.MeshStandardMaterial({ color: 0x5f5a52, roughness: 0.95, flatShading: true });
+    const mossM = new THREE.MeshStandardMaterial({ color: 0x5c7d3a, roughness: 0.95, flatShading: true });
+    const glowM = new THREE.MeshStandardMaterial({ color: 0xffd08a, emissive: 0xff8a1a, emissiveIntensity: 1.8 });
+    body.add(rockChunk(8.4, rockM, 0, 20, 0, 1.2, 1, 0.9, 0.4), rockChunk(5.4, rockD, 0, 12.5, 0.4, 1.1, 0.8, 1, 1.1));
+    for (const sx of [-1, 1]) {
+      const moss = new THREE.Mesh(new THREE.SphereGeometry(3.6, 8, 6), mossM);
+      moss.scale.set(1.2, 0.45, 1);
+      moss.position.set(sx * 6.4, 26.6, -0.6);
+      body.add(moss);
+    }
+    for (const [cx, cy, cz, rz] of [[-3, 26, -5, 0.4], [1.5, 27.5, -5.5, -0.2], [4, 24, -6, -0.6]]) {
+      const c = new THREE.Mesh(new THREE.ConeGeometry(1.2, 5.5, 5), pal.iceCrystal);
+      c.position.set(cx, cy, cz);
+      c.rotation.set(-0.5, 0, rz);
+      body.add(c);
+    }
+    const hd = new THREE.Group();
+    hd.position.set(0, 28.5, 3.4);
+    hd.add(rockChunk(3.8, rockD, 0, 0, 0, 1.15, 0.9, 1, 0.8));
+    for (const sx of [-1, 1]) {
+      const e = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.8, 0.8), glowM);
+      e.position.set(sx * 1.5, 0.4, 3.4);
+      hd.add(e);
+    }
+    head = hd;
+    body.add(hd);
+    const leg = (sx: number) => {
+      const g = new THREE.Group();
+      g.position.set(sx * 4.2, 11, 0);
+      g.add(rockChunk(3.6, rockM, 0, -3, 0, 1, 1.1, 1, sx), rockChunk(3.4, rockD, 0, -8, 0.6, 1.15, 0.8, 1.2, sx * 2));
+      return g;
+    };
+    legL = leg(-1);
+    legR = leg(1);
+    const arm = (sx: number) => {
+      const g = new THREE.Group();
+      g.position.set(sx * 10.4, 24.5, 0);
+      g.add(rockChunk(4, rockM, 0, -2.6, 0, 1, 1, 1, sx), rockChunk(3.8, rockD, 0, -8.6, 0.8, 1, 1.1, 1, sx * 1.7), rockChunk(4.6, rockM, 0, -14, 1.6, 1.1, 1, 1.1, sx * 2.3));
+      return g;
+    };
+    armL = arm(-1);
+    armR = arm(1);
+    body.add(legL, legR, armL, armR);
   } else if (u.defId === 'spirit_wolf') {
     const wolfMat = new THREE.MeshStandardMaterial({
       color: 0xa855f7,
@@ -770,11 +1045,38 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     torso.rotation.x = Math.PI / 2;
     torso.position.y = 33;
     const neck = makeCurvedTube([[0, 34, 8], [0, 38, 13], [0, 39, 17]], 3.6, beastMat);
-    const beak = new THREE.Mesh(new THREE.ConeGeometry(3.2, 7.5, 7), pal.gold);
-    beak.rotation.x = Math.PI / 2;
-    beak.position.set(0, 38.5, 21);
     const tail = makeCurvedTube([[0, 32, -9], [0, 30, -17], [0, 33, -24]], 2.0, beastMat);
-    body.add(torso, neck, beak, tail);
+    body.add(torso, neck, tail);
+    if (u.defId === 'forest_drake') {
+      // Dragon head: horned snout, amber eyes, a ridge of bone spines down the back
+      const dh = new THREE.Group();
+      dh.position.set(0, 39.5, 18.5);
+      const skullD = new THREE.Mesh(new THREE.SphereGeometry(3.6, 12, 10), beastMat);
+      skullD.scale.set(1, 0.9, 1.15);
+      const snoutD = new THREE.Mesh(new THREE.BoxGeometry(3.6, 2.6, 6), beastMat);
+      snoutD.position.set(0, -0.6, 4.4);
+      const eyeD = new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 1.4 });
+      dh.add(skullD, snoutD);
+      for (const sx of [-1, 1]) {
+        const horn = makeCurvedTube([[sx * 1.6, 2.4, -1], [sx * 2.6, 4.6, -4], [sx * 2.4, 5.4, -7.5]], 0.7, pal.bone);
+        const e = new THREE.Mesh(new THREE.SphereGeometry(0.7, 6, 5), eyeD);
+        e.position.set(sx * 1.8, 0.9, 2.8);
+        dh.add(horn, e);
+      }
+      head = dh;
+      body.add(dh);
+      for (let i = 0; i < 6; i++) {
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.9, 3.4, 4), pal.bone);
+        sp.position.set(0, 39 - i * 0.4, 6 - i * 4.4);
+        sp.rotation.x = -0.4;
+        body.add(sp);
+      }
+    } else {
+      const beak = new THREE.Mesh(new THREE.ConeGeometry(3.2, 7.5, 7), pal.gold);
+      beak.rotation.x = Math.PI / 2;
+      beak.position.set(0, 38.5, 21);
+      body.add(beak);
+    }
 
     // Sculpted swept feather wings
     const wingShape = new THREE.Shape();
