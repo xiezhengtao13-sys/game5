@@ -16,6 +16,8 @@ interface SpeechLine {
   text: string;
   foe: boolean;
   faction: string;
+  /** Speaker has just died: portrait shown in grey */
+  fallen?: boolean;
 }
 
 const OPENERS: Record<string, string> = {
@@ -59,6 +61,7 @@ export class SpeechDirector {
   private questsSeen = new Set<string>();
   private questsPrimed = false;
   private arrivalsPrimed = false;
+  private heroesAlive = new Map<string, string>();
   private current: { line: SpeechLine; until: number } | null = null;
   private hideTimer = 0;
 
@@ -100,6 +103,16 @@ export class SpeechDirector {
       else if (ARRIVALS[u.defId]) this.say({ key, who: u.defId, name: UNITS[u.defId]?.name ?? '英雄', text: ARRIVALS[u.defId], foe: false, faction: g.teams[0].faction });
     }
     this.arrivalsPrimed = true;
+
+    // An own hero falls: a last word, and a reminder of where to bring them back
+    const alive = new Map<string, string>();
+    for (const u of g.units) if (u.alive && u.team === 0 && u.isHero && !u.isIllusion) alive.set(u.id, u.defId);
+    for (const [id, defId] of this.heroesAlive) {
+      if (alive.has(id)) continue;
+      this.spoken.delete(`fall:${defId}`);
+      this.say({ key: `fall:${defId}`, who: defId, name: UNITS[defId]?.name ?? '英雄', text: '……我会回来的。到祭坛唤我归来。', foe: false, faction: g.teams[0].faction, fallen: true });
+    }
+    this.heroesAlive = alive;
 
     // Prologue milestones
     const quests = g.getCampaignQuests();
@@ -144,7 +157,7 @@ export class SpeechDirector {
     const dur = 2600 + line.text.length * 110;
     this.current = { line, until: now + dur };
     this.el.innerHTML = `
-      <div class="speech ${line.foe ? 'foe' : ''}">
+      <div class="speech ${line.foe ? 'foe' : ''} ${line.fallen ? 'fallen' : ''}">
         <div class="sp-face">${portraitIcon('unit', line.who, line.foe ? '😈' : '👑', 'sp-pi')}</div>
         <div class="sp-body">
           <div class="sp-name">${line.name}</div>

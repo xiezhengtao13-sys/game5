@@ -2733,3 +2733,5 @@ body.at-title #app { opacity: 0; pointer-events: none; }
   70% { opacity: 1; }
   100% { opacity: 0; transform: translate(-50%, -18px); }
 }
+.speech.fallen .sp-face { filter: grayscale(1) brightness(0.75); }
+.speech.fallen .sp-text { color: #cbd5e1; font-style: italic; }
