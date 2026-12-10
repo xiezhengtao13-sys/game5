@@ -152,12 +152,17 @@ export class RTSAI {
   ): void {
     const has = (defId: string) => myBuildings.some((b) => b.defId === defId);
     const count = (defId: string) => myBuildings.filter((b) => b.defId === defId).length;
+    if (workers.length === 0) return;
+    // Supply comes first and may go up alongside other construction: with 3-food grunts a
+    // 5-food margin is a single unit, so plan the next farm a little earlier
+    const needFood = teamState.foodCap - teamState.foodUsed <= 7 && teamState.foodCap < 72;
+    const foodInProgress = myBuildings.some((b) => !b.completed && b.defId === faction.foodBuildingId);
     const anyBuildingInProgress = myBuildings.some((b) => !b.completed);
-    if (anyBuildingInProgress || workers.length === 0) return;
+    if (anyBuildingInProgress && !(needFood && !foodInProgress)) return;
 
     let wantBuild: string | null = null;
 
-    if (teamState.foodCap - teamState.foodUsed <= 5 && teamState.foodCap < 72) {
+    if (needFood && !foodInProgress) {
       wantBuild = faction.foodBuildingId;
     } else if (!has(faction.altarId)) {
       wantBuild = faction.altarId;
@@ -235,7 +240,11 @@ export class RTSAI {
       if (teamState.deadHeroes.length > 0) {
         game.issueReviveHero(altar.id, teamState.deadHeroes[0].unitId);
       } else if (heroes.length < Math.min(2, teamState.tier)) {
-        const heroId = faction.heroIds[heroes.length];
+        // The orc AI opens with the far seer: ranged, and its spirit wolves soak creep damage
+        // while it levels, where a lone blademaster tends to dive in and die
+        const order = teamState.faction === 'orc' ? ['farseer', 'blademaster'] : faction.heroIds;
+        const owned = new Set(heroes.map((h) => h.defId));
+        const heroId = order.find((id) => !owned.has(id));
         if (heroId) game.issueTrainUnit(altar.id, heroId);
       }
     }
