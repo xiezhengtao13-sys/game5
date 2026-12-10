@@ -153,6 +153,19 @@ export class RTSGame {
 
   // Story campaign dynamic state
   protagonistId: string | null = null;
+  /**
+   * Act II chapters: a fallen protagonist is carried off the field and returns after a while
+   * instead of ending the campaign. Holds what the hero comes back with.
+   */
+  protagonistReturn: {
+    at: number;
+    defId: string;
+    level: number;
+    xp: number;
+    inventory: UnitEntity['inventory'];
+    abilityLevels: UnitEntity['abilityLevels'];
+    skillPoints: number;
+  } | null = null;
   outpostCaptured = false;
   /** Chapter rules: story zones already freed, waves already sent (count of time-sorted waves). */
   clearedZones: string[] = [];
@@ -532,6 +545,32 @@ export class RTSGame {
     if (this.chapterTimer > 0) return;
     this.chapterTimer = 0.5;
     const fId = this.teams[0].faction;
+
+    // The wounded protagonist rejoins at the town hall, or else beside the army
+    const ret = this.protagonistReturn;
+    if (ret && this.elapsedTime >= ret.at) {
+      this.protagonistReturn = null;
+      const hall = this.buildings.find((b) => b.alive && b.team === 0 && this.getBuildingDef(b.defId).isTownHall);
+      const army = this.units.filter((u) => u.alive && u.team === 0 && !u.isIllusion);
+      let x = (this.map.playerStart.tileX + 1.5) * TILE_SIZE;
+      let y = (this.map.playerStart.tileY + 1.5) * TILE_SIZE;
+      if (hall) {
+        x = hall.x;
+        y = hall.y + 72;
+      } else if (army.length) {
+        x = army.reduce((a, u) => a + u.x, 0) / army.length;
+        y = army.reduce((a, u) => a + u.y, 0) / army.length;
+      }
+      const hero = this.spawnUnit(ret.defId, 0, fId, x, y, { isProtagonist: true, startingLevel: ret.level });
+      hero.heroXp = Math.max(hero.heroXp, ret.xp);
+      hero.inventory = ret.inventory;
+      hero.abilityLevels = ret.abilityLevels;
+      hero.skillPoints = ret.skillPoints;
+      this.protagonistId = hero.id;
+      this.recomputeSupply(0);
+      this.spawnVfx({ kind: 'levelup', x: hero.x, y: hero.y, color: '#fde047', size: 46, maxAge: 0.9 });
+      this.pushAlert(`👑 ${UNITS[ret.defId]?.name ?? '主角'} 归队`, '#fde047', hero.x, hero.y);
+    }
 
     for (const zone of this.map.storyZones ?? []) {
       if (this.clearedZones.includes(zone.id) || !this.isZoneCleared(zone.id)) continue;
@@ -3479,6 +3518,23 @@ export class RTSGame {
     if (victim.team === 0 || victim.team === 1) {
       this.teams[victim.team].stats.unitsLost += 1;
 
+      // Act II: the protagonist is carried off wounded and returns later
+      if (victim.isProtagonist && this.map.rules) {
+        const delay = Math.round(30 + victim.heroLevel * 3);
+        this.protagonistReturn = {
+          at: this.elapsedTime + delay,
+          defId: victim.defId,
+          level: victim.heroLevel,
+          xp: victim.heroXp,
+          inventory: victim.inventory,
+          abilityLevels: victim.abilityLevels,
+          skillPoints: victim.skillPoints,
+        };
+        this.pushAlert(`🩹 ${vDef.name} 负伤撤离 · ${delay} 秒后归队`, '#f59e0b', victim.x, victim.y);
+        this.recomputeSupply(victim.team);
+        return;
+      }
+
       // PROTAGONIST HERO DEATH => IMMEDIATE GAME OVER!
       if (victim.isProtagonist) {
         this.matchEnded = true;
@@ -3863,7 +3919,8 @@ export class RTSGame {
     const rules = this.map.rules;
     const survived = !!rules?.surviveSeconds && this.elapsedTime >= rules.surviveSeconds;
     // A hero-start chapter is lost only when nothing of the player's is left at all
-    const wipedOut = !playerBuildings && (!rules?.heroStart || !this.units.some((u) => u.alive && u.team === 0));
+    const wipedOut =
+      !playerBuildings && (!rules?.heroStart || (!this.protagonistReturn && !this.units.some((u) => u.alive && u.team === 0)));
     if (!enemyBuildings || survived) {
       this.matchEnded = true;
       this.victory = true;

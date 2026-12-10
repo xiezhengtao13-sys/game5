@@ -539,7 +539,7 @@ export interface MapDef {
   bridges: { tileX: number; tileY: number; w: number; h: number }[];
   forestClusters: { tileX: number; tileY: number; rx: number; ry: number; density: number }[];
   /** Lighting mood for the battle scene (default: clear day). */
-  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost' | 'harvest';
+  atmosphere?: 'day' | 'dawn' | 'golden' | 'dusk' | 'holy' | 'storm' | 'frost' | 'harvest' | 'night';
   /** Ground cover: green meadows (default), snow with frozen rivers and snowfall, or autumn leaves. */
   biome?: 'temperate' | 'winter' | 'autumn';
   /** Campaign act (world map page); default 1. */

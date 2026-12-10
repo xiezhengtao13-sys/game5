@@ -59,6 +59,17 @@ export interface GuideOverlay {
 const CONSOLE_H = 214;
 const TOPBAR_H = 44;
 
+interface LightingPreset {
+  sky: number;
+  hemiSky: number;
+  hemiGround: number;
+  hemiI: number;
+  sun: number;
+  sunI: number;
+  exp: number;
+  fogNear: number;
+}
+
 export class RTSRenderer3D {
   /** HUD zoom (CSS `--ui-zoom`): the console and top bar grow with it. */
   private hudScale = 1;
@@ -142,6 +153,10 @@ export class RTSRenderer3D {
   private builtMapId = '';
   private hemi: THREE.HemisphereLight;
   private baseHemiI = 0.95;
+  private dawnBlend: { from: LightingPreset; to: LightingPreset } | null = null;
+  private lastDawnK = -1;
+  private tmpColor = new THREE.Color();
+  private tmpColor2 = new THREE.Color();
   /** Ambient pollen motes suit fair weather; the storm map hides them. */
   private moodMotes = true;
   private rain: THREE.LineSegments | null = null;
@@ -479,21 +494,15 @@ export class RTSRenderer3D {
       storm: { sky: 0x5f6a77, hemiSky: 0xaeb9c6, hemiGround: 0x34342f, hemiI: 0.8, sun: 0xd3dbe6, sunI: 1.2, exp: 1.0, fogNear: 1000, env: 0.1 },
       frost: { sky: 0xb9c6d3, hemiSky: 0xe2ecf7, hemiGround: 0x56606c, hemiI: 0.92, sun: 0xfff0dc, sunI: 1.55, exp: 0.98, fogNear: 1250, env: 0.2 },
       harvest: { sky: 0xc9b393, hemiSky: 0xffe5c2, hemiGround: 0x5a3b22, hemiI: 0.92, sun: 0xffc98a, sunI: 1.9, exp: 1.05, fogNear: 1450, env: 0.18 },
+      night: { sky: 0x101a2b, hemiSky: 0x5a78b0, hemiGround: 0x141a26, hemiI: 0.5, sun: 0x8fb0ff, sunI: 0.62, exp: 0.66, fogNear: 900, env: 0.08 },
     } as const;
     const p = presets[kind] ?? presets.day;
-    (this.scene.background as THREE.Color).setHex(p.sky);
-    const fog = this.scene.fog as THREE.Fog;
-    fog.color.setHex(p.sky);
-    fog.near = p.fogNear;
-    this.hemi.color.setHex(p.hemiSky);
-    this.hemi.groundColor.setHex(p.hemiGround);
-    this.hemi.intensity = p.hemiI;
-    this.sunLight.color.setHex(p.sun);
-    this.sunLight.intensity = p.sunI;
-    this.webgl.toneMappingExposure = p.exp;
+    this.setLighting(p);
     // Faint reflections so armour and gold trim catch light; kept low to preserve each map's mood
     applyStudioEnvironment(this.webgl, this.scene, p.env);
-    this.baseHemiI = p.hemiI;
+    // A night watch brightens toward dawn as the survive timer runs out
+    this.dawnBlend = kind === 'night' ? { from: p, to: presets.dawn } : null;
+    this.lastDawnK = -1;
     this.moodMotes = kind !== 'storm';
     this.motes.visible = this.quality > 0 && this.moodMotes;
     if (kind === 'storm' && !this.rain) {
@@ -516,6 +525,43 @@ export class RTSRenderer3D {
       (this.rain.material as THREE.Material).dispose();
       this.rain = null;
     }
+  }
+
+  private setLighting(p: LightingPreset): void {
+    (this.scene.background as THREE.Color).setHex(p.sky);
+    const fog = this.scene.fog as THREE.Fog;
+    fog.color.setHex(p.sky);
+    fog.near = p.fogNear;
+    this.hemi.color.setHex(p.hemiSky);
+    this.hemi.groundColor.setHex(p.hemiGround);
+    this.hemi.intensity = p.hemiI;
+    this.sunLight.color.setHex(p.sun);
+    this.sunLight.intensity = p.sunI;
+    this.webgl.toneMappingExposure = p.exp;
+    this.baseHemiI = p.hemiI;
+  }
+
+  /** Night-to-dawn: eased so the sky stays dark for most of the watch and greys in near the end. */
+  private updateDawn(game: RTSGame): void {
+    const b = this.dawnBlend;
+    const end = game.map.rules?.surviveSeconds;
+    if (!b || !end) return;
+    const k = Math.min(1, Math.max(0, game.elapsedTime / end));
+    const e = k < 0.4 ? 0 : ((k - 0.4) / 0.6) ** 1.6;
+    if (Math.abs(e - this.lastDawnK) < 0.004) return;
+    this.lastDawnK = e;
+    const mix = (a: number, c: number) => this.tmpColor.setHex(a).lerp(this.tmpColor2.setHex(c), e).getHex();
+    const lerp = (a: number, c: number) => a + (c - a) * e;
+    this.setLighting({
+      sky: mix(b.from.sky, b.to.sky),
+      hemiSky: mix(b.from.hemiSky, b.to.hemiSky),
+      hemiGround: mix(b.from.hemiGround, b.to.hemiGround),
+      hemiI: lerp(b.from.hemiI, b.to.hemiI),
+      sun: mix(b.from.sun, b.to.sun),
+      sunI: lerp(b.from.sunI, b.to.sunI),
+      exp: lerp(b.from.exp, b.to.exp),
+      fogNear: lerp(b.from.fogNear, b.to.fogNear),
+    });
   }
 
   /** Drifting snowflakes for winter maps (replaces the fair-weather pollen motes). */
@@ -881,6 +927,7 @@ export class RTSRenderer3D {
     this.frameDt = dt;
 
     this.ensureMapBuilt(game);
+    this.updateDawn(game);
     this.updateCamera(cam);
     this.fowField?.update(game.fog.grid, dt);
     this.terrain?.update(now / 1000);

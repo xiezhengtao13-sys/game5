@@ -2973,3 +2973,40 @@ body.at-title #app { opacity: 0; pointer-events: none; }
   .class-card .cc-arch { display: none; }
   .camp-detail .cd-lore { display: none; }
 }
+
+/* Act switcher tabs pinned to the top-left of the campaign world map */
+.cm-acts {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  display: flex;
+  gap: 4px;
+  z-index: 4;
+}
+.cm-acts button {
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  color: #cbd5e1;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 6px;
+  padding: 6px 10px;
+  cursor: pointer;
+  backdrop-filter: blur(2px);
+  letter-spacing: 0.04em;
+  transition: background 0.15s, color 0.15s;
+}
+.cm-acts button:hover { color: #fde68a; background: rgba(30, 41, 59, 0.85); }
+.cm-acts button.active {
+  color: #fde68a;
+  border-color: rgba(251, 191, 36, 0.75);
+  background: rgba(68, 44, 10, 0.82);
+  box-shadow: 0 0 10px rgba(251, 191, 36, 0.25);
+}
+.cm-acts button.locked:not(.active) { color: #94a3b8; }
+
+/* Wounded protagonist waiting to rejoin (Act II chapters) */
+.hero-dock-btn.wounded { cursor: default; opacity: 0.85; border-color: rgba(245, 158, 11, 0.6) !important; }
+.hero-dock-btn.wounded .hd-face { filter: grayscale(0.85) brightness(0.8); }

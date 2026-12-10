@@ -1566,7 +1566,7 @@ export class RTSBattleController {
         const hpPct = Math.round((h.hp / Math.max(1, h.maxHp)) * 100);
         const mpPct = Math.round((h.mana / Math.max(1, h.maxMana)) * 100);
         return `
-          <button class="hero-dock-btn" data-hero-id="${h.id}" style="${h.isProtagonist ? 'border-color:#facc15' : ''}" title="${h.isProtagonist ? '主角：阵亡即战役失败' : `F${i + 1} 选中`}">
+          <button class="hero-dock-btn" data-hero-id="${h.id}" style="${h.isProtagonist ? 'border-color:#facc15' : ''}" title="${h.isProtagonist ? (this.game.map.rules ? '主角：阵亡后负伤撤离，稍后归队' : '主角：阵亡即战役失败') : `F${i + 1} 选中`}">
             ${h.skillPoints > 0 ? `<span class="skill-ping" title="有未使用的技能点">✚${h.skillPoints}</span>` : ''}
             <span class="hd-face ${h.isProtagonist ? 'lead' : ''}">${portraitIcon('unit', h.defId, `<b>${h.isProtagonist ? '👑' : `F${i + 1}`}</b>`, 'hd-pi')}<em>${h.heroLevel}</em></span>
             <div style="flex:1">
@@ -1578,9 +1578,19 @@ export class RTSBattleController {
         `;
       })
       .join('');
-    if (heroDockHtml !== this.lastHtml.heroDock) {
-      this.lastHtml.heroDock = heroDockHtml;
-      this.heroDockEl.innerHTML = heroDockHtml;
+    const pr = this.game.protagonistReturn;
+    const woundedHtml = pr
+      ? `<div class="hero-dock-btn wounded" title="主角负伤撤离，倒计时结束后归队">
+          <span class="hd-face lead">${portraitIcon('unit', pr.defId, '<b>👑</b>', 'hd-pi')}<em>${pr.level}</em></span>
+          <div style="flex:1">
+            <div style="font-size:12px;font-weight:800">🩹 ${UNITS[pr.defId]?.name ?? '主角'}</div>
+            <div style="font-size:12px;color:#fbbf24;font-weight:800">${Math.max(0, Math.ceil(pr.at - this.game.elapsedTime))}s</div>
+          </div>
+        </div>`
+      : '';
+    if (heroDockHtml + woundedHtml !== this.lastHtml.heroDock) {
+      this.lastHtml.heroDock = heroDockHtml + woundedHtml;
+      this.heroDockEl.innerHTML = woundedHtml + heroDockHtml;
       this.heroDockEl.querySelectorAll<HTMLElement>('[data-hero-id]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const h = this.game.units.find((u) => u.id === btn.dataset.heroId && u.alive);

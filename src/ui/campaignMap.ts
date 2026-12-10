@@ -13,7 +13,7 @@ export const CAMP_NODES: Array<{ x: number; y: number; label: string; glyph: str
   { x: 315, y: 200, label: '金矿峡谷', glyph: '二' },
   { x: 515, y: 285, label: '血棘要塞', glyph: '三' },
   { x: 700, y: 165, label: '苍穹圣殿', glyph: '四' },
-  { x: 885, y: 105, label: '王权荒原', glyph: '终' },
+  { x: 885, y: 105, label: '王权荒原', glyph: '五' },
 ];
 
 const REGION_TINT = ['#4f8a3c', '#b8862e', '#8a3328', '#d8c27a', '#5b4a86'];

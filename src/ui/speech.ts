@@ -26,6 +26,23 @@ const OPENERS: Record<string, string> = {
   exp_3_bloodridge: '血棘部落盘踞要塞，当心他们的英雄。',
   exp_4_sanctum: '圣殿之巅……唯有三本大军才能决胜。',
   exp_5_throne: '最后一战。王冠，就在这片荒原上。',
+  exp_6_frostvigil: '霜狼要趁夜踏平要塞。守到破晓！',
+  exp_7_maple: '赤枫林里的百姓在等我们。先救人，再讨贼！',
+  exp_8_twinkings: '叛王与兽人王结盟了……那就一起击败他们。',
+};
+
+/** Timed story beats per chapter (seconds of game time) */
+const BEATS: Record<string, Array<{ at: number; text: string }>> = {
+  exp_6_frostvigil: [
+    { at: 240, text: '敌营不除，狼群会一直来。有余力就出击！' },
+    { at: 420, text: '夜过半了……撑住，天会亮的。' },
+    { at: 700, text: '东方泛白——最后一波，守住！' },
+  ],
+  exp_7_maple: [{ at: 300, text: '桥堡的守军出城了，先稳住阵脚。' }],
+  exp_8_twinkings: [
+    { at: 200, text: '先断叛王一臂——拿下狮心堡！' },
+    { at: 820, text: '叛王亲自来了。让他有来无回！' },
+  ],
 };
 
 const QUEST_LINES: Record<string, string> = {
@@ -33,6 +50,11 @@ const QUEST_LINES: Record<string, string> = {
   q2_recruit: '兵马已足——拿下黑狼矿谷！',
   q3_outpost: '矿谷归我！这里就是我们的新主城。',
   q4_grow: '兵营落成。晨曦城，就在北方。',
+  f_den: '狼穴已毁，西北安静了。',
+  f_ogre: '食人魔丘扫平！东北再无威胁。',
+  f_camp: '霜狼战帐倒了——不必等天亮了！',
+  m_fort: '桥堡拿下！叛军领主就在东北。',
+  t_lion: '狮心堡陷落！只剩兽人王庭了。',
 };
 
 const TAUNTS: Record<string, string> = {
@@ -42,6 +64,13 @@ const TAUNTS: Record<string, string> = {
   archmage: '愚蠢的入侵者，冰霜会教你敬畏。',
   blademaster: '剑下又多一个无名之鬼。',
   farseer: '先祖之灵在注视着你。',
+};
+
+/** Chapter-specific taunts that override the default line for that unit */
+const MAP_TAUNTS: Record<string, Record<string, string>> = {
+  exp_6_frostvigil: { farseer: '雪原会埋葬你的要塞。', blademaster: '天亮之前，这里只剩灰烬。' },
+  exp_7_maple: { bandit_chief: '枫林镇归领主大人了，滚回去！', archmage: '叛军？不，我们才是这片林子的主人。' },
+  exp_8_twinkings: { paladin: '王冠属于我。你只是个篡位的流亡者！', archmage: '狮心堡从未陷落，今天也不会。' },
 };
 
 /** Own heroes announcing themselves when summoned */
@@ -110,18 +139,33 @@ export class SpeechDirector {
     for (const [id, defId] of this.heroesAlive) {
       if (alive.has(id)) continue;
       this.spoken.delete(`fall:${defId}`);
-      this.say({ key: `fall:${defId}`, who: defId, name: UNITS[defId]?.name ?? '英雄', text: '……我会回来的。到祭坛唤我归来。', foe: false, faction: g.teams[0].faction, fallen: true });
+      const carried = g.protagonistReturn?.defId === defId;
+      const text = carried ? '……先撤下去包扎。我很快回来！' : '……我会回来的。到祭坛唤我归来。';
+      this.say({ key: `fall:${defId}`, who: defId, name: UNITS[defId]?.name ?? '英雄', text, foe: false, faction: g.teams[0].faction, fallen: true });
     }
     this.heroesAlive = alive;
 
-    // Prologue milestones
+    // Timed chapter beats
+    for (const b of BEATS[g.map.id] ?? []) {
+      if (g.elapsedTime < b.at || g.elapsedTime > b.at + 30) continue;
+      this.say({ key: `beat:${b.at}`, who: speaker, name: UNITS[speaker]?.name ?? '主角', text: b.text, foe: false, faction: g.teams[0].faction });
+    }
+
+    // A rescued village or town joins the cause
+    for (const zid of g.clearedZones) {
+      const z = g.map.storyZones?.find((sz) => sz.id === zid);
+      if (!z?.rescue?.line) continue;
+      this.say({ key: `rescue:${zid}`, who: speaker, name: UNITS[speaker]?.name ?? '主角', text: z.rescue.line, foe: false, faction: g.teams[0].faction });
+    }
+
+    // Prologue milestones and chapter objectives
     const quests = g.getCampaignQuests();
     for (const q of quests) {
       if (!q.completed || this.questsSeen.has(q.id)) continue;
       this.questsSeen.add(q.id);
       const text = QUEST_LINES[q.id];
-      if (this.questsPrimed && text && leadId) {
-        this.say({ key: `q:${q.id}`, who: leadId, name: UNITS[leadId]?.name ?? '主角', text, foe: false, faction: g.teams[0].faction });
+      if (this.questsPrimed && text) {
+        this.say({ key: `q:${q.id}`, who: speaker, name: UNITS[speaker]?.name ?? '主角', text, foe: false, faction: g.teams[0].faction });
       }
     }
     this.questsPrimed = true;
@@ -130,10 +174,11 @@ export class SpeechDirector {
     for (const u of g.units) {
       if (!u.alive || u.team === 0 || !(u.isHero || BOSSES.has(u.defId))) continue;
       const key = `foe:${u.defId}`;
-      if (this.spoken.has(key) || !TAUNTS[u.defId]) continue;
+      const taunt = MAP_TAUNTS[g.map.id]?.[u.defId] ?? TAUNTS[u.defId];
+      if (this.spoken.has(key) || !taunt) continue;
       if (!g.fog.isWorldVisible(u.x, u.y)) continue;
       const def = getUnitDef(u.defId);
-      this.say({ key, who: u.defId, name: def.title ? `${def.name}·${def.title}` : def.name, text: TAUNTS[u.defId], foe: true, faction: u.faction });
+      this.say({ key, who: u.defId, name: def.title ? `${def.name}·${def.title}` : def.name, text: taunt, foe: true, faction: u.faction });
     }
 
     if (this.current && now > this.current.until) this.hide();

@@ -694,7 +694,7 @@ export const EXPEDITION_MAPS: MapDef[] = [
   {
     id: 'exp_6_frostvigil',
     act: 2,
-    atmosphere: 'frost',
+    atmosphere: 'night',
     biome: 'winter',
     name: '第六章：霜原守夜',
     subtitle: '战力推荐 620 · 坚守十三分钟',
