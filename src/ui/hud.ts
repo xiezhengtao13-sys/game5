@@ -128,6 +128,7 @@ export class RTSBattleController {
   private introZoomSlow = 0;
   private questCollapsed = true;
   private remnantCursor = 0;
+  private milestonesDone = new Set<string>();
   private currentCommands: CommandButtonSpec[] = [];
   private hudPointerDown = false;
   private get edgeScrollEnabled(): boolean {
@@ -1539,6 +1540,35 @@ export class RTSBattleController {
           this.refreshHUD();
         });
       }
+    } else if (this.game.enemyRemnants.length === 0 && this.callbacks.settings.showTips && this.milestoneSteps().length > 0) {
+      // Suggested goals for open battles: the next sensible step, ticked off automatically
+      const steps = this.milestoneSteps();
+      const active = steps.find((m) => !m.done);
+      this.questEl.style.display = 'block';
+      const visible = this.questCollapsed ? (active ? [active] : []) : steps;
+      const html = `
+        <div class="quest-head">
+          <span class="quest-steps" title="建议目标">${steps.map((m) => `<i class="${m.done ? 'done' : m === active ? 'now' : ''}"></i>`).join('')}</span>
+          <span class="quest-count">建议 ${steps.filter((m) => m.done).length}/${steps.length}</span>
+          <button class="quest-btn" id="btn-toggle-quest" title="${this.questCollapsed ? '展开全部建议' : '只显示当前建议'}">${this.questCollapsed ? '▾' : '▴'}</button>
+        </div>
+        ${visible
+          .map(
+            (m) => `
+              <div class="quest-item ${m.done ? 'done' : m === active ? 'active' : ''}">
+                <div class="quest-title"><span>${m.done ? '✓' : m === active ? '▶' : '·'} ${m.title}</span><b>${m === active ? m.progress ?? '' : ''}</b></div>
+                ${m === active ? `<div class="quest-detail">${m.detail}</div>` : ''}
+              </div>`
+          )
+          .join('')}`;
+      if (html !== this.lastHtml.quest) {
+        this.lastHtml.quest = html;
+        this.questEl.innerHTML = html;
+        this.questEl.querySelector('#btn-toggle-quest')?.addEventListener('click', () => {
+          this.questCollapsed = !this.questCollapsed;
+          this.refreshHUD();
+        });
+      }
     } else if (this.game.enemyRemnants.length > 0) {
       // Endgame helper: the enemy's last buildings, with a button that cycles the camera through them
       this.questEl.style.display = 'block';
@@ -1649,6 +1679,37 @@ export class RTSBattleController {
 
     this.renderCenterPanel();
     this.renderCommandCard();
+  }
+
+  /**
+   * Suggested goals for skirmishes and chapters 2-5 (the prologue has its own quests): a simple
+   * build-up path for newcomers. Each goal stays ticked once reached.
+   */
+  private milestoneSteps(): Array<{ id: string; title: string; detail: string; progress?: string; done: boolean }> {
+    if (this.game.map.isStoryTutorial) return [];
+    const mine = this.game.units.filter((u) => u.alive && u.team === 0 && !u.isIllusion);
+    const workers = mine.filter((u) => getUnitDef(u.defId).isWorker).length;
+    const army = mine.filter((u) => !u.isHero && !getUnitDef(u.defId).isNonCombatant).length;
+    const team = this.game.teams[0];
+    const hasCreeps = (this.game.map.creepCamps?.length ?? 0) > 0;
+    const fm = FACTION_META[team.faction];
+    const barracksName = BUILDINGS[fm.barracksId]?.name ?? '兵营';
+    const farmName = BUILDINGS[fm.foodBuildingId]?.name ?? '人口建筑';
+    const hasBarracks = this.game.buildings.some((b) => b.alive && b.team === 0 && b.completed && b.defId === fm.barracksId);
+    const raw = [
+      { id: 'base', title: `建造${barracksName}`, detail: `工人按 B 打开建造：先建${farmName}（人口），再建${barracksName}（士兵）`, met: hasBarracks },
+      { id: 'eco', title: '壮大经济', detail: '选中主城训练工人，派他们去采金、伐木', progress: `${Math.min(workers, 8)}/8`, met: workers >= 8 },
+      { id: 'army', title: '组建军队', detail: '建造兵营，训练一支 6 人的队伍', progress: `${Math.min(army, 6)}/6`, met: army >= 6 },
+      ...(hasCreeps
+        ? [{ id: 'creep', title: '清剿野怪', detail: '带英雄和部队击败中立野怪，获取经验与宝物', progress: `${Math.min(team.stats.creepsKilled, 3)}/3`, met: team.stats.creepsKilled >= 3 }]
+        : []),
+      { id: 'tier', title: '升级主城', detail: '选中主城升级，解锁新兵种与第二位英雄', met: team.tier >= 2 },
+      { id: 'win', title: '摧毁敌方所有建筑', detail: '集结大军，选中部队右键敌方基地发起进攻', met: false },
+    ];
+    return raw.map((m) => {
+      if (m.met) this.milestonesDone.add(m.id);
+      return { id: m.id, title: m.title, detail: m.detail, progress: m.progress, done: this.milestonesDone.has(m.id) };
+    });
   }
 
   /** One line saying what an own unit is doing right now (idle workers get a nudge) */
