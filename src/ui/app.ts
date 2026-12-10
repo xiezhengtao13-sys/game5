@@ -192,7 +192,7 @@ export class CrownfallApp {
     this.battleCtrl = new RTSBattleController(this.root, game, {
       onMatchFinish: (result) => applyMatchResultToCitadel(this.save, result),
       onExitToCitadel: () => this.showCitadelHub(),
-      onRestartMatch: () => this.startBattle(cfg),
+      onRestartMatch: (difficulty) => this.startBattle(difficulty ? { ...cfg, difficulty } : cfg),
       onToggleMute: this.toggleMute,
       isMuted: this.isMuted,
       settings: this.settings,

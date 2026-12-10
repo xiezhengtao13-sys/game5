@@ -8,7 +8,7 @@ import type { RTSGame } from '../engine/game';
 import { RTSRenderer3D, type Camera3DState } from '../render/renderer3d';
 import { Portrait3DViewer } from '../render/turntable3d';
 import { portraitIcon, prewarmPortraits } from '../render/iconSnapshots';
-import type { MatchResult, UnitEntity } from '../types';
+import type { Difficulty, MatchResult, UnitEntity } from '../types';
 import type { GameSettings } from '../save/settings';
 import { Advisor } from './advisor';
 import { debriefRows, debriefTips } from './debrief';
@@ -19,7 +19,8 @@ import { bindSettingsPanel, settingsPanelHtml } from './settingsPanel';
 export interface BattleViewCallbacks {
   onMatchFinish: (result: MatchResult) => MatchResult;
   onExitToCitadel: () => void;
-  onRestartMatch: () => void;
+  /** Restart this battle; with a difficulty, restart at that AI level instead */
+  onRestartMatch: (difficulty?: Difficulty) => void;
   onToggleMute: () => boolean;
   isMuted: () => boolean;
   settings: GameSettings;
@@ -2591,6 +2592,9 @@ export class RTSBattleController {
   }
 
   private showMatchEndModal(): void {
+    // After a defeat, offer the same battle one AI level lower
+    const easier: Difficulty | null =
+      this.game.victory || this.game.map.isStoryTutorial ? null : this.game.difficulty === 'hard' ? 'normal' : this.game.difficulty === 'normal' ? 'easy' : null;
     const pTeam = this.game.teams[0];
     const foeTeam = this.game.teams[1];
     const isStory = !!this.game.map.isStoryTutorial;
@@ -2737,6 +2741,7 @@ export class RTSBattleController {
 
           <div style="display:flex;justify-content:center;gap:12px">
             <button class="btn ${win ? '' : 'btn-primary'}" id="btn-retry-match">🔄 再战一次</button>
+            ${easier ? `<button class="btn" id="btn-retry-easier" title="敌军 AI 降为「${{ easy: '简单', normal: '普通', hard: '困难' }[easier]}」">🌱 降低难度再战</button>` : ''}
             <button class="btn ${win ? 'btn-primary pulse-cta' : ''}" id="btn-back-citadel">🏰 返回领地</button>
           </div>
         </div>
@@ -2745,6 +2750,9 @@ export class RTSBattleController {
 
     this.modalEl.querySelector('#btn-retry-match')?.addEventListener('click', () => {
       this.callbacks.onRestartMatch();
+    });
+    this.modalEl.querySelector('#btn-retry-easier')?.addEventListener('click', () => {
+      if (easier) this.callbacks.onRestartMatch(easier);
     });
     this.modalEl.querySelector('#btn-back-citadel')?.addEventListener('click', () => {
       this.callbacks.onExitToCitadel();
