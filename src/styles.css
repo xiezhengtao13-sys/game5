@@ -2516,6 +2516,10 @@ button.ao-chip:hover { border-color: #fbbf24; }
   flex: 1;
   min-width: 0;
   aspect-ratio: 1000 / 380;
+  /* Short windows: narrow the map (keeping its shape) so the whole campaign panel and its
+     出征 button fit without scrolling; ~380px is the hub chrome + hero row above it. */
+  max-width: calc((100vh / var(--ui-zoom, 1) - 380px) * 1000 / 380);
+  margin-left: auto;
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 0 0 1px rgba(214, 194, 140, 0.35), inset 0 0 40px rgba(0, 0, 0, 0.5), 0 10px 30px rgba(0, 0, 0, 0.45);
@@ -2601,6 +2605,7 @@ button.ao-chip:hover { border-color: #fbbf24; }
 .camp-detail {
   width: 300px;
   flex-shrink: 0;
+  margin-right: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2958,4 +2963,13 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 .rts-root .cinematic-card .tc-controls,
 .rts-root .cinematic-card .tc-continue {
   zoom: var(--ui-zoom, 1);
+}
+/* Short windows (laptops with browser chrome): tighten the 出征 page so the campaign panel and
+   its launch button fit on one screen. The lore stays in the tooltip-free story intro anyway. */
+@media (max-height: 720px) {
+  .citadel-main { padding-top: 10px; padding-bottom: 10px; }
+  .class-card .cc-portrait,
+  .class-card .cc-badge { width: 46px; height: 46px; font-size: 22px; }
+  .class-card .cc-arch { display: none; }
+  .camp-detail .cd-lore { display: none; }
 }
