@@ -124,6 +124,8 @@ export class RTSGame {
   gameSpeed = 1;
   matchEnded = false;
   victory = false;
+  /** Where the most recent building fell (the victory camera glides to the final one). */
+  lastDestroyed: { x: number; y: number; team: TeamId } | null = null;
   /** Once the enemy is down to its last few buildings they are revealed, so the final hunt doesn't drag on */
   enemyRemnants: BuildingEntity[] = [];
   private enemyPeakBuildings = 0;
@@ -3271,6 +3273,7 @@ export class RTSGame {
   }
 
   private onBuildingDestroyed(b: BuildingEntity, _killerTeam?: TeamId): void {
+    this.lastDestroyed = { x: b.x, y: b.y, team: b.team };
     const bDef = this.getBuildingDef(b.defId);
     this.grid.markBuildingFootprint(b.tileX, b.tileY, b.tileW, b.tileH, false);
     if (this.selectedBuildingId === b.id) this.selectedBuildingId = null;

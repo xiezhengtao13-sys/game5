@@ -86,6 +86,7 @@ export class RTSBattleController {
 
   private cam: Camera3DState = { targetX: 400, targetY: 400, zoom: 0.9, viewW: 1280, viewH: 720 };
   private zoomTarget = 0.9;
+  private finaleGlide: { fromX: number; fromY: number; toX: number; toY: number; t: number } | null = null;
   /** Wheel zoom keeps the ground point under the cursor fixed (screen pos + world pos at the wheel tick). */
   private zoomAnchor: { sx: number; sy: number; wx: number; wy: number } | null = null;
   private keysDown = new Set<string>();
@@ -1298,8 +1299,25 @@ export class RTSBattleController {
       this.resultShown = true;
       if (this.menuOpen) this.closeMenu();
       this.showEndBanner();
+      // Victory finale: glide to the last ruin and set off fireworks over it before the score sheet
+      const last = this.game.lastDestroyed;
+      const finale = this.game.victory && !!last && last.team !== 0;
+      if (finale && last) {
+        this.finaleGlide = { fromX: this.cam.targetX, fromY: this.cam.targetY, toX: last.x, toY: last.y, t: 0 };
+        this.zoomTarget = Math.max(this.zoomTarget, 1.15);
+        this.renderer.celebrate(last.x, last.y);
+      }
       // Let the final blow land on screen before the score sheet covers it.
-      this.endBannerTimer = window.setTimeout(() => this.showMatchEndModal(), 1900);
+      this.endBannerTimer = window.setTimeout(() => this.showMatchEndModal(), finale ? 2900 : 1900);
+    }
+    if (this.finaleGlide) {
+      const g = this.finaleGlide;
+      g.t = Math.min(1, g.t + rawDt / 1.3);
+      const e = g.t * g.t * (3 - 2 * g.t);
+      this.cam.targetX = g.fromX + (g.toX - g.fromX) * e;
+      this.cam.targetY = g.fromY + (g.toY - g.fromY) * e;
+      this.clampCamera();
+      if (g.t >= 1) this.finaleGlide = null;
     }
 
     this.rafId = requestAnimationFrame(this.loop);

@@ -588,6 +588,7 @@ export class RTSRenderer3D {
     if (this.builtMapId === game.map.id && this.terrain) return;
     this.builtMapId = game.map.id;
     this.particles.clear();
+    this.fireworks.length = 0;
     if (this.footprints) {
       this.scene.remove(this.footprints.mesh);
       this.footprints.dispose();
@@ -699,6 +700,7 @@ export class RTSRenderer3D {
     this.syncVfxParticles(game);
     this.syncAreaEffects(game, dt);
     this.updateBolts(game, dt);
+    this.updateFireworks(dt);
     this.footprints?.update(game.elapsedTime);
     // Step particles after every emitter so this frame's spawns are drawn right away
     this.particles.density = this.quality === 0 ? 0.5 : 1;
@@ -1196,6 +1198,35 @@ export class RTSRenderer3D {
       const gy = this.groundY(vis.lastX, vis.lastY);
       const y = vis.type === 'boulder' ? gy + 4 : Math.max(gy + 4, vis.obj.position.y);
       this.particles.impact(vis.type, vis.lastX, y, vis.lastY);
+    }
+  }
+
+  private fireworks: { x: number; y: number; delay: number; color: number }[] = [];
+
+  /** Victory fireworks over the final ruin: a staggered volley of bursts in gold and team blue. */
+  celebrate(x: number, y: number): void {
+    const colors = [0xfacc15, 0x60a5fa, 0xfde68a, 0xf472b6, 0x4ade80, 0xfacc15, 0xffffff, 0x60a5fa];
+    for (let i = 0; i < 9; i++) {
+      this.fireworks.push({ x: x + (Math.random() - 0.5) * 220, y: y + (Math.random() - 0.5) * 160, delay: 0.35 + i * 0.28 + Math.random() * 0.15, color: colors[i % colors.length] });
+    }
+  }
+
+  private updateFireworks(dt: number): void {
+    for (let i = this.fireworks.length - 1; i >= 0; i--) {
+      const f = this.fireworks[i];
+      f.delay -= dt;
+      if (f.delay > 0) continue;
+      this.fireworks.splice(i, 1);
+      const gy = this.groundY(f.x, f.y) + 130 + Math.random() * 60;
+      for (let k = 0; k < 64; k++) {
+        // Even spread over a sphere
+        const u = Math.random() * 2 - 1;
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(1 - u * u);
+        const sp = 70 + Math.random() * 25;
+        this.particles.glow.spawn({ x: f.x, y: gy, z: f.y, vx: Math.cos(a) * r * sp, vy: u * sp + 10, vz: Math.sin(a) * r * sp, life: 1.1 + Math.random() * 0.5, size: 6.5, size1: 1.5, color: f.color, color1: 0x7c2d12, gravity: 45, drag: 0.35 });
+      }
+      this.particles.glow.spawn({ x: f.x, y: gy, z: f.y, life: 0.3, size: 70, size1: 30, color: f.color, alpha: 0.45 });
     }
   }
 
