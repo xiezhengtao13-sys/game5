@@ -11,6 +11,8 @@ export interface DebriefInput {
   you: Stats;
   foe: Stats;
   defeatReason?: 'hero_died' | 'base_destroyed';
+  /** Expeditions: the citadel supply cap the player ran into, if they did. */
+  citadelSupplyCap?: number;
 }
 
 export interface DebriefRow {
@@ -112,6 +114,13 @@ export function debriefTips(d: DebriefInput): string[] {
     candidates.push({
       score: 0.5,
       tip: '建筑太少：记得及时建造农场提升人口上限，并尽早造出祭坛召唤英雄。',
+    });
+  }
+
+  if (d.mode === 'expedition' && d.citadelSupplyCap) {
+    candidates.push({
+      score: 0.7,
+      tip: `人口受限：本战最多 ${d.citadelSupplyCap} 人口——回领地升级领主堡，每级 +14 人口，2 级解锁三本。`,
     });
   }
 

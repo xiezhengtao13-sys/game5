@@ -13,6 +13,8 @@ export interface GameSettings {
   graphics: 'auto' | 'high' | 'low';
   /** Heroes cast their basic spells on their own in a fight (ultimates stay manual). */
   heroAutoCast: boolean;
+  /** Campaign 轻松/标准 choice; unset until the player picks (then 轻松 until chapter 2 is won). */
+  campaignRelaxed?: boolean;
 }
 
 const KEY = 'crownfall.settings.v1';

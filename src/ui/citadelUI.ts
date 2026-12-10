@@ -176,7 +176,8 @@ export class CitadelHubController {
       this.skirmishDiff = lastSkirmish.difficulty;
       this.skirmishEnemyFaction = lastSkirmish.enemy;
     }
-    this.expeditionRelaxed = !save.completedExpeditions[EXPEDITION_MAPS[1].id];
+    // The player's own 轻松/标准 pick sticks across battles; before any pick, 轻松 until chapter 2 is won
+    this.expeditionRelaxed = this.settings.campaignRelaxed ?? !save.completedExpeditions[EXPEDITION_MAPS[1].id];
     try {
       this.backdrop = new HubBackdrop();
       document.body.prepend(this.backdrop.el);
@@ -1258,7 +1259,8 @@ export class CitadelHubController {
     const kicker = colon >= 0 ? m.name.slice(0, colon) : '';
     const title = (colon >= 0 ? m.name.slice(colon + 1) : m.name).split('·').pop()!.trim();
     const boss = [...(m.storyZones ?? []), ...(m.creepCamps ?? [])].flatMap((c) => c.units).find((u) => u.includes('boss'));
-    const foeId = boss ?? FACTION_META[m.enemyFaction ?? 'orc'].heroIds[(m.expeditionIndex ?? 1) >= 4 ? 1 : 0];
+    const foeId =
+      boss ?? m.enemyHeroOrder?.[0] ?? FACTION_META[m.enemyFaction ?? 'orc'].heroIds[(m.expeditionIndex ?? 1) >= 4 ? 1 : 0];
     const foe = UNITS[foeId];
     // Later chapters assume a grown citadel: name the keep (supply + tier 3) when it is the gap
     const keepLv = this.save.buildings.keep?.level ?? 1;
@@ -1482,6 +1484,7 @@ export class CitadelHubController {
     body.querySelectorAll<HTMLElement>('[data-exp-mode]').forEach((el) => {
       el.addEventListener('click', () => {
         this.expeditionRelaxed = el.dataset.expMode === 'relaxed';
+        this.onSettingsChange({ campaignRelaxed: this.expeditionRelaxed });
         body.querySelectorAll<HTMLElement>('[data-exp-mode]').forEach((b) =>
           b.classList.toggle('active', (b.dataset.expMode === 'relaxed') === this.expeditionRelaxed)
         );

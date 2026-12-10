@@ -454,6 +454,8 @@ export interface MapDef {
   expeditionIndex?: number;
   recommendedPower?: number;
   enemyFaction: FactionId;
+  /** Story chapters: the enemy AI summons its heroes in this order (the chapter's named foe first). */
+  enemyHeroOrder?: string[];
   defaultDifficulty: Difficulty;
   playerStart: { tileX: number; tileY: number };
   enemyStart: { tileX: number; tileY: number };

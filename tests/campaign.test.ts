@@ -1,3 +1,4 @@
+import { FACTION_META } from '../src/data/factions';
 import { describe, expect, it } from 'vitest';
 import { computeExpeditionBonuses, computeMetaCaps, createInitialCitadelState } from '../src/data/citadel';
 import { EXPEDITION_MAPS } from '../src/data/maps';
@@ -147,5 +148,13 @@ describe('Streamlined RTS Controls, Meta Caps & Chapter 1 Story Campaign', () =>
     }
     expect(game.matchEnded).toBe(true);
     expect(game.victory).toBe(true);
+  });
+
+  it('names only the enemy faction heroes in each chapter hero order', () => {
+    for (const m of EXPEDITION_MAPS) {
+      if (!m.enemyHeroOrder) continue;
+      const heroes = FACTION_META[m.enemyFaction].heroIds;
+      expect(m.enemyHeroOrder.every((id) => heroes.includes(id)), m.id).toBe(true);
+    }
   });
 });

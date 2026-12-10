@@ -243,7 +243,10 @@ export class RTSAI {
       } else if (heroes.length < Math.min(2, teamState.tier)) {
         // The orc AI opens with the far seer: ranged, and its spirit wolves soak creep damage
         // while it levels, where a lone blademaster tends to dive in and die
-        const order = teamState.faction === 'orc' ? ['farseer', 'blademaster'] : faction.heroIds;
+        // (a story chapter may name its own leading foe instead)
+        const order =
+          (this.team === 1 && game.map.enemyHeroOrder) ||
+          (teamState.faction === 'orc' ? ['farseer', 'blademaster'] : faction.heroIds);
         const owned = new Set(heroes.map((h) => h.defId));
         const heroId = order.find((id) => !owned.has(id));
         if (heroId) game.issueTrainUnit(altar.id, heroId);

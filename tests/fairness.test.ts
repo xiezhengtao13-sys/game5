@@ -68,4 +68,11 @@ describe('Match debrief', () => {
     const tips = debriefTips({ victory: true, mode: 'skirmish', isStory: false, difficulty: 'easy', durationSec: 600, you: base, foe: base });
     expect(tips[0]).toContain('普通');
   });
+  it('names the citadel keep when an expedition was lost at the supply cap', () => {
+    const tips = debriefTips({
+      victory: false, mode: 'expedition', isStory: false, difficulty: 'normal', durationSec: 900,
+      you: base, foe: base, citadelSupplyCap: 38,
+    });
+    expect(tips.some((t) => t.includes('领主堡') && t.includes('38'))).toBe(true);
+  });
 });

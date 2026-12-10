@@ -2739,6 +2739,7 @@ export class RTSBattleController {
       you: pTeam.stats,
       foe: foeTeam.stats,
       defeatReason: finalResult.defeatReason,
+      citadelSupplyCap: this.game.supplyLimit(0) < 100 && pTeam.foodCap >= this.game.supplyLimit(0) ? this.game.supplyLimit(0) : undefined,
     });
 
     const leadUnit =
