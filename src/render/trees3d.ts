@@ -7,7 +7,8 @@ import { AUTUMN_CROWNS } from './terrain3d';
 /**
  * All harvestable map trees drawn as a handful of InstancedMeshes
  * (one per variant × material) instead of one Group per tree.
- * Trees shrink as they are chopped, sway gently and vanish when felled.
+ * Trees shrink as they are chopped and sway gently. A felled tree in view topples away from
+ * its woodcutter, thumps down and sinks away, leaving a stump.
  */
 
 interface TreeVariant {
@@ -161,12 +162,34 @@ interface Slot {
   rot: number;
   phase: number;
   baseScale: number;
+  /** Felling animation: start time, fall direction, scale when it broke off. */
+  fall?: { t0: number; dx: number; dz: number; scale: number; landed: boolean };
+  /** Felled and gone (the stump is placed). */
+  done?: boolean;
 }
+
+/** Where a toppling tree hit the ground, for dust, leaves and a thump. */
+export interface TreeImpact {
+  x: number;
+  y: number;
+  z: number;
+  dx: number;
+  dz: number;
+  variant: number;
+}
+
+const FALL_TIME = 1.15;
+const SINK_START = FALL_TIME + 0.7;
+const SINK_END = SINK_START + 0.8;
 
 export class TreeField {
   readonly group = new THREE.Group();
   private meshes: THREE.InstancedMesh[][] = [];
   private slots = new Map<string, Slot>();
+  private stumps: THREE.InstancedMesh[] = [];
+  private stumpCount = 0;
+  private readonly tiltAxis = new THREE.Vector3();
+  private readonly qTilt = new THREE.Quaternion();
   private readonly m = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly e = new THREE.Euler();
@@ -220,26 +243,115 @@ export class TreeField {
       });
     }
     for (const row of this.meshes) for (const inst of row) if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+
+    // Stumps: bark ring plus a pale cut face, revealed one by one as trees fall
+    const bark = new THREE.CylinderGeometry(3.4, 4.6, 5, 7);
+    bark.translate(0, 2.5, 0);
+    const face = new THREE.CylinderGeometry(3.0, 3.4, 0.8, 7);
+    face.translate(0, 5.2, 0);
+    const barkMat = variants[0].parts[0].mat;
+    const faceMat = new THREE.MeshStandardMaterial({ color: 0xc9a273, roughness: 0.9 });
+    patchMaterialFow(faceMat);
+    this.stumps = [
+      [bark, barkMat],
+      [face, faceMat],
+    ].map(([g, m]) => {
+      const inst = new THREE.InstancedMesh(g as THREE.BufferGeometry, m as THREE.Material, Math.max(1, game.trees.length));
+      inst.count = 0;
+      inst.castShadow = true;
+      inst.receiveShadow = true;
+      inst.frustumCulled = false;
+      this.group.add(inst);
+      return inst;
+    });
   }
 
-  update(game: RTSGame): void {
+  private addStump(slot: Slot): void {
+    if (this.stumpCount >= this.stumps[0].instanceMatrix.count) return;
+    this.q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, slot.rot);
+    this.p.set(slot.x, slot.y + 0.5, slot.z);
+    this.s.setScalar(slot.baseScale * 0.95);
+    this.m.compose(this.p, this.q, this.s);
+    for (const inst of this.stumps) {
+      inst.setMatrixAt(this.stumpCount, this.m);
+      inst.count = this.stumpCount + 1;
+      inst.instanceMatrix.needsUpdate = true;
+    }
+    this.stumpCount++;
+  }
+
+  /** Poses every tree; returns the trees that hit the ground this frame. */
+  update(game: RTSGame): TreeImpact[] {
     const time = game.elapsedTime;
+    const impacts: TreeImpact[] = [];
     for (const t of game.trees) {
       const slot = this.slots.get(t.id);
-      if (!slot) continue;
+      if (!slot || slot.done) continue;
       let scale = 0;
-      if (t.alive && game.fog.isWorldExplored(t.x, t.y)) {
-        scale = slot.baseScale * (0.62 + 0.38 * (t.lumber / t.maxLumber));
+      let lift = 0;
+      let tilt = 0;
+      if (t.alive) {
+        if (game.fog.isWorldExplored(t.x, t.y)) scale = slot.baseScale * (0.62 + 0.38 * (t.lumber / t.maxLumber));
+      } else if (!slot.fall) {
+        this.addStump(slot);
+        if (game.fog.isWorldVisible(t.x, t.y)) {
+          // Topple away from the nearest woodcutter (or a hashed direction if none is close)
+          let dir = slot.phase;
+          let best = 90;
+          for (const u of game.units) {
+            if (!u.alive) continue;
+            const d = Math.hypot(u.x - t.x, u.y - t.y);
+            if (d < best) {
+              best = d;
+              dir = Math.atan2(t.y - u.y, t.x - u.x);
+            }
+          }
+          slot.fall = { t0: time, dx: Math.cos(dir), dz: Math.sin(dir), scale: slot.baseScale * 0.62, landed: false };
+        } else {
+          slot.done = true;
+        }
       }
-      const sway = Math.sin(time * 1.4 + slot.phase) * 0.025;
+      const f = slot.fall;
+      if (f) {
+        const p = time - f.t0;
+        scale = f.scale;
+        lift = 4.5 * scale; // the trunk breaks off at the stump top
+        const k = Math.min(1, p / FALL_TIME);
+        tilt = k * k * (Math.PI / 2 - 0.08);
+        if (p > FALL_TIME) {
+          tilt -= Math.sin(Math.min(1, (p - FALL_TIME) / 0.32) * Math.PI) * 0.07;
+          if (!f.landed) {
+            f.landed = true;
+            const reach = 26 * scale;
+            impacts.push({ x: slot.x + f.dx * reach, y: slot.y, z: slot.z + f.dz * reach, dx: f.dx, dz: f.dz, variant: slot.variant });
+          }
+        }
+        if (p > SINK_START) {
+          const sink = Math.min(1, (p - SINK_START) / (SINK_END - SINK_START));
+          scale *= 1 - sink * sink;
+          lift -= sink * 7;
+        }
+        if (p >= SINK_END) {
+          slot.done = true;
+          scale = 0;
+        }
+      }
+      const sway = tilt > 0 ? 0 : Math.sin(time * 1.4 + slot.phase) * 0.025;
       this.e.set(sway, slot.rot, sway * 0.6);
       this.q.setFromEuler(this.e);
-      this.p.set(slot.x, slot.y, slot.z);
+      if (tilt > 0 && f) {
+        // Tip the crown toward (dx, dz): rotate about up x dir
+        this.tiltAxis.set(f.dz, 0, -f.dx);
+        this.qTilt.setFromAxisAngle(this.tiltAxis, tilt);
+        this.q.premultiply(this.qTilt);
+      }
+      this.p.set(slot.x, slot.y + lift, slot.z);
       this.s.setScalar(scale);
       this.m.compose(this.p, this.q, this.s);
       for (const inst of this.meshes[slot.variant]) inst.setMatrixAt(slot.index, this.m);
     }
     for (const row of this.meshes) for (const inst of row) inst.instanceMatrix.needsUpdate = true;
+    return impacts;
   }
 
   dispose(): void {
@@ -248,6 +360,10 @@ export class TreeField {
         inst.geometry.dispose();
         inst.dispose();
       }
+    }
+    for (const inst of this.stumps) {
+      inst.geometry.dispose();
+      inst.dispose();
     }
     this.group.clear();
   }

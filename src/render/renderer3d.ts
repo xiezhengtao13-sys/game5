@@ -816,7 +816,40 @@ export class RTSRenderer3D {
       this.treeGame = game;
       this.scene.add(this.treeField.group);
     }
-    this.treeField.update(game);
+    for (const hit of this.treeField.update(game)) {
+      // Dust and a shower of leaves (or snow) where the crown slams down, plus a woody thump
+      const winter = game.map.biome === 'winter';
+      const autumn = game.map.biome === 'autumn';
+      const gy = hit.y + 3;
+      this.particles.dust(hit.x, gy, hit.z, 26, winter ? 0xeef2f7 : 0xa48c66, 9);
+      const n = this.particles.rate(24);
+      for (let i = 0; i < n; i++) {
+        const along = (Math.random() - 0.3) * 30;
+        const color = winter
+          ? 0xf8fafc
+          : hit.variant === 0
+            ? 0x2f5a35
+            : autumn
+              ? AUTUMN_CROWNS[Math.floor(Math.random() * AUTUMN_CROWNS.length)]
+              : 0x5d8f32;
+        this.particles.smoke.spawn({
+          x: hit.x + hit.dx * along + (Math.random() - 0.5) * 14,
+          y: gy + Math.random() * 10,
+          z: hit.z + hit.dz * along + (Math.random() - 0.5) * 14,
+          vx: (Math.random() - 0.5) * 40,
+          vy: 20 + Math.random() * 34,
+          vz: (Math.random() - 0.5) * 40,
+          life: 1.1 + Math.random() * 0.8,
+          size: winter ? 6 : 4.6,
+          size1: winter ? 12 : 3.6,
+          color,
+          alpha: winter ? 0.6 : 0.95,
+          gravity: winter ? -4 : 46,
+          drag: 1.6,
+        });
+      }
+      if (game.fog.isWorldVisible(hit.x, hit.z)) game.playSfx('timber');
+    }
   }
 
   private syncBuildings(game: RTSGame): void {

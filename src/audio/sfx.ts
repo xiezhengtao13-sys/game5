@@ -241,7 +241,7 @@ export class SoundEngine {
     }
 
     // Rate-limit frequent combat sounds so big fights stay readable
-    const minGap: Record<string, number> = { deny: 0.35, hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4, gunshot: 0.08, catapult: 0.25, boom: 0.18, zap: 0.12, magic: 0.1 };
+    const minGap: Record<string, number> = { deny: 0.35, hit: 0.07, arrow: 0.09, attack: 0.08, death: 0.12, select: 0.05, order: 0.06, gold: 0.12, collapse: 0.3, thunder: 4, gunshot: 0.08, catapult: 0.25, boom: 0.18, zap: 0.12, magic: 0.1, timber: 0.4 };
     const gap = minGap[event];
     if (gap !== undefined) {
       if (now - (this.lastPlayed.get(event) ?? -1) < gap) return;
@@ -351,6 +351,13 @@ export class SoundEngine {
           this.noise(d + Math.random() * 0.04, 0.12, 0.05, 'bandpass', 900 + Math.random() * 900, 1.1, out);
         }
         this.bumpHeat(0.25);
+        break;
+      case 'timber':
+        // branches swish through the air, a dry crack, then the trunk thuds into the ground
+        this.noiseSweep(0, 0.3, 0.035, 5200, 1400, 0.8, out);
+        this.noise(0.02, 0.07, 0.05, 'bandpass', 1500, 1.6, out);
+        this.osc('sine', 115, 42, 0.03, 0.42, 0.17, out);
+        this.noise(0.03, 0.32, 0.07, 'lowpass', 520, 0.8, out);
         break;
       case 'deny':
         // soft low "nuh-uh": two falling square blips through a lowpass

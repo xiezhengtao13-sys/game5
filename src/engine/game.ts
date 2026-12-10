@@ -71,6 +71,7 @@ export type SfxCallback = (
     | 'boom'
     | 'zap'
     | 'magic'
+    | 'timber'
     | 'voice',
   /** For 'voice': "<kind>:<faction>:<select|order>", e.g. "soldier:orc:order". */
   detail?: string
