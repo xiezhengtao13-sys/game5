@@ -6,6 +6,7 @@ import { createBuildingRig3D, createUnitRig3D, type BuildingRig3D, type UnitRig3
 import { snowCover } from './buildings3d';
 import { createTreeGroup } from './trees3d';
 import { makeDummyBuilding, makeDummyUnit } from './turntable3d';
+import { currentUiScale } from '../ui/uiScale';
 
 /**
  * The hub's 领地 sand-table as a small 3D diorama: the same building models as in battle
@@ -130,6 +131,7 @@ export class Citadel3DView {
   private dustTex: THREE.CanvasTexture | null = null;
   private w = 0;
   private h = 0;
+  private dpr = 0;
 
   constructor(private readonly onPick: (id: CitadelBuildingId) => void) {
     snowCover.value = 0;
@@ -505,11 +507,14 @@ export class Citadel3DView {
     if (!host) return;
     const w = Math.max(40, Math.floor(host.clientWidth));
     const h = Math.max(40, Math.floor(host.clientHeight));
-    if (w !== this.w || h !== this.h) {
+    // Under the hub's CSS zoom the panel shows `zoom` screen px per CSS px: render at that density
+    const dpr = Math.min((window.devicePixelRatio || 1) * currentUiScale(), 3);
+    if (w !== this.w || h !== this.h || dpr !== this.dpr) {
       this.w = w;
       this.h = h;
+      this.dpr = dpr;
+      this.webgl.setPixelRatio(dpr);
       this.webgl.setSize(w, h, false);
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
       this.overlay.width = w * dpr;
       this.overlay.height = h * dpr;
       this.camera.aspect = w / h;

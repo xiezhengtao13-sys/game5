@@ -2946,3 +2946,16 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 .rts-root .modal-box {
   max-height: calc(90vh / var(--ui-zoom, 1));
 }
+/* The citadel hub zooms as a whole: its shell keeps the window size (percentages are not
+   zoomed), everything inside grows. */
+.citadel-shell,
+.hub-settings-layer .game-menu {
+  zoom: var(--ui-zoom, 1);
+}
+/* Title cards: zoom the text, not the letterbox bars (those are sized in vh) */
+.rts-root .title-card .tc-body,
+.rts-root .brief-card > *,
+.rts-root .cinematic-card .tc-controls,
+.rts-root .cinematic-card .tc-continue {
+  zoom: var(--ui-zoom, 1);
+}
