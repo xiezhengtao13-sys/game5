@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { TeamId } from '../types';
 import { createRoofShingleTextures, createStoneMasonryTextures, createTimberTextures } from './textures3d';
-import { addSnowCover, LayeredSet, plainPbrSource, vertexPbrMaterial, writePlainPbr, type VpbrSource } from './mergedMaterials';
+import { addSnowCover, LayeredSet, plainPbrSource, type VpbrSource } from './mergedMaterials';
 
 export { snowCover } from './mergedMaterials';
 
@@ -283,7 +283,7 @@ class ArchMaterials {
     for (const t of [0, 1, 2, 3] as TeamId[]) this.roof(t);
     this.roof(0, 'tile');
     for (const m of [this.stone, this.stoneDark, this.plaster, this.timber, this.plank, this.thatch, this.hay, ...this.roofs.values()]) LAYERS.add(m, 1);
-    // Plain-coloured opaque parts share one vertex-coloured material, so each building draws them in a single call
+    // Plain-coloured opaque parts join through the array's white layer, tinted per vertex
     const snowy = new Set<THREE.Material>([this.bone, this.iron, this.earth, this.rope, this.rock, this.leaf]);
     for (const m of [this.bone, this.iron, this.gold, this.glass, this.fire, this.water, this.arcane, this.earth, this.rope, this.goldOre, this.rock, this.leaf, this.meat, this.steel]) {
       VPBR_SOURCES.set(m, plainPbrSource(m, snowy.has(m) ? 1 : 0));
@@ -407,13 +407,9 @@ class Batch {
       if (name !== 'position' && name !== 'normal' && name !== 'uv') g.deleteAttribute(name);
     }
     g.clearGroups();
-    const layered = LAYERS.write(g, mat);
+    const plain = VPBR_SOURCES.get(mat);
+    const layered = LAYERS.write(g, mat) ?? (plain ? LAYERS.writePlain(g, plain) : null);
     if (layered) mat = layered;
-    const src = VPBR_SOURCES.get(mat);
-    if (src) {
-      writePlainPbr(g, src);
-      mat = vertexPbrMaterial();
-    }
     this.e.set(rx, ry, rz);
     this.q.setFromEuler(this.e);
     this.p.set(x, y, z);

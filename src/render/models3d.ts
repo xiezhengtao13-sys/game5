@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { BuildingEntity, TeamId, UnitEntity } from '../types';
 import { buildBuildingModel } from './buildings3d';
-import { isPlainPbr, LayeredSet, plainPbrSource, vertexPbrMaterial, writePlainPbr } from './mergedMaterials';
+import { isPlainPbr, LayeredSet, plainPbrSource } from './mergedMaterials';
 import { getUnitDef } from '../engine/combat';
 import { glbRegistry } from './gltfRegistry';
 import {
@@ -465,8 +465,8 @@ function normalizeForMerge(src: THREE.BufferGeometry, m: THREE.Matrix4): THREE.B
 
 /**
  * Bake a procedural rig into skinned meshes: every part stays attached to its pivot (the pivots act as bones),
- * but the whole unit draws in a few calls instead of one per part and material. Plain-coloured parts share one
- * vertex-coloured material; textured ones keep their own.
+ * but the whole unit draws in a few calls instead of one per part and material. Opaque plain and textured parts
+ * share the unit texture-array material; anything else (double-sided cloth, glassy effects) keeps its own.
  */
 function skinRig(rig: UnitRig3D): void {
   const pivotKeys = RIG_PIVOTS.filter((k) => rig[k]);
@@ -479,7 +479,6 @@ function skinRig(rig: UnitRig3D): void {
   }
   rig.root.updateMatrixWorld(true);
   const rootInv = new THREE.Matrix4().copy(rig.root.matrixWorld).invert();
-  const plain = vertexPbrMaterial();
   const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
   const merged: THREE.Mesh[] = [];
   const visit = (o: THREE.Object3D, bone: number) => {
@@ -508,13 +507,7 @@ function skinRig(rig: UnitRig3D): void {
         }
         g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
         g.setAttribute('skinWeight', new THREE.Float32BufferAttribute(w, 4));
-        let target: THREE.Material = mat;
-        const layered = UNIT_LAYERS.write(g, mat);
-        if (layered) target = layered;
-        else if (isPlainPbr(mat)) {
-          writePlainPbr(g, plainPbrSource(mat));
-          target = plain;
-        }
+        const target: THREE.Material = UNIT_LAYERS.write(g, mat) ?? (isPlainPbr(mat) ? UNIT_LAYERS.writePlain(g, plainPbrSource(mat)) : mat);
         let list = buckets.get(target);
         if (!list) buckets.set(target, (list = []));
         list.push(g);

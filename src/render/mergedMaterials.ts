@@ -45,7 +45,6 @@ export interface VpbrSource {
   snow: number;
   flat: boolean;
 }
-let vpbrMat: THREE.MeshStandardMaterial | null = null;
 
 /** Whether a material is plain enough (one colour, opaque, front faces, no maps) to become vertex attributes. */
 export function isPlainPbr(m: THREE.Material): m is THREE.MeshStandardMaterial {
@@ -89,53 +88,11 @@ export function plainPbrSource(m: THREE.MeshStandardMaterial, snow = 0): VpbrSou
   };
 }
 
-/** Give a non-indexed geometry the per-vertex colour, roughness/metalness/snow and glow of a plain material. */
-export function writePlainPbr(g: THREE.BufferGeometry, src: VpbrSource): void {
-  // Non-indexed, so recomputed normals are per face: the faceted look of flat-shaded rock and ore
-  if (src.flat) g.computeVertexNormals();
-  const n = g.getAttribute('position').count;
-  const col = new Float32Array(n * 3);
-  const pbr = new Float32Array(n * 3);
-  const em = new Float32Array(n * 3);
-  for (let i = 0; i < n * 3; i += 3) {
-    col[i] = src.r;
-    col[i + 1] = src.g;
-    col[i + 2] = src.b;
-    pbr[i] = src.rough;
-    pbr[i + 1] = src.metal;
-    pbr[i + 2] = src.snow;
-    em[i] = src.er;
-    em[i + 1] = src.eg;
-    em[i + 2] = src.eb;
-  }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  g.setAttribute('pbr', new THREE.BufferAttribute(pbr, 3));
-  g.setAttribute('emis', new THREE.BufferAttribute(em, 3));
-}
-
-/** One material for every plain-coloured part: colour, roughness, metalness, glow and snow come per vertex. */
-export function vertexPbrMaterial(): THREE.MeshStandardMaterial {
-  if (vpbrMat) return vpbrMat;
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute vec3 pbr;\nattribute vec3 emis;\nvarying vec3 vPbr;\nvarying vec3 vEmis;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPbr = pbr;\nvEmis = emis;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPbr;\nvarying vec3 vEmis;\n#define SNOW_MASK vPbr.z')
-      .replace('vec3 totalEmissiveRadiance = emissive;', 'vec3 totalEmissiveRadiance = vEmis;')
-      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nroughnessFactor = vPbr.x;\nmetalnessFactor = vPbr.y;');
-  };
-  m.customProgramCacheKey = () => 'vpbr1';
-  addSnowCover(m);
-  vpbrMat = m;
-  return m;
-}
-
 /**
  * A set of textured materials whose maps are packed into one texture array: geometry written through the set
- * carries its layer, tint, roughness, metalness, glow and bump strength per vertex, so every surface of a model
- * that uses any of them draws in a single call. Register every material before the first write.
+ * carries its layer, tint, roughness, metalness, glow and bump strength per vertex, so every opaque surface of a
+ * model (plain-coloured parts too, through a white layer) draws in a single call. Register every material before
+ * the first write.
  */
 interface LayerSource {
   layer: number;
@@ -162,8 +119,12 @@ const ARR_SIZE = 256;
 
 const sameTransform = (a: THREE.Texture, b: THREE.Texture): boolean => a.repeat.equals(b.repeat) && a.offset.equals(b.offset) && a.rotation === b.rotation;
 
+/** Layer 0 of every set is plain white: plain-coloured parts sample it and carry their colour as the tint. */
+const WHITE: LayerSource = { layer: 0, map: null, bump: null, bumpScale: 0, rough: 1, metal: 0, r: 1, g: 1, b: 1, er: 0, eg: 0, eb: 0, snow: 0, su: 1, sv: 1, ou: 0, ov: 0 };
+
 export class LayeredSet {
   private sources = new Map<THREE.Material, LayerSource>();
+  private layers: LayerSource[] = [WHITE];
   private mat: THREE.MeshStandardMaterial | null = null;
   private template: THREE.MeshStandardMaterial | null = null;
 
@@ -177,8 +138,8 @@ export class LayeredSet {
     if (m.map && m.bumpMap && !sameTransform(m.map, m.bumpMap)) return;
     if (tm.rotation !== 0 || tm.center.x !== 0 || tm.center.y !== 0) return;
     if (m.map && !this.template) this.template = m;
-    this.sources.set(m, {
-      layer: this.sources.size,
+    const src: LayerSource = {
+      layer: this.layers.length,
       map: (m.map?.image as CanvasImageSource | undefined) ?? null,
       bump: (m.bumpMap?.image as CanvasImageSource | undefined) ?? null,
       bumpScale: m.bumpMap ? m.bumpScale : 0,
@@ -195,13 +156,25 @@ export class LayeredSet {
       sv: tm.repeat.y,
       ou: tm.offset.x,
       ov: tm.offset.y,
-    });
+    };
+    this.sources.set(m, src);
+    this.layers.push(src);
   }
 
   /** Rewrite a non-indexed geometry for this set; returns the shared material, or null if `m` is not in the set. */
   write(g: THREE.BufferGeometry, m: THREE.Material): THREE.MeshStandardMaterial | null {
     const src = this.sources.get(m);
-    if (!src) return null;
+    return src ? this.writeSource(g, src) : null;
+  }
+
+  /** Rewrite a plain-coloured part (see isPlainPbr) to sample the white layer with its own colour and finish. */
+  writePlain(g: THREE.BufferGeometry, p: VpbrSource): THREE.MeshStandardMaterial {
+    // Non-indexed, so recomputed normals are per face: the faceted look of flat-shaded rock and ore
+    if (p.flat) g.computeVertexNormals();
+    return this.writeSource(g, { ...WHITE, r: p.r, g: p.g, b: p.b, rough: p.rough, metal: p.metal, er: p.er, eg: p.eg, eb: p.eb, snow: p.snow });
+  }
+
+  private writeSource(g: THREE.BufferGeometry, src: LayerSource): THREE.MeshStandardMaterial {
     const n = g.getAttribute('position').count;
     const col = new Float32Array(n * 3);
     const arr = new Float32Array(n * 4);
@@ -231,7 +204,7 @@ export class LayeredSet {
 
   /** Pack every registered texture (and its bump map) into one layer each of two texture arrays. */
   private buildTextures(): { albedo: THREE.DataArrayTexture; bump: THREE.DataArrayTexture } {
-    const n = this.sources.size;
+    const n = this.layers.length;
     const px = ARR_SIZE * ARR_SIZE;
     const rgba = new Uint8Array(px * 4 * n);
     const red = new Uint8Array(px * n);
@@ -239,7 +212,7 @@ export class LayeredSet {
     c.width = c.height = ARR_SIZE;
     const ctx = c.getContext('2d', { willReadFrequently: true })!;
     const row = ARR_SIZE * 4;
-    for (const l of this.sources.values()) {
+    for (const l of this.layers) {
       // Rows go in bottom-up, as a flipped canvas texture would be uploaded
       if (l.map) {
         ctx.clearRect(0, 0, ARR_SIZE, ARR_SIZE);
