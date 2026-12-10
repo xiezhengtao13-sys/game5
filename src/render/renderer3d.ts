@@ -791,7 +791,11 @@ export class RTSRenderer3D {
       if (rig.armL) {
         rig.armL.rotation.x = moving ? -walkCycle * 0.45 : 0;
       }
-      if (rig.armR) {
+      if (rig.armR && u.defId === 'demolisher') {
+        // Catapult: one heave up and over the front per shot, arm at rest otherwise
+        const p = u.attackAnimTimer > 0 ? 1 - u.attackAnimTimer / 0.25 : 0;
+        rig.armR.rotation.x = -2.4 * Math.sin(p * Math.PI);
+      } else if (rig.armR) {
         if (u.attackAnimTimer > 0) {
           rig.armR.rotation.x = -1.6 + Math.sin(u.attackAnimTimer * 24) * 1.4;
         } else {

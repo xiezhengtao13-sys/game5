@@ -1031,8 +1031,8 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     const neck = makeCurvedTube([[0, 34, 8], [0, 38, 13], [0, 39, 17]], 3.6, beastMat);
     const tail = makeCurvedTube([[0, 32, -9], [0, 30, -17], [0, 33, -24]], 2.0, beastMat);
     body.add(torso, neck, tail);
-    if (u.defId === 'forest_drake') {
-      // Dragon head: horned snout, amber eyes, a ridge of bone spines down the back
+    if (u.defId === 'forest_drake' || u.defId === 'wind_rider') {
+      // Dragon/wyvern head: horned snout, amber eyes, a ridge of bone spines down the back
       const dh = new THREE.Group();
       dh.position.set(0, 39.5, 18.5);
       const skullD = new THREE.Mesh(new THREE.SphereGeometry(3.6, 12, 10), beastMat);
@@ -1143,29 +1143,79 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       head = rHead;
     }
   } else if (u.defId === 'demolisher') {
-    const chassis = new THREE.Mesh(new THREE.BoxGeometry(20, 6.5, 26), pal.wood);
-    chassis.position.y = 9;
-    const ironTrim = new THREE.Mesh(new THREE.BoxGeometry(21, 2, 27), pal.darkIron);
-    ironTrim.position.y = 11.5;
-    body.add(chassis, ironTrim);
-    const wheelGeo = new THREE.CylinderGeometry(6.5, 6.5, 3, 14);
-    for (const sx of [-11.5, 11.5]) {
-      for (const sz of [-8, 8]) {
-        const w = new THREE.Mesh(wheelGeo, pal.darkWood);
-        w.rotation.z = Math.PI / 2;
-        w.position.set(sx, 6.5, sz);
-        body.add(w);
+    // Orc catapult: spiked wheels, timber chassis, A-frame with an axle, and a throwing arm with a
+    // counterweight and a burning boulder. The arm is authored pointing forward and flipped by a
+    // 180-degree yaw applied after its pitch, so the attack swing hurls it up and over the front.
+    const spokedWheel = (x: number, z: number) => {
+      const w = new THREE.Group();
+      w.position.set(x, 6.5, z);
+      const disc = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.2, 2.4, 14), pal.darkWood);
+      disc.rotation.z = Math.PI / 2;
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(6.2, 0.7, 6, 18), pal.darkIron);
+      rim.rotation.y = Math.PI / 2;
+      w.add(disc, rim);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const sp = new THREE.Mesh(new THREE.ConeGeometry(0.7, 2.6, 5), pal.steel);
+        sp.position.set(0, Math.sin(a) * 7.2, Math.cos(a) * 7.2);
+        sp.rotation.x = a - Math.PI / 2;
+        sp.rotation.x = 0;
+        sp.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, Math.sin(a), Math.cos(a)));
+        w.add(sp);
+      }
+      return w;
+    };
+    for (const sx of [-11, 11]) for (const sz of [-8, 8]) body.add(spokedWheel(sx, sz));
+    for (const sx of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(2.6, 3, 28), pal.wood);
+      rail.position.set(sx * 8, 9.5, 0);
+      body.add(rail);
+    }
+    for (const z of [-11, 0, 11]) {
+      const cross = new THREE.Mesh(new THREE.BoxGeometry(18.6, 2.4, 2.6), pal.darkWood);
+      cross.position.set(0, 9.5, z);
+      body.add(cross);
+    }
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(14, 1.2, 20), pal.wood);
+    deck.position.set(0, 10.6, 0);
+    body.add(deck);
+    for (const sx of [-1, 1]) {
+      for (const sz of [-1, 1]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(1.8, 15, 1.8), pal.darkWood);
+        post.position.set(sx * 6.4, 17.5, -1 + sz * 3.6);
+        post.rotation.x = -sz * 0.26;
+        body.add(post);
       }
     }
+    const axle = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 15, 8), pal.darkIron);
+    axle.rotation.z = Math.PI / 2;
+    axle.position.set(0, 24.5, -1);
+    const ram = new THREE.Mesh(new THREE.ConeGeometry(2.2, 8, 6), pal.steel);
+    ram.rotation.x = Math.PI / 2;
+    ram.position.set(0, 9.5, 17);
+    const skullF = new THREE.Mesh(new THREE.SphereGeometry(2.4, 8, 6), pal.bone);
+    skullF.position.set(0, 13, 13.6);
+    body.add(axle, ram, skullF);
     armR = new THREE.Group();
-    armR.position.set(0, 14, 6);
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 1.9, 23, 8), pal.darkWood);
-    beam.position.set(0, 5, -7);
-    beam.rotation.x = 1.1;
-    const cup = new THREE.Mesh(new THREE.DodecahedronGeometry(4.8, 0), pal.fireGlow);
-    cup.position.set(0, 11, -16);
-    armR.add(beam, cup);
+    armR.position.set(0, 24.5, -1);
+    armR.rotation.order = 'YXZ';
+    armR.rotation.y = Math.PI;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.5, 24, 8), pal.wood);
+    beam.rotation.x = 2.09;
+    beam.position.set(0, -2, 3.5);
+    const weight = new THREE.Mesh(new THREE.BoxGeometry(7, 6, 6), pal.darkIron);
+    weight.position.set(0, 4.6, -7.6);
+    const bucket = new THREE.Mesh(new THREE.SphereGeometry(3.4, 10, 8, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55), pal.darkWood);
+    bucket.position.set(0, -6.4, 14.4);
+    const boulder = new THREE.Mesh(new THREE.DodecahedronGeometry(2.8, 0), pal.fireGlow);
+    boulder.position.set(0, -5.6, 14.4);
+    armR.add(beam, weight, bucket, boulder);
     body.add(armR);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 14, 6), pal.darkWood);
+    pole.position.set(-7.5, 17, -12);
+    const flag = new THREE.Mesh(new THREE.BoxGeometry(0.4, 6, 5), clothMat);
+    flag.position.set(-7.5, 21, -14.6);
+    body.add(pole, flag);
   } else {
     // ==========================================
     // SCULPTED ARTICULATED HUMANOID / MOUNTED WARRIOR & HERO RIG
@@ -1174,20 +1224,83 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
 
     if (isMounted) {
       riderOffsetY = 12;
-      const mountMat = u.defId === 'raider' ? pal.darkStone : pal.wood;
-      const mBody = new THREE.Mesh(new THREE.CapsuleGeometry(5.6, 13, 8, 12), mountMat);
-      mBody.rotation.x = Math.PI / 2;
-      mBody.position.y = 13.5;
-      const bard = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 6.5, 11, 10, 1, false, 0, Math.PI * 2), clothMat);
-      bard.rotation.x = Math.PI / 2;
-      bard.position.y = 13.8;
-      const mNeck = makeCurvedTube([[0, 15, 7], [0, 21, 11], [0, 23, 15]], 3.2, mountMat);
-      const mTail = makeCurvedTube([[0, 15, -9], [0, 12, -14], [0, 7, -15]], 1.4, pal.darkWood);
-      legL = new THREE.Mesh(new THREE.CapsuleGeometry(1.6, 8, 4, 8), mountMat);
-      legL.position.set(-4.2, 5.5, 6.5);
-      legR = legL.clone();
-      legR.position.set(4.2, 5.5, -6.5);
-      body.add(mBody, bard, mNeck, mTail, legL, legR);
+      if (u.defId === 'raider') {
+        // Great war-wolf with a team saddle blanket
+        const wFur = new THREE.MeshStandardMaterial({ color: 0x5b4d40, roughness: 0.9 });
+        const wDark = new THREE.MeshStandardMaterial({ color: 0x2f2822, roughness: 0.9 });
+        const wEye = new THREE.MeshStandardMaterial({ color: 0xfde68a, emissive: 0xf59e0b, emissiveIntensity: 1.3 });
+        const torso = new THREE.Mesh(new THREE.CapsuleGeometry(5.2, 12, 8, 12), wFur);
+        torso.rotation.x = Math.PI / 2;
+        torso.position.set(0, 13.5, -1);
+        const chest = new THREE.Mesh(new THREE.SphereGeometry(6.4, 12, 10), wFur);
+        chest.scale.set(1, 1.1, 1.05);
+        chest.position.set(0, 14, 6.5);
+        const ruff = makeCurvedTube([[0, 19.5, 9], [0, 18.5, 5], [0, 17.6, 1]], 2.6, wDark);
+        const blanket = new THREE.Mesh(new THREE.BoxGeometry(11.6, 1.4, 10), clothMat);
+        blanket.position.set(0, 18.6, -1);
+        const wh = new THREE.Group();
+        wh.position.set(0, 19.5, 13.5);
+        const skull = new THREE.Mesh(new THREE.SphereGeometry(4.2, 12, 10), wFur);
+        skull.scale.set(1, 0.92, 1.12);
+        const snout = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 2.6, 6.4, 8), wFur);
+        snout.rotation.x = Math.PI / 2;
+        snout.position.set(0, -1.2, 5.2);
+        const nose = new THREE.Mesh(new THREE.SphereGeometry(1.1, 8, 6), wDark);
+        nose.position.set(0, -0.9, 8.4);
+        wh.add(skull, snout, nose);
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(1.5, 4.6, 5), wDark);
+          ear.position.set(sx * 2.3, 3.8, -0.6);
+          ear.rotation.z = -sx * 0.28;
+          const e = new THREE.Mesh(new THREE.SphereGeometry(0.75, 8, 6), wEye);
+          e.position.set(sx * 1.9, 0.9, 3.5);
+          wh.add(ear, e);
+        }
+        const tail = makeCurvedTube([[0, 15, -9], [0, 14, -14], [0, 10.5, -18.5]], 2.1, wDark);
+        const paw = { mat: wDark, r: 2, sy: 0.6, sz: 1.3 };
+        legL = makeLimb(-3.1, 12, 7, 1.9, 4.2, 4.2, wFur, 0.5, paw);
+        legR = makeLimb(3.1, 12, 7, 1.9, 4.2, 4.2, wFur, 0.5, paw);
+        legBL = makeLimb(-3.3, 12, -7, 2.1, 4.2, 4.2, wFur, -0.4, paw);
+        legBR = makeLimb(3.3, 12, -7, 2.1, 4.2, 4.2, wFur, -0.4, paw);
+        body.add(torso, chest, ruff, blanket, wh, tail, legL, legR, legBL, legBR);
+      } else {
+        // Barded warhorse: head with chanfron and mane, team caparison, four jointed legs
+        const coat = new THREE.MeshStandardMaterial({ color: 0x8a5a36, roughness: 0.75 });
+        const maneM = new THREE.MeshStandardMaterial({ color: 0x2b1a10, roughness: 0.85 });
+        const hoofM = new THREE.MeshStandardMaterial({ color: 0x2a2420, roughness: 0.6 });
+        const mBody = new THREE.Mesh(new THREE.CapsuleGeometry(5.6, 13, 8, 12), coat);
+        mBody.rotation.x = Math.PI / 2;
+        mBody.position.y = 13.5;
+        const drape = new THREE.Mesh(new THREE.CylinderGeometry(6.4, 7.4, 12, 12, 1, true), clothMat);
+        drape.rotation.x = Math.PI / 2;
+        drape.position.set(0, 12.6, -1);
+        drape.scale.set(1, 1, 0.82);
+        const trim = new THREE.Mesh(new THREE.BoxGeometry(12.8, 1, 13), pal.gold);
+        trim.position.set(0, 18.6, -1);
+        const mNeck = makeCurvedTube([[0, 15, 7], [0, 21, 11], [0, 23, 14]], 3.2, coat);
+        const mane = makeCurvedTube([[0, 25.5, 13], [0, 23.5, 10], [0, 19, 6.5]], 1.4, maneM);
+        const hh = new THREE.Group();
+        hh.position.set(0, 23.5, 16);
+        const muzzle = new THREE.Mesh(new THREE.BoxGeometry(3.8, 4, 8), coat);
+        muzzle.rotation.x = 0.55;
+        muzzle.position.set(0, -1.4, 2.6);
+        const chanfron = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.2, 7.4), pal.steel);
+        chanfron.rotation.x = 0.55;
+        chanfron.position.set(0, 0.8, 2.2);
+        hh.add(muzzle, chanfron);
+        for (const sx of [-1, 1]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.9, 3, 5), coat);
+          ear.position.set(sx * 1.4, 2.6, -1.2);
+          hh.add(ear);
+        }
+        const mTail = makeCurvedTube([[0, 15, -9], [0, 12, -14], [0, 7, -15]], 1.5, maneM);
+        const hoof = { mat: hoofM, r: 1.5, sy: 0.7 };
+        legL = makeLimb(-3.4, 12, 6.5, 1.7, 4.6, 4.6, coat, 0.5, hoof);
+        legR = makeLimb(3.4, 12, 6.5, 1.7, 4.6, 4.6, coat, 0.5, hoof);
+        legBL = makeLimb(-3.6, 12, -7, 1.9, 4.6, 4.6, coat, -0.6, hoof);
+        legBR = makeLimb(3.6, 12, -7, 1.9, 4.6, 4.6, coat, -0.6, hoof);
+        body.add(mBody, drape, trim, mNeck, mane, hh, mTail, legL, legR, legBL, legBR);
+      }
     } else if (!isRobed) {
       // Sculpted armored greaves + boots
       const buildLeg = (sx: number) => {
