@@ -28,7 +28,7 @@ export class SoundEngine {
   private ambience: { src: AudioBufferSourceNode; gain: GainNode; lfos: OscillatorNode[] } | null = null;
   private birdTimer = 0;
   private nightTimer = 0;
-  private weather: 'fair' | 'rain' | 'snow' = 'fair';
+  private weather: 'fair' | 'rain' | 'snow' | 'autumn' = 'fair';
 
   get muted(): boolean {
     return this._muted;
@@ -53,8 +53,8 @@ export class SoundEngine {
     if (ctx && !this.music?.running) this.startMusic();
   }
 
-  /** Weather for the battle ambience: wind and birds, steady rain, or a thin whistling winter wind. */
-  setWeather(w: 'fair' | 'rain' | 'snow'): void {
+  /** Weather for the battle ambience: wind and birds, steady rain, a thin whistling winter wind, or autumn gusts with rustling leaves and crows. */
+  setWeather(w: 'fair' | 'rain' | 'snow' | 'autumn'): void {
     if (w === this.weather) return;
     this.weather = w;
     if (this.ambience) {
@@ -104,6 +104,7 @@ export class SoundEngine {
     // Wind: band-limited noise whose colour and loudness swell slowly
     const rain = this.weather === 'rain';
     const snow = this.weather === 'snow';
+    const autumn = this.weather === 'autumn';
     const bp = ctx.createBiquadFilter();
     // Rain is a bright steady hiss; wind is a low, breathing band
     bp.type = rain ? 'highpass' : 'bandpass';
@@ -111,11 +112,11 @@ export class SoundEngine {
     bp.Q.value = rain ? 0.4 : snow ? 1.4 : 0.55;
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    gain.gain.setTargetAtTime(rain ? 0.05 : snow ? 0.038 : 0.03, ctx.currentTime, 2.5);
+    gain.gain.setTargetAtTime(rain ? 0.05 : snow ? 0.038 : autumn ? 0.034 : 0.03, ctx.currentTime, 2.5);
     const lfoA = ctx.createOscillator();
-    lfoA.frequency.value = 0.071;
+    lfoA.frequency.value = autumn ? 0.11 : 0.071; // autumn wind comes in gusts
     const lfoAGain = ctx.createGain();
-    lfoAGain.gain.value = 0.014;
+    lfoAGain.gain.value = autumn ? 0.02 : 0.014;
     lfoA.connect(lfoAGain).connect(gain.gain);
     const lfoB = ctx.createOscillator();
     lfoB.frequency.value = 0.043;
@@ -142,11 +143,30 @@ export class SoundEngine {
     this.ambience = null;
   }
 
-  /** A short two-to-four note chirp somewhere in the trees every few seconds. */
+  /** A short two-to-four note chirp somewhere in the trees every few seconds (autumn: leaves and crows). */
   private scheduleBird(): void {
     window.clearTimeout(this.birdTimer);
     this.birdTimer = window.setTimeout(() => {
       if (!this.ambience || !this.ctx || !this.sfxBus) return;
+      if (this.weather === 'autumn') {
+        if (!this._muted && this.currentHeat() < 0.35) {
+          if (Math.random() < 0.3) {
+            // A distant crow: two or three hoarse caws, mostly reverb
+            const f = 520 + Math.random() * 90;
+            const caws = 2 + Math.floor(Math.random() * 2);
+            for (let i = 0; i < caws; i++) {
+              const d = i * (0.3 + Math.random() * 0.06);
+              this.osc('sawtooth', f, f * 0.82, d, 0.2, 0.006, this.sfxBus, 0.6);
+              this.noise(d, 0.18, 0.006, 'bandpass', 1150, 2.2, this.sfxBus);
+            }
+          } else {
+            // Dry leaves skittering across the ground in a gust
+            this.noiseSweep(0, 0.5 + Math.random() * 0.4, 0.01, 6500, 2600, 0.7, this.sfxBus, 0.15);
+          }
+        }
+        this.scheduleBird();
+        return;
+      }
       // Birds fall quiet while the fighting is loud
       if (!this._muted && this.currentHeat() < 0.35) {
         const base = 2300 + Math.random() * 1400;
