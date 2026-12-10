@@ -292,7 +292,7 @@ function mapleWoods(): MapDef {
     ],
     shops: [{ tileX: 24, tileY: 5 }],
     creepCamps: [
-      { id: 'mw_green_w', mirrorId: 'mw_green_e', tier: 'easy', tileX: 17, tileY: 24, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
+      { id: 'mw_green_w', mirrorId: 'mw_green_e', tier: 'easy', tileX: 19, tileY: 21, units: ['gnoll_scout', 'gnoll_scout', 'gnoll_poacher'], dropRarity: 'common' },
       { id: 'mw_nat_w', mirrorId: 'mw_nat_e', tier: 'medium', tileX: 13, tileY: 9, units: ['centaur_raider', 'gnoll_poacher', 'gnoll_scout'], dropRarity: 'rare' },
       { id: 'mw_fwd_w', mirrorId: 'mw_fwd_e', tier: 'medium', tileX: 25, tileY: 60, units: ['ogre_warrior', 'gnoll_poacher', 'gnoll_poacher'], dropRarity: 'rare' },
       {
