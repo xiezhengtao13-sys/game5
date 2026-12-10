@@ -1220,7 +1220,7 @@ export const UNITS: Record<string, UnitDef> = {
     attackType: 'normal',
     armor: 6,
     armorType: 'heavy',
-    moveSpeed: 50,
+    moveSpeed: 44,
     sightRange: 320,
     radius: 22,
     xpBounty: 0,

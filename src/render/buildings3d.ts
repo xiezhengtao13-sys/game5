@@ -1492,6 +1492,40 @@ const healingFountain: Builder = (b, c) => {
   c.height = 56;
 };
 
+/** Star-fallen shrine: a ring of leaning monoliths round a stepped dais, a star shard hovering above. */
+const starShrine: Builder = (b, c) => {
+  const mm = M();
+  cyl(b, 30, 33, 3, 18, mm.stoneDark, 0, -1, 0);
+  cyl(b, 22, 25, 4, 16, mm.stone, 0, 2, 0);
+  cyl(b, 13, 15, 4, 12, mm.stone, 0, 6, 0);
+  // Rune slab on top of the dais
+  b.add(new THREE.CylinderGeometry(10, 10, 0.8, 12), mm.arcane, 0, 10.4, 0);
+  // Monolith ring
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.3;
+    const r = 34;
+    const h = 22 + (i % 2) * 8;
+    box(b, 7, h, 5, mm.stoneDark, Math.cos(a) * r, 0, Math.sin(a) * r, -a, 0, Math.cos(a) * 0.08);
+    // Glowing rune on the inner face
+    b.add(new THREE.BoxGeometry(2.2, 6, 0.6), mm.arcane, Math.cos(a) * (r - 2.7), h * 0.6, Math.sin(a) * (r - 2.7), 0, -a + Math.PI / 2, 0);
+  }
+  // Rubble
+  for (let i = 0; i < 5; i++) {
+    const a = i * 1.37 + 0.6;
+    b.add(new THREE.DodecahedronGeometry(2.4 + (i % 3), 0), mm.rock, Math.cos(a) * 26, 1, Math.sin(a) * 26, i, i * 0.7, 0);
+  }
+  // The star shard: its own material so the renderer can tint it by holder
+  const shard = new THREE.Mesh(
+    new THREE.OctahedronGeometry(7, 0),
+    new THREE.MeshStandardMaterial({ color: 0xf8fafc, emissive: 0xe2e8f0, emissiveIntensity: 1.1, roughness: 0.25, metalness: 0.1 })
+  );
+  shard.scale.set(1, 1.8, 1);
+  shard.position.y = 34;
+  c.glow = shard;
+  c.extras.push(shard);
+  c.height = 48;
+};
+
 const goblinShop: Builder = (b, c) => {
   const mm = M();
   box(b, 60, 2, 56, mm.plank, 0, 0, 0);
@@ -1651,6 +1685,7 @@ const BUILDERS: Record<string, Builder> = {
   beastiary: orcBeastiary,
   gold_mine: goldMine,
   healing_fountain: healingFountain,
+  star_shrine: starShrine,
   goblin_shop: goblinShop,
   exile_camp: exileCamp,
   bandit_outpost: banditOutpost,

@@ -1638,6 +1638,30 @@ export class RTSBattleController {
         this.lastHtml.boss = html;
         this.bossEl.innerHTML = html;
       }
+    } else if (this.game.shrines.length && this.game.map.rules?.shrines) {
+      // Shrine race: the player's points fill from the left, the enemy's from the right
+      const g = this.game;
+      const sr = g.map.rules!.shrines!;
+      const goal = sr.scoreToWin;
+      const foeGoal = sr.enemyScoreToWin ?? goal;
+      const s0 = Math.floor(g.shrineScore[0]);
+      const s1 = Math.floor(g.shrineScore[1]);
+      const pips = g.shrines
+        .map((sh) => `<i class="sb-pip ${sh.owner === 0 ? 'me' : sh.owner === 1 ? 'foe' : ''}${sh.contested ? ' hot' : ''}" title="${sh.name}"></i>`)
+        .join('');
+      const r0 = g.shrineRate(0);
+      const r1 = g.shrineRate(1);
+      const html = `
+        <div class="sb-side me"><b>${s0}</b><small>${r0 ? `+${r0}/秒` : ''}</small></div>
+        <div class="sb-mid"><div class="sb-pips">${pips}</div>
+          <div class="sb-track"><div class="sb-fill me" style="width:${Math.min(50, (s0 / goal) * 50).toFixed(1)}%"></div><div class="sb-fill foe" style="width:${Math.min(50, (s1 / foeGoal) * 50).toFixed(1)}%"></div><i class="sb-goal"></i></div></div>
+        <div class="sb-side foe"><b>${s1}</b><small>${r1 ? `+${r1}/秒` : ''}</small></div>`;
+      if (!this.bossEl.classList.contains('shrinebar')) this.bossEl.classList.add('shrinebar');
+      if (this.bossEl.style.display !== 'flex') this.bossEl.style.display = 'flex';
+      if (html !== this.lastHtml.boss) {
+        this.lastHtml.boss = html;
+        this.bossEl.innerHTML = html;
+      }
     } else if (this.bossEl.style.display !== 'none') {
       this.bossEl.style.display = 'none';
     }
@@ -2807,7 +2831,9 @@ export class RTSBattleController {
         ? '领主陨落 · 起兵失败'
         : finalResult.defeatReason === 'escort_lost'
           ? '辎重被劫 · 护送失败'
-          : '主城陷落 · 战略撤退';
+          : finalResult.defeatReason === 'shrines_lost'
+            ? '圣坛沦陷 · 星辉易主'
+            : '主城陷落 · 战略撤退';
 
     const vr = this.game.victoryReason;
     const subtitle =
@@ -2817,14 +2843,18 @@ export class RTSBattleController {
           ? '主角英雄一旦阵亡，义军便会群龙无首。'
           : finalResult.defeatReason === 'escort_lost'
             ? '王室辎重车被摧毁了。护卫要紧跟车队，遇袭时先清掉围攻的敌人。'
-            : win
+            : finalResult.defeatReason === 'shrines_lost'
+              ? '敌军先攒满了圣坛积分。至少守住两座圣坛，别让敌人同时握有全部三座。'
+              : win
               ? vr === 'survived'
                 ? '你守住了阵地，直到最后一刻。'
                 : vr === 'escorted'
                   ? '辎重车穿过重重伏击，安全抵达目的地。'
                   : vr === 'boss_slain'
                     ? '巨龙轰然坠地，龙巢之火就此熄灭。'
-                    : '敌方所有建筑已被摧毁。'
+                    : vr === 'shrines'
+                      ? '三座圣坛的星辉尽归王冠，敌军的仪式就此瓦解。'
+                      : '敌方所有建筑已被摧毁。'
               : this.game.map.rules?.heroStart
                 ? '你的部队已全军覆没。'
                 : '你的所有建筑都已被摧毁。';

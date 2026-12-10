@@ -11,6 +11,8 @@ import type {
   ChapterQuest,
   ChapterWave,
   EscortRules,
+  ShrineRules,
+  ShrineState,
   Difficulty,
   FactionId,
   GameMode,
@@ -150,8 +152,8 @@ export class RTSGame {
   /** Army supply of both sides sampled every few seconds, for the match-end strength chart */
   armyHistory: { t: number; you: number; foe: number }[] = [];
   private nextArmySample = 0;
-  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost';
-  victoryReason?: 'survived' | 'escorted' | 'boss_slain';
+  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost' | 'shrines_lost';
+  victoryReason?: 'survived' | 'escorted' | 'boss_slain' | 'shrines';
   lastAlertPos: { x: number; y: number } | null = null;
 
   // Story campaign dynamic state
@@ -175,7 +177,16 @@ export class RTSGame {
   /** Escort chapters: the wagon, the waypoint it is heading for, and why it is (not) moving */
   escortId: string | null = null;
   escortWaypoint = 1;
-  escortState: 'rolling' | 'waiting' | 'blocked' | 'arrived' = 'waiting';
+  escortState: 'rolling' | 'waiting' | 'blocked' | 'halted' | 'arrived' = 'waiting';
+  /** A halt in progress: repair countdown end (game time) and/or a zone that must fall first */
+  escortHalt: { until: number; zoneId?: string; doneLabel?: string } | null = null;
+  /** Capture-and-hold chapters: shrine states and each side's points */
+  shrines: ShrineState[] = [];
+  shrineScore: [number, number] = [0, 0];
+  private shrineRaidAt: number[] = [];
+  private shrineRaidCount: number[] = [];
+  private shrineWarned = false;
+  private escortPending: { at: number; gate: number; units: string[]; label?: string; heroLevel?: number }[] = [];
   /** Boss chapters: phases already triggered, time to the next fire strike, first sighting */
   bossPhase = 0;
   bossStrikeTimer = 6;
@@ -381,6 +392,7 @@ export class RTSGame {
       ...m.shops.map((s) => ({ x: s.tileX + 1.5, y: s.tileY + 1.5, r: 4 })),
       ...m.creepCamps.map((c) => ({ x: c.tileX + 0.5, y: c.tileY + 0.5, r: 4 })),
       ...(m.storyZones ?? []).map((z) => ({ x: z.tileX + 0.5, y: z.tileY + 0.5, r: 6 })),
+      ...(m.rules?.shrines?.points ?? []).map((p) => ({ x: p.tileX + 1, y: p.tileY + 1, r: 5 })),
     ];
 
     for (const g of m.rules?.gates ?? []) clearZones.push({ x: g.tileX + 0.5, y: g.tileY + 0.5, r: 3 });
@@ -494,6 +506,7 @@ export class RTSGame {
       for (const seg of m.wallSegments ?? []) this.spawnBuilding('stone_wall', 1, 'neutral', seg.tileX, seg.tileY, true);
       this.spawnStoryZones(this.teams[1].faction);
       if (r?.escort) this.spawnEscort(r.escort);
+      if (r?.shrines) this.spawnShrines(r.shrines);
       // The world boss is tougher on hard and gentler on easy
       const boss = r?.boss ? this.units.find((u) => u.defId === r.boss!.defId) : undefined;
       if (boss) {
@@ -627,11 +640,38 @@ export class RTSGame {
       }
       for (const am of er.ambushes ?? []) {
         if (am.waypoint !== reached) continue;
-        this.sendWave({ at: 0, gate: am.gate, units: am.units, heroLevel: am.heroLevel, label: am.label }, wagon);
+        if (am.delay) this.escortPending.push({ ...am, at: this.elapsedTime + am.delay });
+        else this.sendWave({ at: 0, gate: am.gate, units: am.units, heroLevel: am.heroLevel, label: am.label }, wagon);
       }
       if (this.escortWaypoint >= er.path.length) {
         this.escortState = 'arrived';
         this.issueScripted(wagon, null);
+        return;
+      }
+      const halt = er.halts?.find((h) => h.waypoint === reached);
+      if (halt && !(halt.zoneId && this.isZoneCleared(halt.zoneId) && !halt.seconds)) {
+        this.escortHalt = { until: this.elapsedTime + (halt.seconds ?? 0), zoneId: halt.zoneId, doneLabel: halt.doneLabel };
+        this.pushAlert(halt.label, '#fbbf24', wagon.x, wagon.y);
+        this.onSfx?.('alert');
+      }
+    }
+    for (let i = this.escortPending.length - 1; i >= 0; i--) {
+      const am = this.escortPending[i];
+      if (this.elapsedTime < am.at) continue;
+      this.escortPending.splice(i, 1);
+      this.sendWave({ at: 0, gate: am.gate, units: am.units, heroLevel: am.heroLevel, label: am.label }, wagon);
+    }
+    const nt = this.escortWaypoint < er.path.length ? er.path[this.escortWaypoint] : null;
+    if (this.escortHalt) {
+      const h = this.escortHalt;
+      if (this.elapsedTime >= h.until && (!h.zoneId || this.isZoneCleared(h.zoneId))) {
+        this.escortHalt = null;
+        this.pushAlert(h.doneLabel ?? '▶ 车队重新上路！', '#4ade80', wagon.x, wagon.y);
+        this.onSfx?.('levelup');
+      } else {
+        this.escortState = 'halted';
+        this.issueScripted(wagon, null);
+        this.escortGuardsFollow(wagon, nt);
         return;
       }
     }
@@ -645,7 +685,6 @@ export class RTSGame {
       this.pushAlert('⏸ 辎重车停下了——派部队靠近护卫', '#fbbf24', wagon.x, wagon.y);
     }
     this.escortState = next;
-    const nt = this.escortWaypoint < er.path.length ? er.path[this.escortWaypoint] : null;
     this.issueScripted(wagon, next === 'rolling' && nt ? { x: (nt.tileX + 0.5) * TILE_SIZE, y: (nt.tileY + 0.5) * TILE_SIZE } : null);
     this.escortGuardsFollow(wagon, nt);
   }
@@ -857,10 +896,12 @@ export class RTSGame {
     const rules = this.map.rules!;
     if (rules.escort) this.tickEscort(rules.escort);
     if (rules.boss) this.tickBoss(rules.boss);
+    if (rules.shrines) this.tickShrines(rules.shrines);
 
     // Wave units that ran out of targets march on the nearest player building
     for (const u of this.units) {
       if (!u.alive || !u.waveUnit || u.order.type !== 'idle') continue;
+      if (u.holdShrine && this.shrineHolderIdle(u)) continue;
       const target = this.findNearestPlayerTarget(u.x, u.y);
       if (target) this.issueAttackMove([u.id], target.x, target.y);
     }
@@ -889,9 +930,9 @@ export class RTSGame {
     return best;
   }
 
-  private sendWave(w: ChapterWave, aimAt?: { x: number; y: number }): void {
+  private sendWave(w: ChapterWave, aimAt?: { x: number; y: number }): string[] {
     const gate = this.map.rules?.gates?.[w.gate];
-    if (!gate) return;
+    if (!gate) return [];
     const scale = WAVE_SCALE[this.difficulty];
     const n = Math.max(1, Math.round(w.units.length * scale));
     const list = Array.from({ length: n }, (_, i) => w.units[i % w.units.length]);
@@ -912,6 +953,136 @@ export class RTSGame {
     if (target) this.issueAttackMove(ids, target.x, target.y);
     this.pushAlert(w.label ?? `⚠️ 敌军从${gate.name}来袭！`, '#ef4444', gx, gy);
     this.onSfx?.('alert');
+    return ids;
+  }
+
+  private spawnShrines(sr: ShrineRules): void {
+    for (const p of sr.points) {
+      this.spawnBuilding('star_shrine', 3, 'neutral', p.tileX, p.tileY, true);
+      const held = sr.enemyHeld?.includes(p.id);
+      this.shrines.push({
+        id: p.id,
+        name: p.name,
+        x: (p.tileX + 1) * TILE_SIZE,
+        y: (p.tileY + 1) * TILE_SIZE,
+        owner: held ? 1 : -1,
+        progress: held ? -1 : 0,
+        contested: false,
+      });
+    }
+    this.shrineRaidAt = (sr.raids ?? []).map((r) => r.from);
+    this.shrineRaidCount = (sr.raids ?? []).map(() => 0);
+  }
+
+  /** Points a side earns per second from its shrines: one each, plus one for holding them all. */
+  shrineRate(team: 0 | 1): number {
+    const held = this.shrines.filter((s) => s.owner === team).length;
+    return held + (held > 0 && held === this.shrines.length ? 1 : 0);
+  }
+
+  /** Capture progress, ownership changes, scoring and the enemy's raiding parties (every 0.5 s). */
+  private tickShrines(sr: ShrineRules): void {
+    const R = (sr.radiusTiles ?? 4) * TILE_SIZE;
+    const step = 0.5 / (sr.captureSeconds ?? 8);
+    for (const s of this.shrines) {
+      let n0 = 0;
+      let n1 = 0;
+      for (const u of this.units) {
+        if (!u.alive || u.isIllusion || u.scripted || (u.team !== 0 && u.team !== 1)) continue;
+        if (Math.abs(u.x - s.x) > R || Math.abs(u.y - s.y) > R || Math.hypot(u.x - s.x, u.y - s.y) > R) continue;
+        const def = getUnitDef(u.defId);
+        if (def.isWorker || def.isNonCombatant) continue;
+        if (u.team === 0) n0++;
+        else n1++;
+      }
+      s.contested = n0 > 0 && n1 > 0;
+      const prev = s.owner;
+      if (!s.contested && (n0 || n1)) {
+        const n = n0 || n1;
+        s.progress = Math.max(-1, Math.min(1, s.progress + (n0 ? 1 : -1) * step * Math.min(2, 0.75 + n * 0.25)));
+      } else if (!s.contested) {
+        // Left alone, a shrine settles back to its holder (or to neutral)
+        const home = s.owner === 0 ? 1 : s.owner === 1 ? -1 : 0;
+        const d = home - s.progress;
+        s.progress += Math.sign(d) * Math.min(Math.abs(d), step * 0.5);
+      }
+      if (s.progress >= 1) s.owner = 0;
+      else if (s.progress <= -1) s.owner = 1;
+      else if ((s.owner === 0 && s.progress <= 0) || (s.owner === 1 && s.progress >= 0)) s.owner = -1;
+      if (s.owner === prev) continue;
+      if (s.owner === 0) {
+        this.pushAlert(`⛩ 占领了${s.name}！`, '#60a5fa', s.x, s.y);
+        this.spawnVfx({ kind: 'levelup', x: s.x, y: s.y, color: '#60a5fa', size: 70, text: '占领！', maxAge: 1.4 });
+        this.onSfx?.('levelup');
+      } else if (s.owner === 1) {
+        this.pushAlert(`⚠️ 敌军夺取了${s.name}！`, '#ef4444', s.x, s.y);
+        this.spawnVfx({ kind: 'levelup', x: s.x, y: s.y, color: '#ef4444', size: 70, maxAge: 1.2 });
+        this.onSfx?.('alert');
+      } else if (prev === 0) {
+        this.pushAlert(`⚠️ ${s.name}失守了——夺回来！`, '#fbbf24', s.x, s.y);
+        this.onSfx?.('alert');
+      }
+    }
+    this.shrineScore[0] += 0.5 * this.shrineRate(0);
+    this.shrineScore[1] += 0.5 * this.shrineRate(1);
+    const lose = sr.enemyScoreToWin ?? sr.scoreToWin;
+    if (!this.shrineWarned && this.shrineScore[1] >= lose * 0.75) {
+      this.shrineWarned = true;
+      this.pushAlert('⚠️ 敌军的圣坛积分快满了——夺下他们的圣坛！', '#ef4444');
+      this.onSfx?.('alert');
+    }
+
+    // Raiding parties go for the shrine nearest their gate that the enemy does not hold
+    (sr.raids ?? []).forEach((rd, i) => {
+      if (this.elapsedTime < this.shrineRaidAt[i]) return;
+      this.shrineRaidAt[i] = this.elapsedTime + rd.every;
+      const k = this.shrineRaidCount[i]++;
+      const gateIdx = rd.gates[k % rd.gates.length];
+      const gate = this.map.rules?.gates?.[gateIdx];
+      if (!gate) return;
+      const gx = (gate.tileX + 0.5) * TILE_SIZE;
+      const gy = (gate.tileY + 0.5) * TILE_SIZE;
+      const goal = this.pickShrineTarget(gx, gy);
+      const extra = Math.floor(k * (rd.grow ?? 0));
+      const units = [...rd.units, ...Array.from({ length: extra }, (_, j) => rd.units[j % rd.units.length])];
+      const label = rd.label ?? (goal ? `⚠️ 敌军从${gate.name}扑向${goal.name}！` : undefined);
+      const ids = this.sendWave({ at: 0, gate: gateIdx, units, label }, goal ?? undefined);
+      if (goal) for (const id of ids) {
+        const u = this.units.find((uu) => uu.id === id);
+        if (u) u.holdShrine = goal.id;
+      }
+    });
+  }
+
+  /** The shrine a raid should take: the player's first, then neutral ones, nearest first. */
+  private pickShrineTarget(x: number, y: number): ShrineState | null {
+    const rank = (s: ShrineState) => (s.owner === 0 ? 0 : s.owner === -1 ? 1 : 2);
+    const open = this.shrines.filter((s) => s.owner !== 1 || s.progress > -1);
+    if (!open.length) return null;
+    return open.sort((a, b) => rank(a) - rank(b) || Math.hypot(a.x - x, a.y - y) - Math.hypot(b.x - x, b.y - y))[0];
+  }
+
+  /**
+   * An idle shrine raider: stays to guard a shrine its side holds (up to five per shrine), and otherwise
+   * moves on to the next shrine to take. Returns false to fall back to the plain wave behaviour.
+   */
+  private shrineHolderIdle(u: UnitEntity): boolean {
+    const s = this.shrines.find((sh) => sh.id === u.holdShrine);
+    if (!s) return false;
+    const R = (this.map.rules?.shrines?.radiusTiles ?? 4) * TILE_SIZE;
+    const here = Math.hypot(u.x - s.x, u.y - s.y) <= R;
+    if (!here) {
+      this.issueAttackMove([u.id], s.x + (Math.random() - 0.5) * 60, s.y + (Math.random() - 0.5) * 60);
+      return true;
+    }
+    if (s.owner !== 1) return true; // still taking it
+    const guards = this.units.filter((g) => g.alive && g.holdShrine === s.id && g.order.type === 'idle').length;
+    if (guards <= 5) return true;
+    const next = this.pickShrineTarget(u.x, u.y);
+    if (!next || next.id === s.id) return true;
+    u.holdShrine = next.id;
+    this.issueAttackMove([u.id], next.x, next.y);
+    return true;
   }
 
   /** Steps for a chapter's quest panel, from its rules. */
@@ -940,8 +1111,20 @@ export class RTSGame {
       } else if (q.kind === 'escort' && r.escort) {
         completed = this.escortState === 'arrived';
         const legs = r.escort.path.length - 1;
-        const icon = { rolling: '▶', waiting: '⏸', blocked: '⚔️', arrived: '' }[this.escortState];
-        progressText = completed ? '' : `${icon} ${Math.min(legs, this.escortWaypoint - 1)}/${legs}`;
+        const icon = { rolling: '▶', waiting: '⏸', blocked: '⚔️', halted: '🔧', arrived: '' }[this.escortState];
+        const h = this.escortHalt;
+        const haltText = !h
+          ? ''
+          : this.elapsedTime < h.until
+            ? `🔧 ${fmt(h.until - this.elapsedTime)}`
+            : h.zoneId
+              ? `🚩 ${this.map.storyZones?.find((z) => z.id === h.zoneId)?.name ?? ''}`
+              : '';
+        progressText = completed ? '' : haltText || `${icon} ${Math.min(legs, this.escortWaypoint - 1)}/${legs}`;
+      } else if (q.kind === 'shrines' && r.shrines) {
+        completed = this.shrineScore[0] >= r.shrines.scoreToWin;
+        const mine = this.shrines.filter((sh) => sh.owner === 0).length;
+        progressText = completed ? '' : `⛩ ${mine}/${this.shrines.length} · ${Math.floor(this.shrineScore[0])}/${r.shrines.scoreToWin}`;
       } else if (q.kind === 'boss' && r.boss) {
         const boss = this.bossUnit;
         completed = !boss;
@@ -949,10 +1132,17 @@ export class RTSGame {
       }
       const zone = q.zone ? this.map.storyZones?.find((z) => z.id === q.zone) : undefined;
       const wagon = q.kind === 'escort' ? this.escortWagon : undefined;
+      // Shrines: point at the one under attack, else the nearest one still to take
+      const shrine =
+        q.kind === 'shrines'
+          ? (this.shrines.find((sh) => sh.owner === 0 && sh.contested) ?? this.shrines.find((sh) => sh.owner !== 0))
+          : undefined;
       const tgt =
         wagon?.alive && !q.target
           ? { tileX: Math.floor(wagon.x / TILE_SIZE), tileY: Math.floor(wagon.y / TILE_SIZE) }
-          : (q.target ?? (zone ? { tileX: zone.tileX, tileY: zone.tileY } : undefined));
+          : shrine
+            ? { tileX: Math.floor(shrine.x / TILE_SIZE), tileY: Math.floor(shrine.y / TILE_SIZE) }
+            : (q.target ?? (zone ? { tileX: zone.tileX, tileY: zone.tileY } : undefined));
       return {
         id: q.id,
         title: q.title,
@@ -4217,15 +4407,32 @@ export class RTSGame {
     const escorted = !!rules?.escort && this.escortState === 'arrived';
     const escortLost = !!rules?.escort && !this.escortWagon?.alive;
     const bossSlain = !!rules?.boss?.killToWin && !this.bossUnit;
+    const sr = rules?.shrines;
+    const shrinesWon = !!sr && this.shrineScore[0] >= sr.scoreToWin;
+    const shrinesLost = !!sr && this.shrineScore[1] >= (sr.enemyScoreToWin ?? sr.scoreToWin);
     // Escort chapters end only on arrival; the enemy's buildings are scenery there
-    if ((!enemyBuildings && !rules?.escort && !rules?.boss?.killToWin) || survived || escorted || bossSlain) {
+    if ((!enemyBuildings && !rules?.escort && !rules?.boss?.killToWin) || survived || escorted || bossSlain || shrinesWon) {
       this.matchEnded = true;
       this.victory = true;
-      this.victoryReason = escorted ? 'escorted' : bossSlain ? 'boss_slain' : survived && enemyBuildings ? 'survived' : undefined;
+      this.victoryReason = escorted
+        ? 'escorted'
+        : bossSlain
+          ? 'boss_slain'
+          : shrinesWon && enemyBuildings
+            ? 'shrines'
+            : survived && enemyBuildings
+              ? 'survived'
+              : undefined;
+      if (shrinesWon && enemyBuildings) this.pushAlert('🏆 圣坛之力归于王冠！', '#fde047');
       if (survived && enemyBuildings) this.pushAlert('🏆 坚守成功！', '#fde047');
       if (escorted) this.pushAlert('🏆 辎重车安全抵达！', '#fde047');
       if (bossSlain) this.pushAlert('🏆 巨龙伏诛！', '#fde047');
       this.onSfx?.('victory');
+    } else if (shrinesLost) {
+      this.matchEnded = true;
+      this.victory = false;
+      this.defeatReason = 'shrines_lost';
+      this.onSfx?.('defeat');
     } else if (escortLost) {
       this.matchEnded = true;
       this.victory = false;

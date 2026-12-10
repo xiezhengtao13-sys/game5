@@ -305,6 +305,8 @@ export interface UnitEntity {
   hpScale?: number;
   /** Escort chapters: false once the player gives this unit its own orders (undefined = guards the wagon) */
   escortFollow?: boolean;
+  /** Enemy raider sent to take and hold this shrine */
+  holdShrine?: string;
   guardX?: number;
   guardY?: number;
   zoneRadius?: number;
@@ -480,7 +482,7 @@ export interface ChapterQuest {
   detail: string;
   /** zone: that story zone is cleared · survive: the hold-out timer ran out · hall: the player owns a town hall ·
    *  destroyAll: no enemy building stands. */
-  kind: 'zone' | 'survive' | 'hall' | 'destroyAll' | 'escort' | 'boss';
+  kind: 'zone' | 'survive' | 'hall' | 'destroyAll' | 'escort' | 'boss' | 'shrines';
   zone?: string;
   target?: { tileX: number; tileY: number };
 }
@@ -507,6 +509,37 @@ export interface ChapterRules {
   escort?: EscortRules;
   /** A world boss: phases summon adds, and it calls down telegraphed fire strikes. */
   boss?: BossRules;
+  /** Capture-and-hold: held shrines score points; first side to the target wins. */
+  shrines?: ShrineRules;
+}
+
+export interface ShrineRules {
+  /** Shrine sites (top-left tile of a 2×2 altar) */
+  points: { id: string; tileX: number; tileY: number; name: string }[];
+  /** Capture radius in tiles (default 4) */
+  radiusTiles?: number;
+  /** Seconds for one squad to take a neutral shrine (an owned one takes twice as long). Default 8 */
+  captureSeconds?: number;
+  /** Points to win; every held shrine earns 1 point a second (holding all of them earns double) */
+  scoreToWin: number;
+  /** The chapter is lost when the enemy reaches this (default scoreToWin) */
+  enemyScoreToWin?: number;
+  /** Shrines the enemy holds at the start */
+  enemyHeld?: string[];
+  /** Raiding parties: from `from` seconds, every `every` seconds a wave leaves a gate for a shrine the enemy lacks */
+  raids?: { from: number; every: number; units: string[]; gates: number[]; label?: string; grow?: number }[];
+}
+
+export interface ShrineState {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  /** -1 neutral, else the holding team */
+  owner: -1 | 0 | 1;
+  /** -1 (enemy) … +1 (player) */
+  progress: number;
+  contested: boolean;
 }
 
 export interface EscortRules {
@@ -516,9 +549,11 @@ export interface EscortRules {
   /** A player unit must be this close for the wagon to roll (default 7 tiles) */
   guardTiles?: number;
   /** Enemy forces strike when the wagon reaches a waypoint */
-  ambushes?: { waypoint: number; gate: number; units: string[]; label?: string; heroLevel?: number }[];
+  ambushes?: { waypoint: number; gate: number; units: string[]; label?: string; heroLevel?: number; delay?: number }[];
   /** Reinforcements join at a waypoint */
   reinforce?: { waypoint: number; units: UnitRole[]; label?: string }[];
+  /** The wagon stops at a waypoint: for a repair countdown and/or until a story zone ahead is cleared */
+  halts?: { waypoint: number; seconds?: number; zoneId?: string; label: string; doneLabel?: string }[];
 }
 
 export interface BossRules {
@@ -731,7 +766,7 @@ export interface CitadelSaveState {
 
 export interface MatchResult {
   victory: boolean;
-  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost';
+  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost' | 'shrines_lost';
   mode: GameMode;
   mapId: string;
   mapName: string;

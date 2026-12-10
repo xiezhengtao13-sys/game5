@@ -10,7 +10,7 @@ export interface DebriefInput {
   durationSec: number;
   you: Stats;
   foe: Stats;
-  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost';
+  defeatReason?: 'hero_died' | 'base_destroyed' | 'escort_lost' | 'shrines_lost';
   /** Expeditions played on 轻松 (enemy AI one level below the chapter's own). */
   relaxed?: boolean;
   /** Expeditions: the citadel supply cap the player ran into, if they did. */

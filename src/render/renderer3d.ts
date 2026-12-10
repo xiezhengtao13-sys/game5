@@ -739,6 +739,12 @@ export class RTSRenderer3D {
     if (this.builtMapId === game.map.id && this.terrain) return;
     this.builtMapId = game.map.id;
     this.particles.clear();
+    for (const fx of this.shrineFx.values()) {
+      this.scene.remove(fx.ring, fx.arc);
+      fx.ring.geometry.dispose();
+      fx.arc.geometry.dispose();
+    }
+    this.shrineFx.clear();
     this.fireworks.length = 0;
     if (this.footprints) {
       this.scene.remove(this.footprints.mesh);
@@ -949,6 +955,7 @@ export class RTSRenderer3D {
     this.syncProjectiles(game, dt);
     this.syncVfxParticles(game);
     this.syncAreaEffects(game, dt);
+    this.syncShrines(game, dt);
     this.updateBolts(game, dt);
     this.updateFireworks(dt);
     this.footprints?.update(game.elapsedTime);
@@ -1604,6 +1611,82 @@ export class RTSRenderer3D {
           break;
         default:
           break;
+      }
+    }
+  }
+
+  /** Shrine capture rings: the holder's colour on the rim, an arc for capture progress, a tinted star shard. */
+  private shrineFx = new Map<string, { ring: THREE.Mesh; arc: THREE.Mesh; prog: number; shard?: THREE.MeshStandardMaterial }>();
+  private syncShrines(game: RTSGame, dt: number): void {
+    if (!game.shrines.length) return;
+    const R = (game.map.rules?.shrines?.radiusTiles ?? 4) * TILE_SIZE;
+    const t = game.elapsedTime;
+    for (const s of game.shrines) {
+      let fx = this.shrineFx.get(s.id);
+      if (!fx) {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(R - 3, R, 72),
+          new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide })
+        );
+        ring.rotation.x = -Math.PI / 2;
+        const arc = new THREE.Mesh(
+          new THREE.RingGeometry(R - 10, R - 4, 72, 1, 0, 0.001),
+          new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.6, depthWrite: false, side: THREE.DoubleSide })
+        );
+        arc.rotation.x = -Math.PI / 2;
+        const gy = this.groundY(s.x, s.y) + 1.6;
+        ring.position.set(s.x, gy, s.y);
+        arc.position.set(s.x, gy + 0.2, s.y);
+        ring.renderOrder = arc.renderOrder = 2;
+        this.scene.add(ring, arc);
+        fx = { ring, arc, prog: 0 };
+        this.shrineFx.set(s.id, fx);
+      }
+      // Give the shard its own material once the building rig exists
+      if (!fx.shard) {
+        const b = game.buildings.find((bb) => bb.alive && bb.defId === 'star_shrine' && Math.abs(bb.x - s.x) < 20 && Math.abs(bb.y - s.y) < 20);
+        const glow = b ? (this.buildingRigs.get(b.id)?.rig.glowOrb as THREE.Mesh | undefined) : undefined;
+        if (glow?.material) {
+          fx.shard = (glow.material as THREE.MeshStandardMaterial).clone();
+          glow.material = fx.shard;
+        }
+      }
+      const seen = game.fog.isWorldExplored(s.x, s.y);
+      fx.ring.visible = fx.arc.visible = seen;
+      if (!seen) continue;
+      const hex = s.owner === 0 ? 0x60a5fa : s.owner === 1 ? 0xef4444 : 0xe2e8f0;
+      const ringMat = fx.ring.material as THREE.MeshBasicMaterial;
+      if (s.contested) {
+        const k = 0.5 + 0.5 * Math.sin(t * 10);
+        ringMat.color.setHex(0xfbbf24);
+        ringMat.opacity = 0.45 + 0.4 * k;
+      } else {
+        ringMat.color.setHex(hex);
+        ringMat.opacity = 0.42 + 0.12 * Math.sin(t * 2.2);
+      }
+      if (fx.shard) {
+        fx.shard.color.setHex(hex);
+        fx.shard.emissive.setHex(s.owner === 0 ? 0x2563eb : s.owner === 1 ? 0xdc2626 : 0xcbd5e1);
+        fx.shard.emissiveIntensity = 0.9 + 0.35 * Math.sin(t * 3);
+      }
+      // Capture arc: grows from 12 o'clock toward the side that is winning
+      const p = s.progress;
+      const showArc = Math.abs(p) > 0.01 && Math.abs(p) < 0.999;
+      fx.arc.visible = showArc || (s.owner === -1 && Math.abs(p) > 0.01);
+      if (Math.abs(p - fx.prog) > 0.008) {
+        fx.prog = p;
+        fx.arc.geometry.dispose();
+        fx.arc.geometry = new THREE.RingGeometry(R - 10, R - 4, 72, 1, Math.PI / 2, -p * Math.PI * 2);
+        (fx.arc.material as THREE.MeshBasicMaterial).color.setHex(p > 0 ? 0x60a5fa : 0xef4444);
+        // Motes rise from the dais while a capture is under way
+        if (dt > 0 && game.fog.isWorldVisible(s.x, s.y)) {
+          const gy = this.groundY(s.x, s.y);
+          for (let k = this.particles.rate(dt * 18); k > 0; k--) {
+            const a = Math.random() * Math.PI * 2;
+            const rr = Math.random() * R * 0.8;
+            this.particles.glow.spawn({ x: s.x + Math.cos(a) * rr, y: gy + 4, z: s.y + Math.sin(a) * rr, vy: 30 + Math.random() * 30, life: 0.9 + Math.random() * 0.5, size: 3, size1: 0.8, color: p > 0 ? 0x93c5fd : 0xfca5a5, drag: 0.4 });
+          }
+        }
       }
     }
   }
@@ -2294,6 +2377,17 @@ export class RTSRenderer3D {
       } else if (b.defId === 'goblin_shop') {
         ctx.fillStyle = '#c084fc';
         ctx.fillRect(mx - 3, my - 3, 6, 6);
+      } else if (b.defId === 'star_shrine') {
+        const sh = game.shrines.find((x) => Math.abs(x.x - b.x) < 20 && Math.abs(x.y - b.y) < 20);
+        ctx.fillStyle = sh?.owner === 0 ? '#60a5fa' : sh?.owner === 1 ? '#ef4444' : '#f8fafc';
+        ctx.save();
+        ctx.translate(mx, my);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-4, -4, 8, 8);
+        ctx.strokeStyle = sh?.contested ? '#fbbf24' : '#0f172a';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(-4, -4, 8, 8);
+        ctx.restore();
       } else if (b.defId === 'stone_wall') {
         ctx.fillStyle = '#cbd5e1';
         ctx.fillRect(mx - 2, my - 2, 4, 4);
