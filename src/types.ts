@@ -270,6 +270,11 @@ export interface UnitEntity {
   path: Vec2[];
   pathIndex: number;
   repathTimer: number;
+  /** Anti-stall bookkeeping for path following (waypoint index, best distance, time without progress). */
+  stallIdx?: number;
+  stallBest?: number;
+  stallT?: number;
+  stallSide?: number;
   carryType?: 'gold' | 'lumber';
   carryAmount: number;
   harvestTimer: number;

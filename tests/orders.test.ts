@@ -41,6 +41,30 @@ function run(game: RTSGame, seconds: number) {
 }
 
 describe('Unit orders', () => {
+  it('a unit ordered into a dead-end pocket held by idle soldiers settles instead of pushing forever', () => {
+    const { game } = setup();
+    const g = game.grid;
+    const W = (x: number, y: number) => g.isWalkable(x, y, false);
+    // A walkable tile walled on three sides (open only to the east), with open ground east of it
+    let pocket: { x: number; y: number } | null = null;
+    for (let y = 3; y < game.map.height - 3 && !pocket; y++) {
+      for (let x = 3; x < game.map.width - 6 && !pocket; x++) {
+        if (W(x, y) && !W(x - 1, y) && !W(x, y - 1) && !W(x, y + 1) && W(x + 1, y) && W(x + 2, y) && W(x + 3, y) && W(x + 4, y)) {
+          pocket = { x, y };
+        }
+      }
+    }
+    expect(pocket).not.toBeNull();
+    const px = (pocket!.x + 0.5) * TILE_SIZE;
+    const py = (pocket!.y + 0.5) * TILE_SIZE;
+    for (let i = 0; i < 2; i++) game.spawnUnit('footman', 0, 'human', px - 4 + i * 8, py);
+    const late = game.spawnUnit('footman', 0, 'human', px + 4 * TILE_SIZE, py);
+    run(game, 1);
+    game.issueMove([late.id], px, py);
+    run(game, 10);
+    expect(late.order.type).toBe('idle');
+  });
+
   it('group move spreads units into a formation instead of stacking on one point', () => {
     const { game, workers, target } = setup();
     game.issueMove(workers.map((w) => w.id), target.x, target.y);

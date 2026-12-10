@@ -2850,6 +2850,40 @@ export class RTSGame {
     }
     const nx = dx / dist;
     const ny = dy / dist;
+
+    // Anti-stall: units pressing into a crowd parked on their waypoint (or a blocked gap)
+    // otherwise walk on the spot forever. No progress for ~0.8s: settle if the goal is
+    // close, else skip the waypoint or slip sideways around the blocker.
+    if (u.stallIdx !== u.pathIndex || dist < (u.stallBest ?? Infinity) - 3) {
+      u.stallIdx = u.pathIndex;
+      u.stallBest = dist;
+      u.stallT = 0;
+    } else {
+      u.stallT = (u.stallT ?? 0) + dt;
+      if (u.stallT > 0.8) {
+        u.stallT = 0;
+        u.stallBest = dist;
+        const last = u.pathIndex === u.path.length - 1;
+        if (last && dist < 56) {
+          u.pathIndex = u.path.length;
+          u.vx = 0;
+          u.vy = 0;
+          return true;
+        }
+        if (!last && dist < 40) {
+          u.pathIndex++;
+          return false;
+        }
+        u.stallSide = -(u.stallSide ?? 1);
+        const sx = u.x - ny * u.stallSide * 12;
+        const sy = u.y + nx * u.stallSide * 12;
+        if (this.grid.isWalkable(Math.floor(sx / TILE_SIZE), Math.floor(sy / TILE_SIZE), false)) {
+          u.x = sx;
+          u.y = sy;
+        }
+      }
+    }
+
     u.vx = nx * speed;
     u.vy = ny * speed;
     u.facing = Math.atan2(ny, nx);
@@ -2903,6 +2937,39 @@ export class RTSGame {
         const push = ((minDist - d) * 0.5) * Math.min(1, dt * 10);
         let px = (dx / d) * push;
         let py = (dy / d) * push;
+        // Idle soldiers make way for a friendly unit walking through them (hold position stays put)
+        const aMoving = !!(a.vx || a.vy);
+        const bMoving = !!(b.vx || b.vy);
+        if (a.team === b.team && aMoving !== bMoving) {
+          const idle = aMoving ? b : a;
+          if (idle.order.type === 'idle') {
+            const mover = aMoving ? a : b;
+            const defIdle = aMoving ? defB : defA;
+            // Push the idle unit the whole way, straight off or sideways off the mover's line
+            const sgn = idle === b ? 1 : -1;
+            const sp = Math.hypot(mover.vx, mover.vy) || 1;
+            // Step aside to the side of the mover's path the idle unit already stands on,
+            // rather than being shoved ahead of it like a snowplough
+            const side = mover.vx * (idle.y - mover.y) - mover.vy * (idle.x - mover.x) >= 0 ? 1 : -1;
+            const sx = (-mover.vy / sp) * push * 2 * side;
+            const sy = (mover.vx / sp) * push * 2 * side;
+            const cand = [
+              [idle.x + sx, idle.y + sy],
+              [idle.x + (dx / d) * push * 2 * sgn, idle.y + (dy / d) * push * 2 * sgn],
+              [idle.x - sx, idle.y - sy],
+            ];
+            for (const [cx, cy] of cand) {
+              const qx = Math.max(16, Math.min(this.worldWidth - 16, cx));
+              const qy = Math.max(16, Math.min(this.worldHeight - 16, cy));
+              if (defIdle.isFlying || this.grid.isWalkable(Math.floor(qx / TILE_SIZE), Math.floor(qy / TILE_SIZE), false)) {
+                idle.x = qx;
+                idle.y = qy;
+                break;
+              }
+            }
+            continue;
+          }
+        }
         // Head-on traffic: add a sideways slip so units walking into each other step around instead of deadlocking
         const closing = (b.vx - a.vx) * dx + (b.vy - a.vy) * dy;
         if (closing < 0 && (a.vx || a.vy) && (b.vx || b.vy)) {
