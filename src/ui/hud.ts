@@ -1520,8 +1520,15 @@ export class RTSBattleController {
     const mins = Math.floor(this.game.elapsedTime / 60);
     const secs = Math.floor(this.game.elapsedTime % 60);
     const clock = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-    const foodColor =
-      pTeam.foodUsed >= pTeam.foodCap ? '#f87171' : pTeam.foodUsed >= pTeam.foodCap - 3 ? '#fbbf24' : '#4ade80';
+    // A marching column with no town hall yet has no supply cap: show the head count only
+    const noCap = pTeam.foodCap === 0 && !!this.game.map.rules?.heroStart;
+    const foodColor = noCap
+      ? '#cbd5e1'
+      : pTeam.foodUsed >= pTeam.foodCap
+        ? '#f87171'
+        : pTeam.foodUsed >= pTeam.foodCap - 3
+          ? '#fbbf24'
+          : '#4ade80';
     const caps = this.game.metaBonuses.caps;
     const supplyLimit = this.game.supplyLimit(0);
     const atSupplyLimit = pTeam.foodCap >= supplyLimit;
@@ -1535,7 +1542,7 @@ export class RTSBattleController {
       <div class="res-strip">
         <div class="res-pill gold ${flash.gold ? 'res-short' : ''}" title="金币">🪙 ${Math.floor(pTeam.gold)}</div>
         <div class="res-pill ${flash.lumber ? 'res-short' : ''}" style="color:#4ade80;border-color:rgba(74,222,128,0.45)" title="木材">🪵 ${Math.floor(pTeam.lumber)}</div>
-        <div class="res-pill ${flash.food ? 'res-short' : ''}" style="color:${foodColor};border-color:${foodColor}" title="${atSupplyLimit ? `人口：已达${supplyLimit < 100 ? '领地' : ''}上限 ${supplyLimit}` : '人口：已用 / 上限'}">🍗 ${pTeam.foodUsed}/${pTeam.foodCap}${atSupplyLimit ? '<span style="font-size:10px;margin-left:2px;opacity:.85">🔒</span>' : ''}</div>
+        <div class="res-pill ${flash.food ? 'res-short' : ''}" style="color:${foodColor};border-color:${foodColor}" title="${noCap ? '行军中：没有主城，不能招募' : atSupplyLimit ? `人口：已达${supplyLimit < 100 ? '领地' : ''}上限 ${supplyLimit}` : '人口：已用 / 上限'}">🍗 ${pTeam.foodUsed}${noCap ? '' : `/${pTeam.foodCap}`}${atSupplyLimit ? '<span style="font-size:10px;margin-left:2px;opacity:.85">🔒</span>' : ''}</div>
         <button class="btn btn-ghost btn-sm" id="btn-speed" title="游戏速度">${this.game.gameSpeed}x</button>
         <button class="btn btn-ghost btn-sm" id="btn-pause" title="暂停 / 继续">${this.game.paused ? '▶' : '⏸'}</button>
         <button class="btn btn-ghost btn-sm" id="btn-mute" title="静音">${this.callbacks.isMuted() ? '🔇' : '🔊'}</button>

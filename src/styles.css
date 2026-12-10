@@ -3028,26 +3028,28 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 }
 .quest-escort-btn:hover { background: rgba(22, 101, 52, 0.8); color: #fff; }
 
-/* World boss health bar under the top bar */
+/* World boss health bar in the empty middle of the top bar */
 .rts-bossbar {
   position: absolute;
-  top: 50px;
+  top: 7px;
   left: 50%;
   transform: translateX(-50%);
   zoom: var(--ui-zoom, 1);
-  width: min(520px, 46vw);
+  width: min(460px, 34vw);
   display: flex;
-  flex-direction: column;
-  gap: 3px;
-  z-index: 30;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  z-index: 40;
   pointer-events: none;
 }
+.rts-bossbar .bb-track { flex: 1; }
 .rts-bossbar .bb-name {
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 6px;
-  font-size: 13px;
+  white-space: nowrap;
+  font-size: 12px;
   font-weight: 900;
   letter-spacing: 2px;
   color: #fecaca;

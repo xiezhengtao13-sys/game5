@@ -676,7 +676,7 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
       : u.defId === 'dragon_whelp'
         ? 0.82
         : u.defId === 'royal_wagon'
-          ? 1.15
+          ? 1.4
           : u.defId === 'warlord_boss'
       ? 1.45
       : u.defId === 'granite_golem'
