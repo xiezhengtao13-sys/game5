@@ -170,6 +170,7 @@ export class CitadelHubController {
     }
     this.render();
     this.startCanvasLoop();
+    window.addEventListener('keydown', this.onKey);
   }
 
   private expeditionDifficulty(map: MapDef): Difficulty {
@@ -205,7 +206,46 @@ export class CitadelHubController {
     });
   }
 
+  /** Keyboard: 1-5 switch tabs; on the campaign map ←/→ pick a chapter and Enter marches out */
+  private onKey = (e: KeyboardEvent): void => {
+    if (document.body.classList.contains('at-title') || e.ctrlKey || e.altKey || e.metaKey) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
+    const layer = this.container.querySelector('.hub-settings-layer');
+    if (layer) {
+      if (e.key === 'Escape') layer.remove();
+      return;
+    }
+    const tabs: CitadelTab[] = ['campaign', 'citadel', 'heroes', 'forge', 'academy'];
+    if (e.key >= '1' && e.key <= '5') {
+      const tab = tabs[Number(e.key) - 1];
+      if (tab !== this.activeTab) {
+        this.activeTab = tab;
+        this.sfx('select');
+        this.render();
+      }
+      e.preventDefault();
+      return;
+    }
+    if (this.activeTab !== 'campaign') return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const cur = this.container.querySelector<HTMLElement>('.cm-node.sel')?.dataset.selExp;
+      const i = Math.max(0, EXPEDITION_MAPS.findIndex((m) => m.id === cur));
+      const next = EXPEDITION_MAPS[Math.min(EXPEDITION_MAPS.length - 1, Math.max(0, i + (e.key === 'ArrowRight' ? 1 : -1)))];
+      if (next && next.id !== cur) {
+        this.selectedExpId = next.id;
+        this.sfx('select');
+        this.render();
+      }
+      e.preventDefault();
+    } else if (e.key === 'Enter') {
+      this.container.querySelector<HTMLElement>('.cd-go[data-launch-exp]')?.click();
+      e.preventDefault();
+    }
+  };
+
   destroy(): void {
+    window.removeEventListener('keydown', this.onKey);
     cancelAnimationFrame(this.rafId);
     this.backdrop?.dispose();
     this.backdrop = null;
@@ -311,11 +351,11 @@ export class CitadelHubController {
 
         <div class="citadel-nav">
           <div class="nav-tabs">
-            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign">🗺️ 出征</button>
-            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel">🏰 领地${badges.citadel && this.activeTab !== 'citadel' ? '<i class="tab-dot"></i>' : ''}</button>
-            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes">👑 英雄${badges.heroes && this.activeTab !== 'heroes' ? '<i class="tab-dot"></i>' : ''}</button>
-            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge">⚒️ 锻造${badges.forge && this.activeTab !== 'forge' ? '<i class="tab-dot"></i>' : ''}</button>
-            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy">📘 研究${badges.academy && this.activeTab !== 'academy' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'campaign' ? 'active' : ''}" data-tab="campaign" title="快捷键 1">🗺️ 出征</button>
+            <button class="nav-tab ${this.activeTab === 'citadel' ? 'active' : ''}" data-tab="citadel" title="快捷键 2">🏰 领地${badges.citadel && this.activeTab !== 'citadel' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'heroes' ? 'active' : ''}" data-tab="heroes" title="快捷键 3">👑 英雄${badges.heroes && this.activeTab !== 'heroes' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'forge' ? 'active' : ''}" data-tab="forge" title="快捷键 4">⚒️ 锻造${badges.forge && this.activeTab !== 'forge' ? '<i class="tab-dot"></i>' : ''}</button>
+            <button class="nav-tab ${this.activeTab === 'academy' ? 'active' : ''}" data-tab="academy" title="快捷键 5">📘 研究${badges.academy && this.activeTab !== 'academy' ? '<i class="tab-dot"></i>' : ''}</button>
           </div>
 
           <div class="faction-toggle">
