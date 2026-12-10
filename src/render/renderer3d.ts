@@ -1630,6 +1630,20 @@ export class RTSRenderer3D {
       }
     }
 
+    // Neutral camps the player has scouted and not yet cleared: amber rings sized by danger
+    for (const camp of game.map.creepCamps) {
+      const cx = (camp.tileX + 0.5) * TILE_SIZE;
+      const cy = (camp.tileY + 0.5) * TILE_SIZE;
+      if (!game.fog.isWorldExplored(cx, cy)) continue;
+      if (!game.units.some((u) => u.alive && u.team === 2 && u.campId === camp.id)) continue;
+      const r = camp.tier === 'hard' ? 5 : camp.tier === 'medium' ? 4 : 3;
+      ctx.strokeStyle = camp.tier === 'hard' ? '#f97316' : '#fbbf24';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx * scaleX, cy * scaleY, r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
     // The enemy's last buildings pulse so the player can finish the match
     for (const b of game.enemyRemnants) {
       const r = 6 + ((game.elapsedTime * 1.2) % 1) * 7;
