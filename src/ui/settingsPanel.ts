@@ -20,6 +20,16 @@ export function settingsPanelHtml(st: GameSettings): string {
           .join('')}
       </span>
     </div>
+    ${
+      typeof document !== 'undefined' && document.fullscreenEnabled
+        ? `<div class="menu-setting"><span>⛶ 全屏</span>
+      <span class="seg-toggle">
+        <button class="${document.fullscreenElement ? '' : 'active'}" data-fullscreen="off">窗口</button>
+        <button class="${document.fullscreenElement ? 'active' : ''}" data-fullscreen="on">全屏</button>
+      </span>
+    </div>`
+        : ''
+    }
     <label class="menu-check"><input type="checkbox" data-check="edgeScroll" ${st.edgeScroll ? 'checked' : ''}> 鼠标移到屏幕边缘时滚动镜头</label>
     <label class="menu-check"><input type="checkbox" data-check="heroAutoCast" ${st.heroAutoCast ? 'checked' : ''}> 英雄自动施放普通技能（终极技仍需手动）</label>
     <label class="menu-check"><input type="checkbox" data-check="showTips" ${st.showTips ? 'checked' : ''}> 显示新手顾问提示</label>
@@ -46,6 +56,14 @@ export function bindSettingsPanel(
     el.addEventListener('click', () => {
       onChange({ graphics: el.dataset.gfx as GameSettings['graphics'] });
       rerender();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-fullscreen]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const want = el.dataset.fullscreen === 'on';
+      const done = () => rerender();
+      if (want && !document.fullscreenElement) document.documentElement.requestFullscreen?.().then(done, done);
+      else if (!want && document.fullscreenElement) document.exitFullscreen?.().then(done, done);
     });
   });
   root.querySelector('[data-reset-tips]')?.addEventListener('click', () => {
