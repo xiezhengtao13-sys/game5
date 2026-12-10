@@ -16,6 +16,7 @@ import { debriefRows, debriefTips } from './debrief';
 import { computeGuide, type Guide } from './guide';
 import { SpeechDirector } from './speech';
 import { bindSettingsPanel, settingsPanelHtml } from './settingsPanel';
+import { applyUiScale, HUD_CONSOLE_H, HUD_TOPBAR_H } from './uiScale';
 
 export interface BattleViewCallbacks {
   onMatchFinish: (result: MatchResult) => MatchResult;
@@ -126,6 +127,9 @@ export class RTSBattleController {
   private slowFrameTime = 0;
   private gfxWarmup = 4;
   private gfxPref = '';
+  /** Screen px covered by the bottom console and the top bar at the current UI zoom. */
+  private consoleH = HUD_CONSOLE_H;
+  private topbarH = HUD_TOPBAR_H;
   private hudRefreshTimer = 0;
   private resultShown = false;
   private guide: Guide = {};
@@ -410,6 +414,10 @@ export class RTSBattleController {
     this.overlayCanvas.height = h;
     this.cam.viewW = w;
     this.cam.viewH = h;
+    const zoom = applyUiScale(this.callbacks.settings.uiScale);
+    this.consoleH = Math.round(HUD_CONSOLE_H * zoom);
+    this.topbarH = Math.round(HUD_TOPBAR_H * zoom);
+    this.renderer.setUiScale(zoom);
     this.renderer.setSize(w, h);
     this.clampCamera();
   };
@@ -693,7 +701,7 @@ export class RTSBattleController {
     const rect = this.canvas3d.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
-    if (sy > this.cam.viewH - 212) return;
+    if (sy > this.cam.viewH - this.consoleH) return;
     const world = this.screenToWorld(sx, sy);
 
     // Middle mouse OR Alt+Left camera drag
@@ -802,10 +810,10 @@ export class RTSBattleController {
     }
 
     if (this.leftDragStart) {
-      this.leftDragCur = { x: this.mouseScreen.x, y: Math.min(this.cam.viewH - 212, this.mouseScreen.y) };
+      this.leftDragCur = { x: this.mouseScreen.x, y: Math.min(this.cam.viewH - this.consoleH, this.mouseScreen.y) };
     }
     if (this.rightDragStart) {
-      this.rightDragCur = { x: this.mouseScreen.x, y: Math.min(this.cam.viewH - 212, this.mouseScreen.y) };
+      this.rightDragCur = { x: this.mouseScreen.x, y: Math.min(this.cam.viewH - this.consoleH, this.mouseScreen.y) };
     }
   };
 
@@ -897,7 +905,7 @@ export class RTSBattleController {
         const same = this.game.units.filter((u) => {
           if (!u.alive || u.team !== 0 || u.defId !== unit.defId) return false;
           const sp = this.renderer.worldToScreen(u.x, u.y, 12, this.cam.viewW, this.cam.viewH);
-          return sp.visible && sp.x >= 0 && sp.x <= this.cam.viewW && sp.y >= 40 && sp.y <= this.cam.viewH - 212;
+          return sp.visible && sp.x >= 0 && sp.x <= this.cam.viewW && sp.y >= this.topbarH && sp.y <= this.cam.viewH - this.consoleH;
         });
         const ids = same.map((u) => u.id);
         if (shiftKey) ids.push(...this.game.selectedUnitIds);
@@ -1361,8 +1369,8 @@ export class RTSBattleController {
   private updateHoverAndCursor(): void {
     const onCanvas =
       this.mouseScreen.x >= 0 &&
-      this.mouseScreen.y > 40 &&
-      this.mouseScreen.y < this.cam.viewH - 212 &&
+      this.mouseScreen.y > this.topbarH &&
+      this.mouseScreen.y < this.cam.viewH - this.consoleH &&
       !this.leftDragStart &&
       !this.rightDragStart &&
       !this.middleDragStart;

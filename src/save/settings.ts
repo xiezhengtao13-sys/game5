@@ -13,6 +13,8 @@ export interface GameSettings {
   graphics: 'auto' | 'high' | 'low';
   /** Heroes cast their basic spells on their own in a fight (ultimates stay manual). */
   heroAutoCast: boolean;
+  /** Battle HUD size: 'auto' follows the window height, or a fixed zoom (1 = 100%). */
+  uiScale: 'auto' | number;
   /** Campaign 轻松/标准 choice; unset (= 轻松) until the player picks. */
   campaignRelaxed?: boolean;
 }
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   seenTips: [],
   graphics: 'auto',
   heroAutoCast: true,
+  uiScale: 'auto',
 };
 
 export function loadSettings(): GameSettings {

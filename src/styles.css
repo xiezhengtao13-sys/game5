@@ -1506,6 +1506,8 @@ kbd {
   cursor: pointer;
 }
 
+.seg-toggle.tight button { padding: 4px 8px; white-space: nowrap; }
+
 .seg-toggle button:hover { color: #e2e8f0; }
 
 .seg-toggle button.active {
@@ -2922,4 +2924,25 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 @keyframes rc-in {
   from { opacity: 0; transform: translate(-50%, 16px); }
   to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+/* Battle HUD zoom on large screens (--ui-zoom from ui/uiScale.ts). CSS zoom scales each
+   panel's offsets with it, so panels keep their spacing from the screen edges and console. */
+.rts-topbar,
+.rts-hero-dock,
+.rts-quest-panel,
+.rts-alerts,
+.rts-squad-bar,
+.rts-advisor,
+.rts-console,
+.rts-tooltip,
+.rts-root .speech-layer,
+.rts-root .modal-box,
+.rts-root .game-menu,
+.rts-root .end-banner {
+  zoom: var(--ui-zoom, 1);
+}
+/* Viewport units are zoomed too: keep tall dialogs inside the window */
+.rts-root .modal-box {
+  max-height: calc(90vh / var(--ui-zoom, 1));
 }

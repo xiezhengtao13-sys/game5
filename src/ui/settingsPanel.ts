@@ -1,4 +1,5 @@
 import type { GameSettings } from '../save/settings';
+import { UI_SCALE_STEPS } from './uiScale';
 
 /** Settings controls shared by the in-battle menu and the citadel hub. */
 export function settingsPanelHtml(st: GameSettings): string {
@@ -18,6 +19,12 @@ export function settingsPanelHtml(st: GameSettings): string {
         )
           .map(([v, l]) => `<button class="${st.graphics === v ? 'active' : ''}" data-gfx="${v}">${l}</button>`)
           .join('')}
+      </span>
+    </div>
+    <div class="menu-setting"><span>🔍 界面大小</span>
+      <span class="seg-toggle tight">
+        <button class="${st.uiScale === 'auto' || st.uiScale === undefined ? 'active' : ''}" data-uiscale="auto">自动</button>
+        ${UI_SCALE_STEPS.map((v) => `<button class="${st.uiScale === v ? 'active' : ''}" data-uiscale="${v}">${Math.round(v * 100)}</button>`).join('')}
       </span>
     </div>
     ${
@@ -55,6 +62,13 @@ export function bindSettingsPanel(
   root.querySelectorAll<HTMLElement>('[data-gfx]').forEach((el) => {
     el.addEventListener('click', () => {
       onChange({ graphics: el.dataset.gfx as GameSettings['graphics'] });
+      rerender();
+    });
+  });
+  root.querySelectorAll<HTMLElement>('[data-uiscale]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const v = el.dataset.uiscale;
+      onChange({ uiScale: v === 'auto' ? 'auto' : Number(v) });
       rerender();
     });
   });

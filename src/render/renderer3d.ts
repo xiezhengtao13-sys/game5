@@ -55,11 +55,15 @@ export interface GuideOverlay {
   verb?: string;
 }
 
-/** Height of the bottom command console; screen space below it is not part of the battlefield. */
+/** Height of the bottom command console at 100% UI scale; screen space below it is not part of the battlefield. */
 const CONSOLE_H = 214;
 const TOPBAR_H = 44;
 
 export class RTSRenderer3D {
+  /** HUD zoom (CSS `--ui-zoom`): the console and top bar grow with it. */
+  private hudScale = 1;
+  private consoleH = CONSOLE_H;
+  private topbarH = TOPBAR_H;
   /** Screen positions of the threat arrows drawn last frame, so a click on one can jump there */
   threatHits: Array<{ sx: number; sy: number; x: number; y: number }> = [];
   /** When each own worker went idle (game time), for the dozing "z" marker */
@@ -389,13 +393,20 @@ export class RTSRenderer3D {
     this.motes.visible = q > 0 && this.moodMotes;
   }
 
+  /** Match the HUD zoom; call before `setSize`. */
+  setUiScale(s: number): void {
+    this.hudScale = s;
+    this.consoleH = Math.round(CONSOLE_H * s);
+    this.topbarH = Math.round(TOPBAR_H * s);
+  }
+
   setSize(w: number, h: number): void {
     this.webgl.setSize(w, h, false);
     this.camera.aspect = w / Math.max(1, h);
     // The console covers the bottom of the canvas: shift the projection so the camera's
     // look-at point lands in the middle of the visible playfield, not behind the panel.
-    const dy = Math.round((CONSOLE_H - TOPBAR_H) / 2);
-    if (h > CONSOLE_H + TOPBAR_H + 120) this.camera.setViewOffset(w, h, 0, dy, w, h);
+    const dy = Math.round((this.consoleH - this.topbarH) / 2);
+    if (h > this.consoleH + this.topbarH + 120) this.camera.setViewOffset(w, h, 0, dy, w, h);
     else this.camera.clearViewOffset();
     this.camera.updateProjectionMatrix();
   }
@@ -1660,8 +1671,8 @@ export class RTSRenderer3D {
    * "under attack" alert that is off-screen (newest two, at least ~6 tiles apart).
    */
   private drawThreatArrows(ctx: CanvasRenderingContext2D, game: RTSGame, fullW: number, fullH: number): void {
-    const top = TOPBAR_H + 112;
-    const bottom = fullH - CONSOLE_H - 72; // clear of the control-group tray
+    const top = this.topbarH + 112 * this.hudScale;
+    const bottom = fullH - this.consoleH - 72 * this.hudScale; // clear of the control-group tray
     const left = 30;
     const right = fullW - 30;
     const shown: Array<{ x: number; y: number }> = [];
@@ -1675,7 +1686,7 @@ export class RTSRenderer3D {
       if (age < 0 || age > 6) continue;
       if (shown.some((p) => Math.hypot(p.x - a.x!, p.y - a.y!) < 200)) continue;
       const ground = this.worldToScreen(a.x, a.y, 0, fullW, fullH);
-      if (ground.visible && ground.x > left && ground.x < right && ground.y > TOPBAR_H && ground.y < fullH - CONSOLE_H) continue;
+      if (ground.visible && ground.x > left && ground.x < right && ground.y > this.topbarH && ground.y < fullH - this.consoleH) continue;
       shown.push({ x: a.x, y: a.y });
       const cx = fullW / 2;
       const cy = (top + bottom) / 2;
@@ -1739,14 +1750,14 @@ export class RTSRenderer3D {
    */
   private drawGuide(ctx: CanvasRenderingContext2D, g: GuideOverlay, fullW: number, fullH: number): void {
     const t = performance.now() / 1000;
-    const top = TOPBAR_H + 26;
-    const bottom = fullH - CONSOLE_H - 26;
+    const top = this.topbarH + 26;
+    const bottom = fullH - this.consoleH - 26;
     const left = 30;
     const right = fullW - 30;
     ctx.save();
     if (!g.target) {
       // Keyboard-only step: prompt just above the console
-      drawGuidePill(ctx, g, fullW / 2, fullH - CONSOLE_H - 70 + Math.sin(t * 3) * 3, 1.15);
+      drawGuidePill(ctx, g, fullW / 2, fullH - this.consoleH - 70 * this.hudScale + Math.sin(t * 3) * 3, 1.15 * this.hudScale);
       ctx.restore();
       return;
     }
@@ -1779,10 +1790,10 @@ export class RTSRenderer3D {
       ctx.closePath();
       ctx.stroke();
       ctx.fill();
-      drawGuidePill(ctx, g, cx, cy - 26, 1);
+      drawGuidePill(ctx, g, cx, cy - 26 * this.hudScale, this.hudScale);
     } else {
       // Edge arrow toward the off-screen target; kept below the alert feed and quest panel
-      const top = TOPBAR_H + 112;
+      const top = this.topbarH + 112 * this.hudScale;
       const cx = fullW / 2;
       const cy = (top + bottom) / 2;
       let dx = ground.x - cx;
@@ -1816,7 +1827,7 @@ export class RTSRenderer3D {
       ctx.fill();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       // Prompt sits inward from the arrow so it never leaves the battlefield
-      drawGuidePill(ctx, g, ax - dx * 62, ay - dy * 34, 0.95);
+      drawGuidePill(ctx, g, ax - dx * 62 * this.hudScale, ay - dy * 34 * this.hudScale, 0.95 * this.hudScale);
     }
     ctx.restore();
   }

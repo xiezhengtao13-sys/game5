@@ -3,6 +3,7 @@ import { computeExpeditionBonuses } from '../data/citadel';
 import { RTSGame } from '../engine/game';
 import { applyMatchResultToCitadel, loadCitadelSave, saveCitadelState } from '../save/storage';
 import { loadSettings, saveSettings, type GameSettings } from '../save/settings';
+import { applyUiScale } from './uiScale';
 import { clearSavedMatch, loadSavedMatch, restoreMatch, type MatchSnapshot } from '../save/matchSave';
 import { getMapById } from '../data/maps';
 import type { CitadelSaveState } from '../types';
@@ -27,6 +28,8 @@ export class CrownfallApp {
     this.save = loadCitadelSave();
     this.sfx.muted = this.save.soundMuted;
     this.sfx.setVolumes(this.settings.sfxVolume, this.settings.musicVolume);
+    applyUiScale(this.settings.uiScale);
+    window.addEventListener('resize', () => applyUiScale(this.settings.uiScale), { capture: true });
     // Browsers only allow audio after a user gesture: start the music on the first click/key
     const unlock = () => this.sfx.unlock();
     window.addEventListener('pointerdown', unlock, { capture: true });
@@ -77,6 +80,11 @@ export class CrownfallApp {
 
   private updateSettings = (patch: Partial<GameSettings>): GameSettings => {
     Object.assign(this.settings, patch);
+    if ('uiScale' in patch) {
+      applyUiScale(this.settings.uiScale);
+      // The battle HUD re-measures its panels on resize
+      window.dispatchEvent(new Event('resize'));
+    }
     this.sfx.setVolumes(this.settings.sfxVolume, this.settings.musicVolume);
     saveSettings(this.settings);
     return this.settings;
