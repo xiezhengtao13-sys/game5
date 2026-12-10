@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { applyStudioEnvironment } from './envMap';
 import { ITEMS } from '../data/creeps';
-import { BUILDINGS } from '../data/factions';
+import { BUILDINGS, UNITS } from '../data/factions';
 import { getUnitDef } from '../engine/combat';
 import { TILE_SIZE } from '../engine/fog';
 import type { RTSGame } from '../engine/game';
@@ -102,6 +102,7 @@ export class RTSRenderer3D {
   private moteSeeds: Float32Array;
   private lastCamX = 0;
   private lastCamY = 0;
+  private warmedUp = false;
   /** A small flock that crosses the view now and then. */
   private flock: { group: THREE.Group; t: number; dur: number; x0: number; z0: number; dx: number; dz: number } | null = null;
   private nextFlockAt = 25;
@@ -797,6 +798,71 @@ export class RTSRenderer3D {
   }
 
   /** Ground height for placing an object standing at (x, y) in simulation space. */
+  /**
+   * First frame only: draw, unseen, one of every unit and building the factions in this match can
+   * field plus every projectile and area spell, so their shaders (and shadow-pass variants) and
+   * model templates are built now instead of stalling the first fight. The real frame is drawn
+   * right after, so only that one reaches the screen.
+   */
+  private warmUpShaders(game: RTSGame): void {
+    this.warmedUp = true;
+    const u0 = game.units[0];
+    const b0 = game.buildings[0];
+    if (!u0 && !b0) return;
+    const factions = new Set<string>([...game.units, ...game.buildings].map((e) => e.faction));
+    const items: THREE.Object3D[] = [];
+    const rigs: THREE.Object3D[] = [];
+    if (u0) {
+      for (const [id, def] of Object.entries(UNITS)) {
+        if (!factions.has(def.faction)) continue;
+        try {
+          const rig = createUnitRig3D({ ...u0, id: `warm_${id}`, defId: id, faction: def.faction });
+          patchObjectFow(rig.root);
+          items.push(rig.root);
+          rigs.push(rig.root);
+        } catch {
+          /* skip a model that cannot be built here; it would be built on first sight as before */
+        }
+      }
+    }
+    if (b0) {
+      for (const [id, def] of Object.entries(BUILDINGS)) {
+        if (!factions.has(def.faction)) continue;
+        for (const completed of [true, false]) {
+          try {
+            const rig = createBuildingRig3D({ ...b0, id: `warm_b_${id}_${completed}`, defId: id, faction: def.faction, completed, buildProgress: completed ? 1 : 0.4 });
+            patchObjectFow(rig.root);
+            items.push(rig.root);
+            rigs.push(rig.root);
+          } catch {
+            /* as above */
+          }
+        }
+      }
+    }
+    for (const t of ['arrow', 'spear', 'axe', 'bullet', 'fireball', 'frostbolt', 'lightning', 'holy', 'venom', 'boulder']) {
+      items.push(projectileTemplate(t).clone());
+    }
+    for (const k of ['blizzard', 'earthquake', 'healing_ward', 'ward']) {
+      const a = buildAreaEffectMesh(k, 60);
+      patchObjectFow(a);
+      items.push(a);
+    }
+    // Spread around the view centre so everything is in the view and shadow frustums
+    const g = new THREE.Group();
+    const cols = Math.ceil(Math.sqrt(items.length));
+    items.forEach((o, i) => {
+      const x = this.lastCamX + ((i % cols) - cols / 2) * 30;
+      const z = this.lastCamY + (Math.floor(i / cols) - cols / 2) * 30;
+      o.position.set(x, this.groundY(x, z) + 4, z);
+      g.add(o);
+    });
+    this.scene.add(g);
+    this.webgl.render(this.scene, this.camera);
+    this.scene.remove(g);
+    for (const r of rigs) releaseRig(r);
+  }
+
   groundY(x: number, y: number): number {
     return this.terrain ? this.terrain.groundHeightAt(x, y) : 0;
   }
@@ -843,6 +909,7 @@ export class RTSRenderer3D {
 
     // 1. Render the 3D WebGL scene (fog of war only applies to this renderer, not 3D portraits)
     fowUniforms.uFowEnabled.value = 1;
+    if (!this.warmedUp) this.warmUpShaders(game);
     this.webgl.render(this.scene, this.camera);
     fowUniforms.uFowEnabled.value = 0;
 
