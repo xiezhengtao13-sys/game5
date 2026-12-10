@@ -148,6 +148,8 @@ export class CitadelHubController {
       settings: GameSettings;
       onSettingsChange: (patch: Partial<GameSettings>) => void;
       onSfx?: SfxCallback;
+      /** Resources the last battle brought home: counted up in the top bar on arrival */
+      gains?: { crownGold: number; stone: number; starEssence: number };
     }
   ) {
     this.container = container;
@@ -171,6 +173,47 @@ export class CitadelHubController {
     this.render();
     this.startCanvasLoop();
     window.addEventListener('keydown', this.onKey);
+    if (callbacks.gains) window.setTimeout(() => this.countUpGains(callbacks.gains!), 450);
+  }
+
+  /** Spoils of war: the top-bar pills tick up from their old values with a floating "+N" */
+  private countUpGains(gains: { crownGold: number; stone: number; starEssence: number }): void {
+    const rows: Array<[string, string, number, number]> = [
+      ['.res-pill.gold', '👑', gains.crownGold, this.save.crownGold],
+      ['.res-pill.stone', '🪨', gains.stone, this.save.stone],
+      ['.res-pill.essence', '✨', gains.starEssence, this.save.starEssence],
+    ];
+    let any = false;
+    rows.forEach(([sel, icon, gain, total], i) => {
+      if (gain <= 0) return;
+      const pill = this.container.querySelector<HTMLElement>(sel);
+      if (!pill) return;
+      any = true;
+      const from = total - gain;
+      const start = performance.now() + i * 160;
+      const dur = 1100;
+      const pop = document.createElement('span');
+      pop.className = 'res-gain';
+      pop.textContent = `+${gain}`;
+      pop.style.animationDelay = `${i * 160}ms`;
+      pill.appendChild(pop);
+      pill.classList.add('res-counting');
+      const tick = (now: number) => {
+        const live = this.container.querySelector<HTMLElement>(sel);
+        if (live !== pill) return; // the bar re-rendered: it already shows the final value
+        const k = Math.min(1, Math.max(0, (now - start) / dur));
+        const eased = 1 - Math.pow(1 - k, 3);
+        pill.firstChild!.textContent = `${icon} ${Math.round(from + gain * eased)}`;
+        if (k < 1) requestAnimationFrame(tick);
+        else {
+          pill.classList.remove('res-counting');
+          window.setTimeout(() => pop.remove(), 900);
+        }
+      };
+      pill.firstChild!.textContent = `${icon} ${from}`;
+      requestAnimationFrame(tick);
+    });
+    if (any) this.sfx('complete');
   }
 
   private expeditionDifficulty(map: MapDef): Difficulty {

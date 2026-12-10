@@ -17,6 +17,8 @@ export class CrownfallApp {
   private battleCtrl: RTSBattleController | null = null;
   private settings: GameSettings = loadSettings();
   private launching = false;
+  /** Meta resources when the last battle began, so the hub can count up what it brought home */
+  private resBefore: { crownGold: number; stone: number; starEssence: number } | null = null;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -93,7 +95,17 @@ export class CrownfallApp {
     this.citadelHub?.destroy();
     this.sfx.setMood('hub');
 
+    const before = this.resBefore;
+    this.resBefore = null;
+    const gains = before
+      ? {
+          crownGold: this.save.crownGold - before.crownGold,
+          stone: this.save.stone - before.stone,
+          starEssence: this.save.starEssence - before.starEssence,
+        }
+      : undefined;
     this.citadelHub = new CitadelHubController(this.root, this.save, {
+      gains,
       onLaunchBattle: (cfg) => this.startBattle(cfg),
       onToggleMute: this.toggleMute,
       isMuted: this.isMuted,
@@ -158,6 +170,7 @@ export class CrownfallApp {
   }
 
   private buildBattle(cfg: LaunchBattleConfig): void {
+    this.resBefore = { crownGold: this.save.crownGold, stone: this.save.stone, starEssence: this.save.starEssence };
     this.citadelHub?.destroy();
     this.citadelHub = null;
     this.battleCtrl?.destroy();
