@@ -724,10 +724,16 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     armL = makeCurvedTube([[-9, 24, 0], [-14, 21, 5], [-11, 16, 10]], 2.6, pal.iceCrystal);
     armR = makeCurvedTube([[9, 24, 0], [14, 21, 5], [11, 16, 10]], 2.6, pal.iceCrystal);
     body.add(armL, armR);
-  } else if (u.defId === 'frost_wolf') {
-    // Shaggy white wolf: deep chest, grey saddle, ruff, icy eyes, four jointed legs
-    const fur = new THREE.MeshStandardMaterial({ color: 0xd3dae2, roughness: 0.9 });
-    const saddle = new THREE.MeshStandardMaterial({ color: 0x66727f, roughness: 0.9 });
+  } else if (u.defId === 'frost_wolf' || u.defId === 'spirit_wolf') {
+    // Shaggy wolf: deep chest, darker saddle, ruff, glowing eyes, four jointed legs.
+    // The farseer's spirit wolves share the body in translucent violet.
+    const ghost = u.defId === 'spirit_wolf';
+    const fur = ghost
+      ? new THREE.MeshStandardMaterial({ color: 0xb98af7, emissive: 0x6b21a8, emissiveIntensity: 0.7, transparent: true, opacity: 0.84, roughness: 0.35 })
+      : new THREE.MeshStandardMaterial({ color: 0xd3dae2, roughness: 0.9 });
+    const saddle = ghost
+      ? new THREE.MeshStandardMaterial({ color: 0x7c3aed, emissive: 0x4c1d95, emissiveIntensity: 0.8, transparent: true, opacity: 0.88, roughness: 0.35 })
+      : new THREE.MeshStandardMaterial({ color: 0x66727f, roughness: 0.9 });
     const dark = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.6 });
     const eye = new THREE.MeshStandardMaterial({ color: 0xbaf0ff, emissive: 0x38bdf8, emissiveIntensity: 1.6 });
     const torso = new THREE.Mesh(new THREE.CapsuleGeometry(5, 12, 8, 12), fur);
@@ -1016,28 +1022,6 @@ function buildUnitRig3D(u: UnitEntity): UnitRig3D {
     armL = arm(-1);
     armR = arm(1);
     body.add(legL, legR, armL, armR);
-  } else if (u.defId === 'spirit_wolf') {
-    const wolfMat = new THREE.MeshStandardMaterial({
-      color: 0xa855f7,
-      emissive: 0x6b21a8,
-      emissiveIntensity: 0.85,
-      transparent: true,
-      opacity: 0.86,
-      roughness: 0.3,
-    });
-    const torso = new THREE.Mesh(new THREE.CapsuleGeometry(4.8, 12, 8, 12), wolfMat);
-    torso.rotation.x = Math.PI / 2;
-    torso.position.y = 11.5;
-    const wHead = new THREE.Mesh(new THREE.ConeGeometry(4.5, 10, 8), wolfMat);
-    wHead.rotation.x = Math.PI / 2;
-    wHead.position.set(0, 14.5, 12);
-    head = wHead;
-    const tail = makeCurvedTube([[0, 12, -9], [0, 16, -15], [0, 19, -18]], 1.4, wolfMat);
-    legL = new THREE.Mesh(new THREE.CapsuleGeometry(1.5, 7, 4, 8), wolfMat);
-    legL.position.set(-3.4, 5, 5.5);
-    legR = legL.clone();
-    legR.position.set(3.4, 5, -5.5);
-    body.add(torso, wHead, tail, legL, legR);
   } else if (isFlying) {
     const beastColor = u.defId === 'forest_drake' ? 0x15803d : u.defId === 'wind_rider' ? 0x92400e : 0xe5e0d8;
     const beastMat = new THREE.MeshStandardMaterial({ color: beastColor, roughness: 0.65 });
