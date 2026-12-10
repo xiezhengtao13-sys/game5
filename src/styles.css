@@ -2741,3 +2741,61 @@ body.at-title #app { opacity: 0; pointer-events: none; }
 }
 .speech.fallen .sp-face { filter: grayscale(1) brightness(0.75); }
 .speech.fallen .sp-text { color: #cbd5e1; font-style: italic; }
+
+/* Match-end army strength chart */
+.army-chart {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.18);
+}
+.army-chart .ac-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: #cbd5e1;
+  margin-bottom: 4px;
+}
+.army-chart .ac-head span:first-child {
+  font-weight: 700;
+  color: #fde68a;
+}
+.army-chart .ac-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin: 0 4px 0 10px;
+  vertical-align: 0;
+}
+.army-chart .ac-dot.you {
+  background: #60a5fa;
+}
+.army-chart .ac-dot.foe {
+  background: #f87171;
+}
+.army-chart svg {
+  display: block;
+  width: 100%;
+  height: 64px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.5);
+}
+.army-chart .ac-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+/* Match-end buttons stay reachable even when the panel scrolls on short screens */
+.end-actions {
+  position: sticky;
+  bottom: -20px;
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin: 0 -22px -20px;
+  padding: 12px 22px 18px;
+  background: linear-gradient(180deg, rgba(13, 20, 36, 0), #0d1424 38%);
+}

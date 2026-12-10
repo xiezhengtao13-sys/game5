@@ -119,6 +119,9 @@ export class RTSGame {
   /** Once the enemy is down to its last few buildings they are revealed, so the final hunt doesn't drag on */
   enemyRemnants: BuildingEntity[] = [];
   private enemyPeakBuildings = 0;
+  /** Army supply of both sides sampled every few seconds, for the match-end strength chart */
+  armyHistory: { t: number; you: number; foe: number }[] = [];
+  private nextArmySample = 0;
   defeatReason?: 'hero_died' | 'base_destroyed';
   lastAlertPos: { x: number; y: number } | null = null;
 
@@ -1865,6 +1868,18 @@ export class RTSGame {
     this.onSfx?.(event, detail);
   }
 
+  private sampleArmy(): void {
+    const supply = (team: number) =>
+      this.units.reduce((sum, u) => {
+        if (!u.alive || u.team !== team || u.isIllusion) return sum;
+        const d = getUnitDef(u.defId);
+        return d.isNonCombatant ? sum : sum + (u.isHero ? 5 : Math.max(1, d.foodCost));
+      }, 0);
+    this.armyHistory.push({ t: this.elapsedTime, you: supply(0), foe: supply(1) });
+    // Sample densely early, then thin out so long matches stay a small array
+    this.nextArmySample = this.elapsedTime + (this.armyHistory.length < 60 ? 5 : 10);
+  }
+
   step(rawDt: number): void {
     if (this.paused) return;
     if (this.matchEnded) {
@@ -1874,6 +1889,7 @@ export class RTSGame {
     }
     const dt = Math.min(0.05, rawDt) * this.gameSpeed;
     this.elapsedTime += dt;
+    if (this.elapsedTime >= this.nextArmySample) this.sampleArmy();
 
     // 1. Update Buildings (queues, tower attacks, fountains)
     this.updateBuildings(dt);

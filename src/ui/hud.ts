@@ -2654,7 +2654,12 @@ export class RTSBattleController {
       : debriefRows(pTeam.stats, foeTeam.stats)
           // Rows where neither side did anything are just noise
           .filter((row) => row.you + row.foe > 0)
-          .map((row) => {
+          // Keep economy plus the three rows where the sides differ most (the chart tells the rest)
+          .map((row, i) => ({ row, i, gap: i === 0 ? 1 : Math.abs(row.you / (row.you + row.foe) - 0.5) }))
+          .sort((a, b) => b.gap - a.gap)
+          .slice(0, 4)
+          .sort((a, b) => a.i - b.i)
+          .map(({ row }) => {
             const total = row.you + row.foe;
             const share = total > 0 ? row.you / total : 0.5;
             const youAhead = row.lowerIsBetter ? row.you < row.foe : row.you > row.foe;
@@ -2713,6 +2718,7 @@ export class RTSBattleController {
               ? `<div class="panel-card" style="margin-bottom:12px">
                    <div class="db-head"><span>📊 战况对比</span><span class="db-you">你</span><span></span><span class="db-foe">敌军</span></div>
                    ${rows}
+                   ${armyChartSvg(this.game.armyHistory)}
                  </div>`
               : `<div class="end-tiles">${statTiles}</div>`
           }
@@ -2750,7 +2756,7 @@ export class RTSBattleController {
                  </div>`
           }
 
-          <div style="display:flex;justify-content:center;gap:12px">
+          <div class="end-actions">
             <button class="btn ${win ? '' : 'btn-primary'}" id="btn-retry-match">🔄 再战一次</button>
             ${easier ? `<button class="btn" id="btn-retry-easier" title="敌军 AI 降为「${diffName[easier]}」">🌱 降低难度再战</button>` : ''}
             ${harder ? `<button class="btn btn-danger-soft" id="btn-retry-harder" title="同一张地图，敌军 AI 升为「${diffName[harder]}」">⚔️ 挑战${diffName[harder]}</button>` : ''}
@@ -2910,4 +2916,31 @@ const HELP_SECTIONS: { title: string; rows: [string, string][] }[] = [
 function MOUSE_SVG(button: 'left' | 'right'): string {
   const lit = button === 'left' ? 'M1.5 9V7.5a5.5 5.5 0 0 1 5.5-5.5V9z' : 'M7 2a5.5 5.5 0 0 1 5.5 5.5V9H7z';
   return `<svg class="mouse-ico" viewBox="0 0 14 20" aria-hidden="true"><rect x="1" y="1" width="12" height="18" rx="6"/><path class="lit" d="${lit}"/><path d="M7 1v8M1 9h12"/></svg>`;
+}
+
+/** Tiny "army over time" chart for the match-end panel: your supply in blue, the enemy's in red. */
+function armyChartSvg(hist: { t: number; you: number; foe: number }[]): string {
+  if (hist.length < 4) return '';
+  const W = 460;
+  const H = 64;
+  const t1 = hist[hist.length - 1].t || 1;
+  const max = Math.max(6, ...hist.map((h) => Math.max(h.you, h.foe)));
+  const px = (t: number) => ((t / t1) * W).toFixed(1);
+  const py = (v: number) => (H - 2 - (v / max) * (H - 8)).toFixed(1);
+  const line = (k: 'you' | 'foe') => hist.map((h, i) => `${i ? 'L' : 'M'}${px(h.t)},${py(h[k])}`).join('');
+  const area = (k: 'you' | 'foe') => `${line(k)}L${W},${H}L0,${H}Z`;
+  const fmt = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const peakYou = Math.max(...hist.map((h) => h.you));
+  const peakFoe = Math.max(...hist.map((h) => h.foe));
+  return `
+    <div class="army-chart" title="双方战斗部队人口随时间变化">
+      <div class="ac-head"><span>⚔️ 兵力走势</span><span><i class="ac-dot you"></i>峰值 ${peakYou}<i class="ac-dot foe"></i>峰值 ${peakFoe}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
+        <path d="${area('foe')}" fill="rgba(239,68,68,0.16)"/>
+        <path d="${area('you')}" fill="rgba(59,130,246,0.2)"/>
+        <path d="${line('foe')}" fill="none" stroke="#f87171" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
+        <path d="${line('you')}" fill="none" stroke="#60a5fa" stroke-width="2" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="ac-axis"><span>0:00</span><span>${fmt(t1 / 2)}</span><span>${fmt(t1)}</span></div>
+    </div>`;
 }
