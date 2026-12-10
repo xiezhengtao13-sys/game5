@@ -1707,7 +1707,13 @@ export class RTSBattleController {
       { id: 'win', title: '摧毁敌方所有建筑', detail: '集结大军，选中部队右键敌方基地发起进攻', met: false },
     ];
     return raw.map((m) => {
-      if (m.met) this.milestonesDone.add(m.id);
+      if (m.met && !this.milestonesDone.has(m.id)) {
+        this.milestonesDone.add(m.id);
+        if (this.game.elapsedTime > 3) {
+          this.game.pushAlert(`✓ 目标达成：${m.title}`, '#4ade80');
+          this.game.playSfx('complete');
+        }
+      }
       return { id: m.id, title: m.title, detail: m.detail, progress: m.progress, done: this.milestonesDone.has(m.id) };
     });
   }
