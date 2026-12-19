@@ -218,10 +218,7 @@ export class RTSRenderer {
     for (const u of game.units) {
       if (!u.alive) continue;
       if (u.x < viewLeft || u.x > viewRight || u.y < viewTop || u.y > viewBottom) continue;
-      if (u.team !== 0) {
-        if (!game.fog.isWorldVisible(u.x, u.y)) continue;
-        if (u.buffs.some((bf) => bf.invisible)) continue;
-      }
+      if (!game.fog.isUnitVisible(u)) continue;
       const def = getUnitDef(u.defId);
       if (def.isFlying) {
         flyingUnits.push(u);
@@ -482,7 +479,7 @@ export class RTSRenderer {
     // Units
     for (const u of game.units) {
       if (!u.alive || u.team === 2) continue;
-      if (u.team !== 0 && !game.fog.isWorldVisible(u.x, u.y)) continue;
+      if (!game.fog.isUnitVisible(u)) continue;
       const mx = u.x * scaleX;
       const my = u.y * scaleY;
       ctx.fillStyle = u.isHero ? '#fef08a' : u.team === 0 ? '#93c5fd' : '#ef4444';

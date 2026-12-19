@@ -83,6 +83,7 @@ export class RTSBattleController {
 
   private rafId = 0;
   private lastFrameTime = 0;
+  private nextAuxFrame = 0;
   private hudRefreshTimer = 0;
   private resultShown = false;
   private showHelpModal = false;
@@ -829,17 +830,21 @@ export class RTSBattleController {
       buildGhost,
       spellTarget,
     });
-    this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
+    // Keep the main view at display rate while bounding secondary canvas work.
+    if (now >= this.nextAuxFrame) {
+      this.nextAuxFrame = now + 1000 / 30 - 0.5;
+      this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
 
-    // Live Warcraft III Animated 3D Portrait!
-    const leadSub = this.game.getActiveSubgroupUnits()[0];
-    if (leadSub) {
-      this.portrait3d.renderPortrait(leadSub.defId, now / 1000, false);
-    } else if (this.game.selectedBuildingId) {
-      const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive);
-      if (sb) this.portrait3d.renderPortrait(sb.defId, now / 1000, true);
-    } else {
-      this.portrait3d.renderPortrait(this.game.protagonistClass, now / 1000, false);
+      // Live Warcraft III Animated 3D Portrait!
+      const leadSub = this.game.getActiveSubgroupUnits()[0];
+      if (leadSub) {
+        this.portrait3d.renderPortrait(leadSub.defId, now / 1000, false);
+      } else if (this.game.selectedBuildingId) {
+        const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive);
+        if (sb) this.portrait3d.renderPortrait(sb.defId, now / 1000, true);
+      } else {
+        this.portrait3d.renderPortrait(this.game.protagonistClass, now / 1000, false);
+      }
     }
 
     this.hudRefreshTimer -= rawDt;

@@ -1,13 +1,35 @@
 import type { TileType, Vec2 } from '../types';
 import { TILE_SIZE } from './fog';
 
+const dirs = [
+  [1, 0, 1],
+  [-1, 0, 1],
+  [0, 1, 1],
+  [0, -1, 1],
+  [1, 1, 1.414],
+  [-1, 1, 1.414],
+  [1, -1, 1.414],
+  [-1, -1, 1.414],
+] as const;
+
 export class PathGrid {
+  // Searches are synchronous. Positive stamps denote open nodes, negative closed.
+  private searchId = 0;
+  private readonly stamps: Int32Array;
+  private readonly costs: Float32Array;
+  private readonly parents: Int32Array;
+  private readonly heapIndices: number[] = [];
+  private readonly heapScores: number[] = [];
+
   readonly width: number;
   readonly height: number;
   readonly terrain: TileType[];
   readonly blocked: Uint8Array; // 1 = static obstacle (water, tree, building)
 
   constructor(width: number, height: number) {
+    this.stamps = new Int32Array(width * height);
+    this.costs = new Float32Array(width * height);
+    this.parents = new Int32Array(width * height);
     this.width = width;
     this.height = height;
     this.terrain = new Array<TileType>(width * height).fill('grass');
@@ -115,19 +137,20 @@ export class PathGrid {
       return [{ x: gTile.tx * TILE_SIZE + TILE_SIZE / 2, y: gTile.ty * TILE_SIZE + TILE_SIZE / 2 }];
     }
 
-    const size = this.width * this.height;
-    const gScore = new Float32Array(size);
-    gScore.fill(1e9);
-    const parent = new Int32Array(size);
-    parent.fill(-1);
-    const closed = new Uint8Array(size);
+    const { stamps, costs: gScore, parents: parent } = this;
+    if (this.searchId === 0x7fffffff) {
+      stamps.fill(0);
+      this.searchId = 0;
+    }
+    const stamp = ++this.searchId;
 
     const startIdx = sTile.ty * this.width + sTile.tx;
     const goalIdx = gTile.ty * this.width + gTile.tx;
 
     // Simple binary heap storing [idx, fScore]
-    const heapIdx: number[] = [];
-    const heapF: number[] = [];
+    const heapIdx = this.heapIndices;
+    const heapF = this.heapScores;
+    heapIdx.length = heapF.length = 0;
 
     const push = (idx: number, f: number) => {
       heapIdx.push(idx);
@@ -172,6 +195,7 @@ export class PathGrid {
       return Math.max(dx, dy) + 0.414 * Math.min(dx, dy);
     };
 
+    stamps[startIdx] = stamp;
     gScore[startIdx] = 0;
     push(startIdx, heuristic(sTile.tx, sTile.ty));
 
@@ -179,21 +203,10 @@ export class PathGrid {
     let bestH = heuristic(sTile.tx, sTile.ty);
     let expanded = 0;
 
-    const dirs = [
-      [1, 0, 1],
-      [-1, 0, 1],
-      [0, 1, 1],
-      [0, -1, 1],
-      [1, 1, 1.414],
-      [-1, 1, 1.414],
-      [1, -1, 1.414],
-      [-1, -1, 1.414],
-    ];
-
     while (heapIdx.length > 0 && expanded < maxExpansions) {
       const curr = pop();
-      if (closed[curr]) continue;
-      closed[curr] = 1;
+      if (stamps[curr] === -stamp) continue;
+      stamps[curr] = -stamp;
       expanded++;
 
       if (curr === goalIdx) {
@@ -222,9 +235,10 @@ export class PathGrid {
           if (!this.isWalkable(cx + dx, cy, false) || !this.isWalkable(cx, cy + dy, false)) continue;
         }
         const nIdx = ny * this.width + nx;
-        if (closed[nIdx]) continue;
+        if (stamps[nIdx] === -stamp) continue;
         const ng = currG + cost;
-        if (ng < gScore[nIdx]) {
+        if (stamps[nIdx] !== stamp || ng < gScore[nIdx]) {
+          stamps[nIdx] = stamp;
           gScore[nIdx] = ng;
           parent[nIdx] = curr;
           push(nIdx, ng + heuristic(nx, ny));
@@ -241,9 +255,8 @@ export class PathGrid {
     }
     tiles.reverse();
 
-    if (tiles.length === 0) {
-      return [{ x: gTile.tx * TILE_SIZE + TILE_SIZE / 2, y: gTile.ty * TILE_SIZE + TILE_SIZE / 2 }];
-    }
+    // No reachable progress. A direct waypoint here would cross blocked tiles.
+    if (tiles.length === 0) return [];
 
     // Smooth path via simple raycast skipping
     const smoothed: Vec2[] = [];
@@ -275,15 +288,19 @@ export class PathGrid {
   }
 
   private hasLineOfSight(x0: number, y0: number, x1: number, y1: number): boolean {
-    const dx = x1 - x0;
-    const dy = y1 - y0;
-    const steps = Math.max(Math.abs(dx), Math.abs(dy)) * 2;
-    if (steps === 0) return true;
-    for (let i = 1; i <= steps; i++) {
-      const t = i / steps;
-      const tx = Math.round(x0 + dx * t);
-      const ty = Math.round(y0 + dy * t);
-      if (!this.isWalkable(tx, ty, false)) return false;
+    // Walk cell boundaries in order. At a corner both side tiles must be clear,
+    // matching the diagonal rule used by A* even when smoothing the result.
+    const dx = Math.abs(x1 - x0);
+    const dy = Math.abs(y1 - y0);
+    const sx = Math.sign(x1 - x0);
+    const sy = Math.sign(y1 - y0);
+    let ix = 0, iy = 0;
+    while (ix < dx || iy < dy) {
+      const delta = (2 * ix + 1) * dy - (2 * iy + 1) * dx;
+      if (delta === 0 && (!this.isWalkable(x0 + sx, y0) || !this.isWalkable(x0, y0 + sy))) return false;
+      if (delta <= 0) { x0 += sx; ix++; }
+      if (delta >= 0) { y0 += sy; iy++; }
+      if (!this.isWalkable(x0, y0)) return false;
     }
     return true;
   }

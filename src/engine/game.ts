@@ -84,6 +84,17 @@ export class RTSGame {
 
   teams: Record<TeamId, TeamState>;
   units: UnitEntity[] = [];
+  // Keep dead entries for delayed projectile attribution. Orders use liveById.
+  private readonly unitIndex = new Map<string, UnitEntity>();
+  private readonly buildingIndex = new Map<string, BuildingEntity>();
+  private readonly treeIndex = new Map<string, TreeNode>();
+
+  private liveById<T extends { alive: boolean }>(index: Map<string, T>, id?: string | null): T | undefined {
+    const entity = id == null ? undefined : index.get(id);
+    return entity?.alive ? entity : undefined;
+  }
+
+  private readonly auraHeroes: UnitEntity[] = [];
   buildings: BuildingEntity[] = [];
   trees: TreeNode[] = [];
   groundItems: GroundItem[] = [];
@@ -276,7 +287,7 @@ export class RTSGame {
           if (cur === 'water' || cur === 'bridge' || cur === 'forest') continue;
           if (seededRand() <= fc.density) {
             this.grid.setTerrain(tx, ty, 'forest');
-            this.trees.push({
+            const tree: TreeNode = {
               id: this.genId('tree'),
               tileX: tx,
               tileY: ty,
@@ -286,7 +297,9 @@ export class RTSGame {
               maxLumber: 50,
               variant: Math.floor(seededRand() * 3),
               alive: true,
-            });
+            };
+            this.trees.push(tree);
+            this.treeIndex.set(tree.id, tree);
           }
         }
       }
@@ -478,6 +491,7 @@ export class RTSGame {
     };
 
     this.buildings.push(b);
+    this.buildingIndex.set(b.id, b);
     this.grid.markBuildingFootprint(tileX, tileY, def.tileW, def.tileH, true);
     if (completed && (team === 0 || team === 1)) {
       this.recomputeSupply(team);
@@ -559,13 +573,15 @@ export class RTSGame {
     };
 
     // Apply initial computed maxHp/maxMana
-    const stats = computeUnitEffectiveStats(u, this.teams[team], this.units, team === 0 ? this.metaBonuses : undefined);
+    const stats = computeUnitEffectiveStats(u, this.teams[team], this.auraHeroes, team === 0 ? this.metaBonuses : undefined);
     u.maxHp = stats.maxHp;
     u.hp = stats.maxHp;
     u.maxMana = stats.maxMana;
     u.mana = stats.maxMana;
 
     this.units.push(u);
+    this.unitIndex.set(u.id, u);
+    if (u.isHero) this.auraHeroes.push(u);
     if (team === 0 || team === 1) {
       this.recomputeSupply(team);
     }
@@ -759,7 +775,7 @@ export class RTSGame {
   }
 
   issueAttackUnit(unitIds: string[], targetUnitId: string, showPing = false): void {
-    const target = this.units.find((u) => u.id === targetUnitId && u.alive);
+    const target = this.liveById(this.unitIndex, targetUnitId);
     if (!target) return;
     const list = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
     if (list.length === 0) return;
@@ -775,7 +791,7 @@ export class RTSGame {
   }
 
   issueAttackBuilding(unitIds: string[], targetBuildingId: string, showPing = false): void {
-    const target = this.buildings.find((b) => b.id === targetBuildingId && b.alive);
+    const target = this.liveById(this.buildingIndex, targetBuildingId);
     if (!target) return;
     const list = this.getUnitsByIds(unitIds).filter((u) => !getUnitDef(u.defId).isNonCombatant);
     if (list.length === 0) return;
@@ -824,7 +840,7 @@ export class RTSGame {
   }
 
   issueGatherLumber(unitIds: string[], treeId: string): void {
-    const tree = this.trees.find((t) => t.id === treeId && t.alive);
+    const tree = this.liveById(this.treeIndex, treeId);
     if (!tree) return;
     for (const u of this.getUnitsByIds(unitIds)) {
       if (!getUnitDef(u.defId).isWorker) continue;
@@ -835,7 +851,7 @@ export class RTSGame {
   }
 
   issueRepairOrBuild(unitIds: string[], buildingId: string): void {
-    const b = this.buildings.find((x) => x.id === buildingId && x.alive);
+    const b = this.liveById(this.buildingIndex, buildingId);
     if (!b) return;
     for (const u of this.getUnitsByIds(unitIds)) {
       if (!getUnitDef(u.defId).isWorker || u.team !== b.team) continue;
@@ -846,7 +862,7 @@ export class RTSGame {
   }
 
   issueBuild(workerId: string, buildingDefId: string, tileX: number, tileY: number): boolean {
-    const worker = this.units.find((u) => u.id === workerId && u.alive);
+    const worker = this.liveById(this.unitIndex, workerId);
     if (!worker || !getUnitDef(worker.defId).isWorker) return false;
     const team = this.teams[worker.team];
     const def = BUILDINGS[buildingDefId];
@@ -878,7 +894,7 @@ export class RTSGame {
   }
 
   issueSetRally(buildingId: string, x: number, y: number): void {
-    const b = this.buildings.find((item) => item.id === buildingId && item.alive);
+    const b = this.liveById(this.buildingIndex, buildingId);
     if (!b) return;
     b.rallyX = x;
     b.rallyY = y;
@@ -1061,7 +1077,7 @@ export class RTSGame {
   }
 
   cancelQueueItem(buildingId: string, index: number): void {
-    const b = this.buildings.find((x) => x.id === buildingId && x.alive);
+    const b = this.liveById(this.buildingIndex, buildingId);
     if (!b || index < 0 || index >= b.queue.length) return;
     const [removed] = b.queue.splice(index, 1);
     const team = this.teams[b.team];
@@ -1084,7 +1100,7 @@ export class RTSGame {
   }
 
   issueCastAbility(heroId: string, abilityId: string, targetX?: number, targetY?: number, targetEntityId?: string): boolean {
-    const u = this.units.find((x) => x.id === heroId && x.alive);
+    const u = this.liveById(this.unitIndex, heroId);
     if (!u) return false;
     const ab = ABILITIES[abilityId];
     if (!ab || ab.targetType === 'passive') return false;
@@ -1110,7 +1126,7 @@ export class RTSGame {
     let tx = targetX ?? u.x;
     let ty = targetY ?? u.y;
     if (targetEntityId) {
-      const targetUnit = this.units.find((e) => e.id === targetEntityId && e.alive);
+      const targetUnit = this.liveById(this.unitIndex, targetEntityId);
       if (targetUnit) {
         tx = targetUnit.x;
         ty = targetUnit.y;
@@ -1277,7 +1293,7 @@ export class RTSGame {
 
     switch (abilityId) {
       case 'holy_light': {
-        let target = this.units.find((u) => u.id === targetEntityId && u.alive);
+        let target = this.liveById(this.unitIndex, targetEntityId);
         if (!target) {
           target = this.units
             .filter((u) => u.alive && Math.hypot(u.x - tx, u.y - ty) < 90)
@@ -1858,7 +1874,7 @@ export class RTSGame {
 
       const def = getUnitDef(u.defId);
       const teamState = this.teams[u.team];
-      const stats = computeUnitEffectiveStats(u, teamState, this.units, u.team === 0 ? this.metaBonuses : undefined);
+      const stats = computeUnitEffectiveStats(u, teamState, this.auraHeroes, u.team === 0 ? this.metaBonuses : undefined);
 
       // Update dynamic maxHp / maxMana
       if (stats.maxHp !== u.maxHp) {
@@ -2036,9 +2052,9 @@ export class RTSGame {
       let targetU: UnitEntity | null = null;
       let bestD = Infinity;
       for (const id of ids) {
-        const cand = this.units.find((e) => e.id === id && e.alive && !e.buffs.some((b) => b.invisible));
-        if (cand) {
-          const d = Math.hypot(cand.x - u.x, cand.y - u.y);
+        const cand = this.liveById(this.unitIndex, id);
+        if (cand && !cand.buffs.some((b) => b.invisible)) {
+          const d = (cand.x - u.x) ** 2 + (cand.y - u.y) ** 2;
           if (d < bestD) {
             bestD = d;
             targetU = cand;
@@ -2047,7 +2063,7 @@ export class RTSGame {
       }
       if (targetU) {
         const reach = stats.attackRange + getUnitDef(targetU.defId).radius + def.radius * 0.4;
-        if (bestD <= reach) {
+        if (bestD <= reach * reach) {
           u.path = [];
           if (!isBladestorm) this.performAttackUnit(u, def, stats, targetU);
         } else {
@@ -2065,7 +2081,7 @@ export class RTSGame {
       let targetB: BuildingEntity | null = null;
       bestD = Infinity;
       for (const id of ids) {
-        const cand = this.buildings.find((b) => b.id === id && b.alive);
+        const cand = this.liveById(this.buildingIndex, id);
         if (cand) {
           const d = this.distToBuildingEdge(u.x, u.y, cand);
           if (d < bestD) {
@@ -2144,7 +2160,7 @@ export class RTSGame {
     }
 
     if (order.type === 'attackUnit') {
-      const target = this.units.find((e) => e.id === order.targetEntityId && e.alive);
+      const target = this.liveById(this.unitIndex, order.targetEntityId);
       if (!target || (target.buffs.some((b) => b.invisible) && target.team !== u.team)) {
         u.order = { type: 'idle' };
         return;
@@ -2166,7 +2182,7 @@ export class RTSGame {
     }
 
     if (order.type === 'attackBuilding') {
-      const target = this.buildings.find((b) => b.id === order.targetEntityId && b.alive);
+      const target = this.liveById(this.buildingIndex, order.targetEntityId);
       if (!target) {
         u.order = { type: 'idle' };
         return;
@@ -2196,7 +2212,7 @@ export class RTSGame {
       let tx = order.targetX ?? u.x;
       let ty = order.targetY ?? u.y;
       if (order.targetEntityId) {
-        const te = this.units.find((e) => e.id === order.targetEntityId && e.alive);
+        const te = this.liveById(this.unitIndex, order.targetEntityId);
         if (!te) {
           u.order = { type: 'idle' };
           return;
@@ -2291,7 +2307,7 @@ export class RTSGame {
     }
 
     if (order.type === 'gatherLumber') {
-      let tree = this.trees.find((t) => t.id === order.targetTreeId && t.alive);
+      let tree = this.liveById(this.treeIndex, order.targetTreeId);
       if (!tree) {
         tree = this.findNearestTree(u.x, u.y) ?? undefined;
         if (!tree) {
@@ -2352,7 +2368,7 @@ export class RTSGame {
             this.spawnVfx({ kind: 'gold', x: dropOff.x, y: dropOff.y - 30, color: '#fbbf24', size: 12, text: `+${u.carryAmount}`, maxAge: 0.7 });
           }
           u.carryAmount = 0;
-          const mine = this.buildings.find((m) => m.id === u.homeMineId && m.alive) ?? this.findNearestGoldMine(dropOff.x, dropOff.y);
+          const mine = this.liveById(this.buildingIndex, u.homeMineId) ?? this.findNearestGoldMine(dropOff.x, dropOff.y);
           if (mine) {
             u.order = { type: 'gatherGold', targetEntityId: mine.id };
             u.path = this.grid.findPath(u.x, u.y, mine.x, mine.y, false);
@@ -2388,7 +2404,7 @@ export class RTSGame {
     }
 
     if (order.type === 'build' || order.type === 'repair') {
-      const b = this.buildings.find((x) => x.id === order.targetEntityId && x.alive);
+      const b = this.liveById(this.buildingIndex, order.targetEntityId);
       if (!b) {
         u.order = { type: 'idle' };
         return;
@@ -2477,39 +2493,66 @@ export class RTSGame {
     u.animTimer += dt * (speed / 22);
   }
 
-  private resolveUnitSeparation(dt: number): void {
-    const alive = this.units.filter((u) => u.alive);
-    const n = alive.length;
-    for (let i = 0; i < n; i++) {
-      const a = alive[i];
-      const defA = getUnitDef(a.defId);
-      for (let j = i + 1; j < n; j++) {
-        const b = alive[j];
-        const defB = getUnitDef(b.defId);
-        if (!!defA.isFlying !== !!defB.isFlying) continue;
-        const minDist = defA.radius + defB.radius + 1;
-        const dx = b.x - a.x;
-        const dy = b.y - a.y;
-        const d2 = dx * dx + dy * dy;
-        if (d2 >= minDist * minDist) continue;
-        const d = Math.sqrt(d2) || 0.01;
-        const push = ((minDist - d) * 0.5) * Math.min(1, dt * 10);
-        const px = (dx / d) * push;
-        const py = (dy / d) * push;
+  private readonly collisionCells: number[][] = [];
+  private readonly collisionDefs: ReturnType<typeof getUnitDef>[] = [];
 
-        const ax = Math.max(16, Math.min(this.worldWidth - 16, a.x - px));
-        const ay = Math.max(16, Math.min(this.worldHeight - 16, a.y - py));
-        if (defA.isFlying || this.grid.isWalkable(Math.floor(ax / TILE_SIZE), Math.floor(ay / TILE_SIZE), false)) {
-          a.x = ax;
-          a.y = ay;
-        }
-        const bx = Math.max(16, Math.min(this.worldWidth - 16, b.x + px));
-        const by = Math.max(16, Math.min(this.worldHeight - 16, b.y + py));
-        if (defB.isFlying || this.grid.isWalkable(Math.floor(bx / TILE_SIZE), Math.floor(by / TILE_SIZE), false)) {
-          b.x = bx;
-          b.y = by;
+  private resolveUnitSeparation(dt: number): void {
+    const cells = this.collisionCells;
+    const defs = this.collisionDefs;
+    let maxRadius = 0;
+    for (let i = 0; i < this.units.length; i++) {
+      const u = this.units[i];
+      if (!u.alive) continue;
+      defs[i] = getUnitDef(u.defId);
+      maxRadius = Math.max(maxRadius, defs[i].radius);
+    }
+    // Snapshot each tick. A push into a new neighborhood settles on the next tick.
+    const size = Math.max(64, 2 * maxRadius + 1);
+    const cols = Math.ceil(this.worldWidth / size);
+    const rows = Math.ceil(this.worldHeight / size);
+    for (const cell of cells) cell.length = 0;
+    while (cells.length < cols * rows) cells.push([]);
+    for (let i = 0; i < this.units.length; i++) {
+      const a = this.units[i];
+      if (!a.alive) continue;
+      const defA = defs[i];
+      const cx = Math.max(0, Math.min(cols - 1, Math.floor(a.x / size)));
+      const cy = Math.max(0, Math.min(rows - 1, Math.floor(a.y / size)));
+      // Only previous units have been inserted, so each pair is visited once.
+      for (let y = Math.max(0, cy - 1); y <= Math.min(rows - 1, cy + 1); y++) {
+        for (let x = Math.max(0, cx - 1); x <= Math.min(cols - 1, cx + 1); x++) {
+          for (const j of cells[y * cols + x]) {
+            const b = this.units[j];
+            const defB = defs[j];
+            if (!!defA.isFlying !== !!defB.isFlying) continue;
+            const minDist = defA.radius + defB.radius + 1;
+            let dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 >= minDist * minDist) continue;
+            // A shared spawn point has no normal. Use a deterministic horizontal axis.
+            if (d2 === 0) dx = 1;
+            const d = d2 === 0 ? 1 : Math.sqrt(d2);
+            const push = ((minDist - (d2 === 0 ? 0 : d)) * 0.5) * Math.min(1, dt * 10);
+            const px = (dx / d) * push;
+            const py = (dy / d) * push;
+
+            const ax = Math.max(16, Math.min(this.worldWidth - 16, a.x - px));
+            const ay = Math.max(16, Math.min(this.worldHeight - 16, a.y - py));
+            if (defA.isFlying || this.grid.isWalkable(Math.floor(ax / TILE_SIZE), Math.floor(ay / TILE_SIZE), false)) {
+              a.x = ax;
+              a.y = ay;
+            }
+            const bx = Math.max(16, Math.min(this.worldWidth - 16, b.x + px));
+            const by = Math.max(16, Math.min(this.worldHeight - 16, b.y + py));
+            if (defB.isFlying || this.grid.isWalkable(Math.floor(bx / TILE_SIZE), Math.floor(by / TILE_SIZE), false)) {
+              b.x = bx;
+              b.y = by;
+            }
+          }
         }
       }
+      cells[cy * cols + cx].push(i);
     }
   }
 
@@ -2528,7 +2571,7 @@ export class RTSGame {
     const targetStats = computeUnitEffectiveStats(
       target,
       this.teams[target.team],
-      this.units,
+      this.auraHeroes,
       target.team === 0 ? this.metaBonuses : undefined
     );
 
@@ -2634,7 +2677,7 @@ export class RTSGame {
     const tStats = computeUnitEffectiveStats(
       target,
       this.teams[target.team],
-      this.units,
+      this.auraHeroes,
       target.team === 0 ? this.metaBonuses : undefined
     );
     if (tStats.invulnerable) return;
@@ -2643,7 +2686,7 @@ export class RTSGame {
 
     const finalDmg = computeFinalDamage(rawDamage, attackType, tStats.armor, tDef.armorType);
     const lifesteal = attacker
-      ? computeUnitEffectiveStats(attacker, this.teams[attacker.team], this.units, attacker.team === 0 ? this.metaBonuses : undefined).lifesteal
+      ? computeUnitEffectiveStats(attacker, this.teams[attacker.team], this.auraHeroes, attacker.team === 0 ? this.metaBonuses : undefined).lifesteal
       : 0;
     this.applyDirectDamageToUnit(attacker, target, finalDmg, lifesteal, false, false, silent);
   }
@@ -2904,7 +2947,7 @@ export class RTSGame {
       if (!p.alive) continue;
       // Track target if homing
       if (p.targetId && p.type !== 'boulder') {
-        const tu = this.units.find((u) => u.id === p.targetId && u.alive);
+        const tu = this.liveById(this.unitIndex, p.targetId);
         if (tu) {
           p.targetX = tu.x;
           p.targetY = tu.y;
@@ -2917,7 +2960,7 @@ export class RTSGame {
 
       if (p.progress >= 1) {
         p.alive = false;
-        const sourceUnit = this.units.find((u) => u.id === p.sourceId) ?? null;
+        const sourceUnit = this.unitIndex.get(p.sourceId) ?? null;
 
         if (p.splashRadius > 0) {
           this.spawnVfx({ kind: 'explosion', x: p.targetX, y: p.targetY, color: p.type === 'boulder' ? '#f59e0b' : '#38bdf8', size: p.splashRadius, maxAge: 0.45 });
@@ -2939,11 +2982,11 @@ export class RTSGame {
             }
           }
         } else if (p.targetId) {
-          const tu = this.units.find((u) => u.id === p.targetId && u.alive);
+          const tu = this.liveById(this.unitIndex, p.targetId);
           if (tu) {
             this.damageUnit(sourceUnit, tu, p.damage, p.attackType);
           } else {
-            const tb = this.buildings.find((b) => b.id === p.targetId && b.alive);
+            const tb = this.liveById(this.buildingIndex, p.targetId);
             if (tb) {
               const bDef = this.getBuildingDef(tb.defId);
               applyBuildingDamage(tb, p.damage, p.attackType, bDef.armor, bDef.armorType, this.elapsedTime);
@@ -2967,7 +3010,7 @@ export class RTSGame {
 
       if (ae.tickTimer <= 0) {
         ae.tickTimer = ae.tickInterval;
-        const source = this.units.find((u) => u.id === ae.sourceId) ?? null;
+        const source = this.unitIndex.get(ae.sourceId) ?? null;
 
         if (ae.kind === 'blizzard') {
           this.spawnVfx({ kind: 'ice', x: ae.x, y: ae.y, color: '#7dd3fc', size: ae.radius, maxAge: 0.65 });
@@ -3158,15 +3201,17 @@ export class RTSGame {
     let bestAnyD2 = maxRange * maxRange;
     for (const u of this.units) {
       if (!u.alive || u.team === team || u.team === 3) continue;
-      if (team === 2 && u.team === 2) continue;
-      if (!includeInvisible && u.buffs.some((b) => b.invisible)) continue;
+
       const dx = u.x - x;
       const dy = u.y - y;
       const d2 = dx * dx + dy * dy;
-      if (d2 >= bestAnyD2) continue;
-      bestAnyD2 = d2;
-      bestAny = u;
-      if (!getUnitDef(u.defId).isNonCombatant && d2 < bestCombatD2) {
+      if (d2 >= bestCombatD2) continue;
+      if (!includeInvisible && u.buffs.some((b) => b.invisible)) continue;
+      if (d2 < bestAnyD2) {
+        bestAnyD2 = d2;
+        bestAny = u;
+      }
+      if (!getUnitDef(u.defId).isNonCombatant) {
         bestCombatD2 = d2;
         bestCombat = u;
       }
@@ -3278,13 +3323,13 @@ export class RTSGame {
     if (!grp || grp.length === 0) return null;
     if (grp[0].startsWith('B:')) {
       const bid = grp[0].slice(2);
-      const b = this.buildings.find((x) => x.id === bid && x.alive);
+      const b = this.liveById(this.buildingIndex, bid);
       if (!b) return null;
       this.selectedUnitIds.clear();
       this.selectedBuildingId = b.id;
       return { x: b.x, y: b.y };
     }
-    const aliveIds = grp.filter((id) => this.units.some((u) => u.id === id && u.alive));
+    const aliveIds = grp.filter((id) => this.unitIndex.get(id)?.alive);
     if (aliveIds.length === 0) return null;
     this.selectedBuildingId = null;
     this.selectedUnitIds = new Set(aliveIds);

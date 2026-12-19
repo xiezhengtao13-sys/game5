@@ -161,6 +161,7 @@ export class RTSRenderer3D {
   }
 
   dispose(): void {
+    this.fogTex?.dispose();
     this.webgl.dispose();
   }
 
@@ -309,7 +310,9 @@ export class RTSRenderer3D {
     // Fog of war overlay texture plane
     this.fogCanvas.width = game.grid.width;
     this.fogCanvas.height = game.grid.height;
+    this.fogImage = null;
     this.fogTex = new THREE.CanvasTexture(this.fogCanvas);
+    this.fogTex.generateMipmaps = false;
     this.fogTex.magFilter = THREE.LinearFilter;
     this.fogTex.minFilter = THREE.LinearFilter;
     const fogPlane = new THREE.Mesh(
@@ -415,21 +418,35 @@ export class RTSRenderer3D {
     this.render2DOverlay(overlayCtx, game, fullW, fullH, overlays);
   }
 
+  private fogImage: ImageData | null = null;
+  private lastFog: RTSGame['fog'] | null = null;
+  private fogRevision = -1;
+
   private syncFogTexture(game: RTSGame): void {
-    if (!this.fogTex) return;
-    const fw = game.fog.width;
-    const fh = game.fog.height;
-    const img = this.fogCtx.createImageData(fw, fh);
-    const data = img.data;
-    const grid = game.fog.grid;
-    for (let i = 0; i < grid.length; i++) {
-      const s = grid[i];
-      const p = i * 4;
-      data[p] = 8;
-      data[p + 1] = 13;
-      data[p + 2] = 24;
-      data[p + 3] = s === 2 ? 0 : s === 1 ? 115 : 230;
+    const fog = game.fog;
+    if (!this.fogTex || (this.fogImage && this.lastFog === fog && this.fogRevision === fog.revision)) return;
+    this.lastFog = fog;
+    this.fogRevision = fog.revision;
+    if (!this.fogImage) {
+      this.fogImage = this.fogCtx.createImageData(fog.width, fog.height);
+      const data = this.fogImage.data;
+      for (let p = 0; p < data.length; p += 4) {
+        data[p] = 8;
+        data[p + 1] = 13;
+        data[p + 2] = 24;
+      }
     }
+    const img = this.fogImage;
+    let changed = false;
+    for (let i = 0; i < fog.grid.length; i++) {
+      const alpha = (2 - fog.grid[i]) * 115;
+      const p = i * 4 + 3;
+      if (img.data[p] !== alpha) {
+        img.data[p] = alpha;
+        changed = true;
+      }
+    }
+    if (!changed) return;
     this.fogCtx.putImageData(img, 0, 0);
     this.fogTex.needsUpdate = true;
   }
@@ -519,6 +536,10 @@ export class RTSRenderer3D {
       if (!u.alive) continue;
       aliveIds.add(u.id);
       let rig = this.unitRigs.get(u.id);
+      if (!game.fog.isUnitVisible(u)) {
+        if (rig) rig.root.visible = false;
+        continue;
+      }
       if (!rig || rig.glbVersion !== glbVer) {
         if (rig) this.scene.remove(rig.root);
         rig = createUnitRig3D(u);
@@ -526,11 +547,7 @@ export class RTSRenderer3D {
         this.unitRigs.set(u.id, rig);
       }
 
-      const hiddenEnemy =
-        u.team !== 0 && (!game.fog.isWorldVisible(u.x, u.y) || u.buffs.some((b) => b.invisible));
-      rig.root.visible = !hiddenEnemy;
-      if (hiddenEnemy) continue;
-
+      rig.root.visible = true;
       rig.root.position.set(u.x, 0, u.y);
       // In Three.js our character faces +Z, while simulation facing 0 is +X -> yaw = Math.PI/2 - facing
       rig.body.rotation.y = Math.PI / 2 - u.facing;
@@ -825,7 +842,7 @@ export class RTSRenderer3D {
     // Unit Health Bars & Protagonist / Hero Badges
     for (const u of game.units) {
       if (!u.alive) continue;
-      if (u.team !== 0 && (!game.fog.isWorldVisible(u.x, u.y) || u.buffs.some((b) => b.invisible))) continue;
+      if (!game.fog.isUnitVisible(u)) continue;
       const def = getUnitDef(u.defId);
       const height = def.isFlying ? 60 : u.isHero || u.defId === 'warlord_boss' ? 48 : 36;
       const proj = this.worldToScreen(u.x, u.y, height, fullW, fullH);
@@ -978,6 +995,7 @@ export class RTSRenderer3D {
 
   renderMinimap(ctx: CanvasRenderingContext2D, game: RTSGame, cam: Camera3DState, size: number): void {
     this.ensureMapBuilt(game);
+    this.syncFogTexture(game);
     const scaleX = size / game.worldWidth;
     const scaleY = size / game.worldHeight;
 
@@ -1026,7 +1044,7 @@ export class RTSRenderer3D {
     // Units
     for (const u of game.units) {
       if (!u.alive) continue;
-      if (u.team !== 0 && !game.fog.isWorldVisible(u.x, u.y)) continue;
+      if (!game.fog.isUnitVisible(u)) continue;
       const mx = u.x * scaleX;
       const my = u.y * scaleY;
       ctx.fillStyle = u.isProtagonist ? '#facc15' : u.isHero ? '#fde047' : u.team === 0 ? '#93c5fd' : '#ef4444';

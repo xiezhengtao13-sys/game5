@@ -11,6 +11,7 @@ export const TILE_SIZE = 32;
 export class FogOfWar {
   readonly width: number;
   readonly height: number;
+  revision = 0;
   readonly grid: Uint8Array;
 
   constructor(width: number, height: number) {
@@ -20,6 +21,7 @@ export class FogOfWar {
   }
 
   resetToExplored(): void {
+    this.revision++;
     for (let i = 0; i < this.grid.length; i++) {
       if (this.grid[i] === 2) {
         this.grid[i] = 1;
@@ -28,6 +30,7 @@ export class FogOfWar {
   }
 
   revealCircleWorld(wx: number, wy: number, radiusWorld: number): void {
+    this.revision++;
     const cx = wx / TILE_SIZE;
     const cy = wy / TILE_SIZE;
     const rTiles = radiusWorld / TILE_SIZE;
@@ -81,6 +84,10 @@ export class FogOfWar {
   getTileState(tx: number, ty: number): number {
     if (tx < 0 || ty < 0 || tx >= this.width || ty >= this.height) return 0;
     return this.grid[ty * this.width + tx];
+  }
+
+  isUnitVisible(u: UnitEntity): boolean {
+    return u.alive && (u.team === 0 || (this.isWorldVisible(u.x, u.y) && !u.buffs.some(b => b.invisible)));
   }
 
   isWorldVisible(wx: number, wy: number): boolean {
