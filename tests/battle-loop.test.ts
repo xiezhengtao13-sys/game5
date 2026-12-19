@@ -74,3 +74,46 @@ it('reuses fog pixels and skips uploads for unchanged sight', () => {
   expect(ctx.createImageData).toHaveBeenCalledTimes(1);
   expect(ctx.putImageData).toHaveBeenCalledTimes(3);
 });
+
+it('matches every indexed target query against a full scan during live simulation', () => {
+  const game = new RTSGame({
+    map: SKIRMISH_MAPS[0], mode: 'skirmish', playerFaction: 'human',
+    enemyFaction: 'orc', difficulty: 'easy',
+  });
+  for (let i = 0; i < 160; i++) {
+    const u = game.spawnUnit(i % 11 ? 'footman' : 'peasant', i % 2 ? 0 : 1, 'human',
+      500 + (i % 16) * 31, 500 + Math.floor(i / 16) * 32);
+    u.order = { type: 'hold' };
+  }
+  const find = game.findNearestEnemyUnit.bind(game);
+  let checked = 0;
+  game.findNearestEnemyUnit = (...args) => {
+    const result = find(...args);
+    if (game['indexingTargets']) {
+      game['indexingTargets'] = false;
+      const reference = find(...args);
+      game['indexingTargets'] = true;
+      if (reference !== result) throw new Error('Target mismatch at query ' + checked);
+      checked++;
+    }
+    return result;
+  };
+  for (let step = 0; step < 30; step++) game.step(1 / 60);
+  expect(checked).toBeGreaterThan(3000);
+});
+
+it('tracks spawns, cell crossings and equal-distance ties in spawn order', () => {
+  const game = arena();
+  game['targetGrid'].rebuild(game.units);
+  game['indexingTargets'] = true;
+  const a = game.spawnUnit('footman', 1, 'human', 530, 512);
+  const b = game.spawnUnit('footman', 1, 'human', 494, 512);
+  const query = () => game.findNearestEnemyUnit(0, 512, 512, 40, false);
+  expect(query()).toBe(a);
+  a.x = 820;
+  game['targetGrid'].track(game.units.indexOf(a), a);
+  expect(query()).toBe(b);
+  b.alive = false;
+  expect(query()).toBeNull();
+  expect(game.findNearestEnemyUnit(0, 821, 512, 2, false)).toBe(a);
+});

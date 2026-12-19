@@ -332,8 +332,12 @@ export class CitadelHubController {
     `;
 
     const canvas = body.querySelector('#showcase-3d-canvas') as HTMLCanvasElement;
-    if (canvas) {
+    if (canvas?.getContext('webgl2', { antialias: true, alpha: true })) {
       this.showcaseViewer = new Showcase3DViewer(canvas, cur.defId, cur.kind);
+    } else if (canvas) {
+      const message = document.createElement('p');
+      message.textContent = '模型预览需要 WebGL 2。当前设备仍可使用 2D 战场。';
+      canvas.replaceWith(message);
     }
 
     body.querySelectorAll<HTMLElement>('[data-pick-model]').forEach((el) => {

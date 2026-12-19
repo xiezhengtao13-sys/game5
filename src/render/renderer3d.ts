@@ -1,3 +1,4 @@
+import { ForestInstances, ProjectileInstances } from './battleInstances';
 import * as THREE from 'three';
 import { ITEMS } from '../data/creeps';
 import { BUILDINGS } from '../data/factions';
@@ -10,7 +11,6 @@ import {
   createBridge3D,
   createBuildingRig3D,
   createBushMesh3D,
-  createTreeMesh3D,
   createUnitRig3D,
   type BuildingRig3D,
   type UnitRig3D,
@@ -45,9 +45,9 @@ export class RTSRenderer3D {
 
   private unitRigs = new Map<string, UnitRig3D>();
   private buildingRigs = new Map<string, { defId: string; rig: BuildingRig3D }>();
-  private treeMeshes = new Map<string, THREE.Group>();
+  private forest?: ForestInstances;
   private lootMeshes = new Map<string, THREE.Group>();
-  private projectileMeshes = new Map<string, THREE.Mesh>();
+  private shots: ProjectileInstances;
   private areaMeshes = new Map<string, THREE.Group>();
   private waterMeshes: THREE.Mesh[] = [];
   private envPropsGroup = new THREE.Group();
@@ -73,6 +73,7 @@ export class RTSRenderer3D {
     this.webgl.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
+    this.shots = new ProjectileInstances(this.scene);
     this.scene.background = new THREE.Color(0x0c1322);
 
     this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 25, 4500);
@@ -161,6 +162,12 @@ export class RTSRenderer3D {
   }
 
   dispose(): void {
+    this.forest?.dispose();
+    this.shots.dispose();
+    for (const group of this.areaMeshes.values()) this.releaseEffect(group);
+    for (const group of this.lootMeshes.values()) this.releaseEffect(group);
+    this.terrainTex?.dispose();
+    this.sunLight.shadow.dispose();
     this.fogTex?.dispose();
     this.webgl.dispose();
   }
@@ -398,11 +405,12 @@ export class RTSRenderer3D {
     this.ensureMapBuilt(game);
     this.updateCamera(cam);
     this.syncFogTexture(game);
-    this.syncTrees(game);
+    this.forest ??= new ForestInstances(this.scene, game.trees);
+    this.forest.sync(game);
     this.syncBuildings(game);
     this.syncUnits(game);
     this.syncLoot(game);
-    this.syncProjectiles(game);
+    this.shots.sync(game);
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
 
@@ -451,35 +459,6 @@ export class RTSRenderer3D {
     this.fogTex.needsUpdate = true;
   }
 
-  private syncTrees(game: RTSGame): void {
-    const aliveIds = new Set<string>();
-    for (const t of game.trees) {
-      if (!t.alive) continue;
-      aliveIds.add(t.id);
-      let mesh = this.treeMeshes.get(t.id);
-      if (!mesh) {
-        mesh = createTreeMesh3D(t.variant);
-        mesh.position.set(t.x, 0, t.y);
-        mesh.rotation.y = (t.tileX * 1.7 + t.tileY * 0.9) % (Math.PI * 2);
-        this.treeMeshes.set(t.id, mesh);
-        this.scene.add(mesh);
-      }
-      const explored = game.fog.isWorldExplored(t.x, t.y);
-      mesh.visible = explored;
-      if (explored) {
-        const sc = 0.65 + 0.35 * (t.lumber / t.maxLumber);
-        mesh.scale.setScalar(sc);
-        mesh.rotation.z = Math.sin(game.elapsedTime * 1.5 + t.tileX) * 0.03;
-      }
-    }
-    for (const [id, mesh] of this.treeMeshes.entries()) {
-      if (!aliveIds.has(id)) {
-        this.scene.remove(mesh);
-        this.treeMeshes.delete(id);
-      }
-    }
-  }
-
   private syncBuildings(game: RTSGame): void {
     const aliveIds = new Set<string>();
     const glbVer = glbRegistry.getVersion();
@@ -487,6 +466,10 @@ export class RTSRenderer3D {
       if (!b.alive) continue;
       aliveIds.add(b.id);
       let entry = this.buildingRigs.get(b.id);
+      if (b.team !== 0 && !game.fog.isWorldExplored(b.x, b.y)) {
+        if (entry) entry.rig.root.visible = false;
+        continue;
+      }
       if (!entry || entry.defId !== b.defId || entry.rig.glbVersion !== glbVer) {
         if (entry) this.scene.remove(entry.rig.root);
         const rig = createBuildingRig3D(b);
@@ -496,9 +479,7 @@ export class RTSRenderer3D {
         this.buildingRigs.set(b.id, entry);
       }
       const rig = entry.rig;
-      const visible = b.team === 0 || game.fog.isWorldExplored(b.x, b.y);
-      rig.root.visible = visible;
-      if (!visible) continue;
+      rig.root.visible = true;
 
       rig.selectionRing.visible = game.selectedBuildingId === b.id;
       const buildY = b.completed ? 1 : 0.25 + 0.75 * b.buildProgress;
@@ -644,48 +625,20 @@ export class RTSRenderer3D {
     }
     for (const [id, g] of this.lootMeshes.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(g);
+        this.releaseEffect(g);
         this.lootMeshes.delete(id);
       }
     }
   }
 
-  private syncProjectiles(game: RTSGame): void {
-    const aliveIds = new Set<string>();
-    for (const p of game.projectiles) {
-      if (!p.alive) continue;
-      aliveIds.add(p.id);
-      let m = this.projectileMeshes.get(p.id);
-      if (!m) {
-        const col =
-          p.type === 'fireball'
-            ? 0xf97316
-            : p.type === 'frostbolt' || p.type === 'lightning'
-              ? 0x38bdf8
-              : p.type === 'holy'
-                ? 0xfef08a
-                : p.type === 'venom'
-                  ? 0x4ade80
-                  : p.type === 'boulder'
-                    ? 0xa8a29e
-                    : 0xfde68a;
-        const rad = p.type === 'boulder' ? 5 : 3;
-        m = new THREE.Mesh(
-          new THREE.SphereGeometry(rad, 8, 8),
-          new THREE.MeshBasicMaterial({ color: col })
-        );
-        this.scene.add(m);
-        this.projectileMeshes.set(p.id, m);
-      }
-      const arc = Math.sin(Math.min(1, p.progress) * Math.PI) * (p.arcHeight + 16);
-      m.position.set(p.x, 14 + arc, p.y);
-    }
-    for (const [id, m] of this.projectileMeshes.entries()) {
-      if (!aliveIds.has(id)) {
-        this.scene.remove(m);
-        this.projectileMeshes.delete(id);
-      }
-    }
+  // Only call for locally constructed loot and spell meshes with owned materials.
+  private releaseEffect(group: THREE.Group): void {
+    group.removeFromParent();
+    group.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry.dispose();
+      child.material.dispose();
+    });
   }
 
   private syncAreaEffects(game: RTSGame): void {
@@ -724,7 +677,7 @@ export class RTSRenderer3D {
     }
     for (const [id, g] of this.areaMeshes.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(g);
+        this.releaseEffect(g);
         this.areaMeshes.delete(id);
       }
     }

@@ -1,3 +1,4 @@
+import { TargetGrid } from './targetGrid';
 import { computeFinalDamage } from '../data/armor';
 import { ITEMS, NEUTRAL_BUILDINGS, NEUTRAL_CREEPS, rollCreepDrop } from '../data/creeps';
 import { ABILITIES, BUILDINGS, FACTION_META, UNITS, UPGRADES, getHeroXpToNext } from '../data/factions';
@@ -94,6 +95,8 @@ export class RTSGame {
     return entity?.alive ? entity : undefined;
   }
 
+  private readonly targetGrid: TargetGrid;
+  private indexingTargets = false;
   private readonly auraHeroes: UnitEntity[] = [];
   buildings: BuildingEntity[] = [];
   trees: TreeNode[] = [];
@@ -142,6 +145,7 @@ export class RTSGame {
     this.metaBonuses = opts.mode === 'expedition' && opts.metaBonuses ? opts.metaBonuses : neutralMetaBonuses();
     this.onSfx = opts.onSfx;
 
+    this.targetGrid = new TargetGrid(this.worldWidth, this.worldHeight);
     this.grid = new PathGrid(opts.map.width, opts.map.height);
     this.fog = new FogOfWar(opts.map.width, opts.map.height);
 
@@ -580,6 +584,7 @@ export class RTSGame {
     u.mana = stats.maxMana;
 
     this.units.push(u);
+    if (this.indexingTargets) this.targetGrid.track(this.units.length - 1, u);
     this.unitIndex.set(u.id, u);
     if (u.isHero) this.auraHeroes.push(u);
     if (team === 0 || team === 1) {
@@ -1677,10 +1682,17 @@ export class RTSGame {
     this.elapsedTime += dt;
 
     // 1. Update Buildings (queues, tower attacks, fountains)
+    // Use a live index only during order processing. Outside the tick, callers
+    // can edit entities freely, so public targeting falls back to a direct scan.
+    if (this.units.length >= 96) {
+      this.targetGrid.rebuild(this.units);
+      this.indexingTargets = true;
+    }
     this.updateBuildings(dt);
 
     // 2. Update Units (stats, buffs, orders, movement, combat, harvesting)
     this.updateUnits(dt);
+    this.indexingTargets = false;
 
     // 3. Soft unit collision separation
     this.resolveUnitSeparation(dt);
@@ -1869,7 +1881,8 @@ export class RTSGame {
   }
 
   private updateUnits(dt: number): void {
-    for (const u of this.units) {
+    for (let index = 0; index < this.units.length; index++) {
+      const u = this.units[index];
       if (!u.alive) continue;
 
       const def = getUnitDef(u.defId);
@@ -1961,6 +1974,7 @@ export class RTSGame {
 
       // Execute current order
       this.stepUnitOrder(u, def, stats, dt);
+      if (this.indexingTargets) this.targetGrid.track(index, u);
     }
   }
 
@@ -3195,24 +3209,28 @@ export class RTSGame {
   }
 
   findNearestEnemyUnit(team: TeamId, x: number, y: number, maxRange: number, includeInvisible: boolean): UnitEntity | null {
+    const candidates = this.indexingTargets ? this.targetGrid.nearby(x, y, maxRange) : null;
+    const limit = candidates ? candidates.length : this.units.length;
     let bestCombat: UnitEntity | null = null;
-    let bestCombatD2 = maxRange * maxRange;
     let bestAny: UnitEntity | null = null;
-    let bestAnyD2 = maxRange * maxRange;
-    for (const u of this.units) {
+    let combatIndex = -1, anyIndex = -1;
+    let combatDistance = maxRange * maxRange, anyDistance = combatDistance;
+    for (let k = 0; k < limit; k++) {
+      const i = candidates ? candidates[k] : k;
+      const u = this.units[i];
       if (!u.alive || u.team === team || u.team === 3) continue;
-
-      const dx = u.x - x;
-      const dy = u.y - y;
+      const dx = u.x - x, dy = u.y - y;
       const d2 = dx * dx + dy * dy;
-      if (d2 >= bestCombatD2) continue;
+      if (d2 > combatDistance || (d2 === combatDistance && i >= combatIndex)) continue;
       if (!includeInvisible && u.buffs.some((b) => b.invisible)) continue;
-      if (d2 < bestAnyD2) {
-        bestAnyD2 = d2;
+      if (d2 < anyDistance || (d2 === anyDistance && i < anyIndex)) {
+        anyIndex = i;
+        anyDistance = d2;
         bestAny = u;
       }
       if (!getUnitDef(u.defId).isNonCombatant) {
-        bestCombatD2 = d2;
+        combatIndex = i;
+        combatDistance = d2;
         bestCombat = u;
       }
     }
