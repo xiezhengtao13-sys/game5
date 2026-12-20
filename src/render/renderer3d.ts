@@ -1,3 +1,4 @@
+import { ForestInstances, ProjectileInstances } from './battleInstances';
 import * as THREE from 'three';
 import { ITEMS } from '../data/creeps';
 import { BUILDINGS } from '../data/factions';
@@ -10,7 +11,6 @@ import {
   createBridge3D,
   createBuildingRig3D,
   createBushMesh3D,
-  createTreeMesh3D,
   createUnitRig3D,
   type BuildingRig3D,
   type UnitRig3D,
@@ -45,9 +45,9 @@ export class RTSRenderer3D {
 
   private unitRigs = new Map<string, UnitRig3D>();
   private buildingRigs = new Map<string, { defId: string; rig: BuildingRig3D }>();
-  private treeMeshes = new Map<string, THREE.Group>();
+  private forest?: ForestInstances;
   private lootMeshes = new Map<string, THREE.Group>();
-  private projectileMeshes = new Map<string, THREE.Mesh>();
+  private shots: ProjectileInstances;
   private areaMeshes = new Map<string, THREE.Group>();
   private waterMeshes: THREE.Mesh[] = [];
   private envPropsGroup = new THREE.Group();
@@ -73,6 +73,7 @@ export class RTSRenderer3D {
     this.webgl.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
+    this.shots = new ProjectileInstances(this.scene);
     this.scene.background = new THREE.Color(0x0c1322);
 
     this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 25, 4500);
@@ -161,6 +162,13 @@ export class RTSRenderer3D {
   }
 
   dispose(): void {
+    this.forest?.dispose();
+    this.shots.dispose();
+    for (const group of this.areaMeshes.values()) this.releaseEffect(group);
+    for (const group of this.lootMeshes.values()) this.releaseEffect(group);
+    this.terrainTex?.dispose();
+    this.sunLight.shadow.dispose();
+    this.fogTex?.dispose();
     this.webgl.dispose();
   }
 
@@ -309,7 +317,9 @@ export class RTSRenderer3D {
     // Fog of war overlay texture plane
     this.fogCanvas.width = game.grid.width;
     this.fogCanvas.height = game.grid.height;
+    this.fogImage = null;
     this.fogTex = new THREE.CanvasTexture(this.fogCanvas);
+    this.fogTex.generateMipmaps = false;
     this.fogTex.magFilter = THREE.LinearFilter;
     this.fogTex.minFilter = THREE.LinearFilter;
     const fogPlane = new THREE.Mesh(
@@ -395,11 +405,12 @@ export class RTSRenderer3D {
     this.ensureMapBuilt(game);
     this.updateCamera(cam);
     this.syncFogTexture(game);
-    this.syncTrees(game);
+    this.forest ??= new ForestInstances(this.scene, game.trees);
+    this.forest.sync(game);
     this.syncBuildings(game);
     this.syncUnits(game);
     this.syncLoot(game);
-    this.syncProjectiles(game);
+    this.shots.sync(game);
     this.syncAreaEffects(game);
     this.syncInteractiveMarkers(game, overlays);
 
@@ -415,52 +426,37 @@ export class RTSRenderer3D {
     this.render2DOverlay(overlayCtx, game, fullW, fullH, overlays);
   }
 
+  private fogImage: ImageData | null = null;
+  private lastFog: RTSGame['fog'] | null = null;
+  private fogRevision = -1;
+
   private syncFogTexture(game: RTSGame): void {
-    if (!this.fogTex) return;
-    const fw = game.fog.width;
-    const fh = game.fog.height;
-    const img = this.fogCtx.createImageData(fw, fh);
-    const data = img.data;
-    const grid = game.fog.grid;
-    for (let i = 0; i < grid.length; i++) {
-      const s = grid[i];
-      const p = i * 4;
-      data[p] = 8;
-      data[p + 1] = 13;
-      data[p + 2] = 24;
-      data[p + 3] = s === 2 ? 0 : s === 1 ? 115 : 230;
+    const fog = game.fog;
+    if (!this.fogTex || (this.fogImage && this.lastFog === fog && this.fogRevision === fog.revision)) return;
+    this.lastFog = fog;
+    this.fogRevision = fog.revision;
+    if (!this.fogImage) {
+      this.fogImage = this.fogCtx.createImageData(fog.width, fog.height);
+      const data = this.fogImage.data;
+      for (let p = 0; p < data.length; p += 4) {
+        data[p] = 8;
+        data[p + 1] = 13;
+        data[p + 2] = 24;
+      }
     }
+    const img = this.fogImage;
+    let changed = false;
+    for (let i = 0; i < fog.grid.length; i++) {
+      const alpha = (2 - fog.grid[i]) * 115;
+      const p = i * 4 + 3;
+      if (img.data[p] !== alpha) {
+        img.data[p] = alpha;
+        changed = true;
+      }
+    }
+    if (!changed) return;
     this.fogCtx.putImageData(img, 0, 0);
     this.fogTex.needsUpdate = true;
-  }
-
-  private syncTrees(game: RTSGame): void {
-    const aliveIds = new Set<string>();
-    for (const t of game.trees) {
-      if (!t.alive) continue;
-      aliveIds.add(t.id);
-      let mesh = this.treeMeshes.get(t.id);
-      if (!mesh) {
-        mesh = createTreeMesh3D(t.variant);
-        mesh.position.set(t.x, 0, t.y);
-        mesh.rotation.y = (t.tileX * 1.7 + t.tileY * 0.9) % (Math.PI * 2);
-        this.treeMeshes.set(t.id, mesh);
-        this.scene.add(mesh);
-      }
-      const explored = game.fog.isWorldExplored(t.x, t.y);
-      mesh.visible = explored;
-      if (explored) {
-        const sc = 0.65 + 0.35 * (t.lumber / t.maxLumber);
-        mesh.scale.setScalar(sc);
-        mesh.rotation.z = Math.sin(game.elapsedTime * 1.5 + t.tileX) * 0.03;
-      }
-    }
-    for (const [id, mesh] of this.treeMeshes.entries()) {
-      if (!aliveIds.has(id)) {
-        this.scene.remove(mesh);
-        this.treeMeshes.delete(id);
-      }
-    }
   }
 
   private syncBuildings(game: RTSGame): void {
@@ -470,6 +466,10 @@ export class RTSRenderer3D {
       if (!b.alive) continue;
       aliveIds.add(b.id);
       let entry = this.buildingRigs.get(b.id);
+      if (b.team !== 0 && !game.fog.isWorldExplored(b.x, b.y)) {
+        if (entry) entry.rig.root.visible = false;
+        continue;
+      }
       if (!entry || entry.defId !== b.defId || entry.rig.glbVersion !== glbVer) {
         if (entry) this.scene.remove(entry.rig.root);
         const rig = createBuildingRig3D(b);
@@ -479,9 +479,7 @@ export class RTSRenderer3D {
         this.buildingRigs.set(b.id, entry);
       }
       const rig = entry.rig;
-      const visible = b.team === 0 || game.fog.isWorldExplored(b.x, b.y);
-      rig.root.visible = visible;
-      if (!visible) continue;
+      rig.root.visible = true;
 
       rig.selectionRing.visible = game.selectedBuildingId === b.id;
       const buildY = b.completed ? 1 : 0.25 + 0.75 * b.buildProgress;
@@ -519,6 +517,10 @@ export class RTSRenderer3D {
       if (!u.alive) continue;
       aliveIds.add(u.id);
       let rig = this.unitRigs.get(u.id);
+      if (!game.fog.isUnitVisible(u)) {
+        if (rig) rig.root.visible = false;
+        continue;
+      }
       if (!rig || rig.glbVersion !== glbVer) {
         if (rig) this.scene.remove(rig.root);
         rig = createUnitRig3D(u);
@@ -526,11 +528,7 @@ export class RTSRenderer3D {
         this.unitRigs.set(u.id, rig);
       }
 
-      const hiddenEnemy =
-        u.team !== 0 && (!game.fog.isWorldVisible(u.x, u.y) || u.buffs.some((b) => b.invisible));
-      rig.root.visible = !hiddenEnemy;
-      if (hiddenEnemy) continue;
-
+      rig.root.visible = true;
       rig.root.position.set(u.x, 0, u.y);
       // In Three.js our character faces +Z, while simulation facing 0 is +X -> yaw = Math.PI/2 - facing
       rig.body.rotation.y = Math.PI / 2 - u.facing;
@@ -627,48 +625,20 @@ export class RTSRenderer3D {
     }
     for (const [id, g] of this.lootMeshes.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(g);
+        this.releaseEffect(g);
         this.lootMeshes.delete(id);
       }
     }
   }
 
-  private syncProjectiles(game: RTSGame): void {
-    const aliveIds = new Set<string>();
-    for (const p of game.projectiles) {
-      if (!p.alive) continue;
-      aliveIds.add(p.id);
-      let m = this.projectileMeshes.get(p.id);
-      if (!m) {
-        const col =
-          p.type === 'fireball'
-            ? 0xf97316
-            : p.type === 'frostbolt' || p.type === 'lightning'
-              ? 0x38bdf8
-              : p.type === 'holy'
-                ? 0xfef08a
-                : p.type === 'venom'
-                  ? 0x4ade80
-                  : p.type === 'boulder'
-                    ? 0xa8a29e
-                    : 0xfde68a;
-        const rad = p.type === 'boulder' ? 5 : 3;
-        m = new THREE.Mesh(
-          new THREE.SphereGeometry(rad, 8, 8),
-          new THREE.MeshBasicMaterial({ color: col })
-        );
-        this.scene.add(m);
-        this.projectileMeshes.set(p.id, m);
-      }
-      const arc = Math.sin(Math.min(1, p.progress) * Math.PI) * (p.arcHeight + 16);
-      m.position.set(p.x, 14 + arc, p.y);
-    }
-    for (const [id, m] of this.projectileMeshes.entries()) {
-      if (!aliveIds.has(id)) {
-        this.scene.remove(m);
-        this.projectileMeshes.delete(id);
-      }
-    }
+  // Only call for locally constructed loot and spell meshes with owned materials.
+  private releaseEffect(group: THREE.Group): void {
+    group.removeFromParent();
+    group.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return;
+      child.geometry.dispose();
+      child.material.dispose();
+    });
   }
 
   private syncAreaEffects(game: RTSGame): void {
@@ -707,7 +677,7 @@ export class RTSRenderer3D {
     }
     for (const [id, g] of this.areaMeshes.entries()) {
       if (!aliveIds.has(id)) {
-        this.scene.remove(g);
+        this.releaseEffect(g);
         this.areaMeshes.delete(id);
       }
     }
@@ -825,7 +795,7 @@ export class RTSRenderer3D {
     // Unit Health Bars & Protagonist / Hero Badges
     for (const u of game.units) {
       if (!u.alive) continue;
-      if (u.team !== 0 && (!game.fog.isWorldVisible(u.x, u.y) || u.buffs.some((b) => b.invisible))) continue;
+      if (!game.fog.isUnitVisible(u)) continue;
       const def = getUnitDef(u.defId);
       const height = def.isFlying ? 60 : u.isHero || u.defId === 'warlord_boss' ? 48 : 36;
       const proj = this.worldToScreen(u.x, u.y, height, fullW, fullH);
@@ -978,6 +948,7 @@ export class RTSRenderer3D {
 
   renderMinimap(ctx: CanvasRenderingContext2D, game: RTSGame, cam: Camera3DState, size: number): void {
     this.ensureMapBuilt(game);
+    this.syncFogTexture(game);
     const scaleX = size / game.worldWidth;
     const scaleY = size / game.worldHeight;
 
@@ -1026,7 +997,7 @@ export class RTSRenderer3D {
     // Units
     for (const u of game.units) {
       if (!u.alive) continue;
-      if (u.team !== 0 && !game.fog.isWorldVisible(u.x, u.y)) continue;
+      if (!game.fog.isUnitVisible(u)) continue;
       const mx = u.x * scaleX;
       const my = u.y * scaleY;
       ctx.fillStyle = u.isProtagonist ? '#facc15' : u.isHero ? '#fde047' : u.team === 0 ? '#93c5fd' : '#ef4444';

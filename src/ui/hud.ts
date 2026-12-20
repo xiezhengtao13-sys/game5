@@ -1,3 +1,4 @@
+import { CanvasBattle } from '../render/canvasBattle';
 import { ARMOR_TYPE_LABELS, ATTACK_TYPE_LABELS } from '../data/armor';
 import { ITEMS, SHOP_CATALOG } from '../data/creeps';
 import { ABILITIES, BUILDINGS, FACTION_META, UNITS, UPGRADES } from '../data/factions';
@@ -35,8 +36,8 @@ export class RTSBattleController {
   private container: HTMLElement;
   private game: RTSGame;
   private callbacks: BattleViewCallbacks;
-  private renderer!: RTSRenderer3D;
-  private portrait3d!: Portrait3DViewer;
+  private renderer!: RTSRenderer3D | CanvasBattle;
+  private portrait3d?: Portrait3DViewer;
 
   private canvas3d!: HTMLCanvasElement;
   private portraitCanvas!: HTMLCanvasElement;
@@ -83,6 +84,7 @@ export class RTSBattleController {
 
   private rafId = 0;
   private lastFrameTime = 0;
+  private nextAuxFrame = 0;
   private hudRefreshTimer = 0;
   private resultShown = false;
   private showHelpModal = false;
@@ -168,8 +170,16 @@ export class RTSBattleController {
     this.tooltipEl = this.container.querySelector('#rts-tooltip')!;
     this.modalEl = this.container.querySelector('#rts-modal')!;
 
-    this.renderer = new RTSRenderer3D(this.canvas3d);
-    this.portrait3d = new Portrait3DViewer(this.portraitCanvas);
+    if (this.canvas3d.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' })) {
+      this.renderer = new RTSRenderer3D(this.canvas3d);
+      if (this.portraitCanvas.getContext('webgl2', { antialias: true })) {
+        this.portrait3d = new Portrait3DViewer(this.portraitCanvas);
+      }
+    } else {
+      this.renderer = new CanvasBattle(this.cam);
+      this.game.pushAlert('当前设备无法使用 WebGL 2，已切换为 2D 战场。', '#fde047');
+    }
+    if (!this.portrait3d) this.portraitCanvas.parentElement!.remove();
     this.handleResize();
     this.renderStoryBanner();
     this.refreshHUD();
@@ -212,7 +222,7 @@ export class RTSBattleController {
     this.overlayCanvas.height = h;
     this.cam.viewW = w;
     this.cam.viewH = h;
-    this.renderer.setSize(w, h);
+    if (this.renderer instanceof RTSRenderer3D) this.renderer.setSize(w, h);
     this.clampCamera();
   };
 
@@ -291,8 +301,8 @@ export class RTSBattleController {
 
   destroy(): void {
     cancelAnimationFrame(this.rafId);
-    this.renderer.dispose();
-    this.portrait3d.dispose();
+    if (this.renderer instanceof RTSRenderer3D) this.renderer.dispose();
+    this.portrait3d?.dispose();
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -829,17 +839,21 @@ export class RTSBattleController {
       buildGhost,
       spellTarget,
     });
-    this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
+    // Keep the main view at display rate while bounding secondary canvas work.
+    if (now >= this.nextAuxFrame) {
+      this.nextAuxFrame = now + 1000 / 30 - 0.5;
+      this.renderer.renderMinimap(this.minimapCtx, this.game, this.cam, 196);
 
-    // Live Warcraft III Animated 3D Portrait!
-    const leadSub = this.game.getActiveSubgroupUnits()[0];
-    if (leadSub) {
-      this.portrait3d.renderPortrait(leadSub.defId, now / 1000, false);
-    } else if (this.game.selectedBuildingId) {
-      const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive);
-      if (sb) this.portrait3d.renderPortrait(sb.defId, now / 1000, true);
-    } else {
-      this.portrait3d.renderPortrait(this.game.protagonistClass, now / 1000, false);
+      // Live Warcraft III Animated 3D Portrait!
+      const leadSub = this.game.getActiveSubgroupUnits()[0];
+      if (leadSub) {
+        this.portrait3d?.renderPortrait(leadSub.defId, now / 1000, false);
+      } else if (this.game.selectedBuildingId) {
+        const sb = this.game.buildings.find((b) => b.id === this.game.selectedBuildingId && b.alive);
+        if (sb) this.portrait3d?.renderPortrait(sb.defId, now / 1000, true);
+      } else {
+        this.portrait3d?.renderPortrait(this.game.protagonistClass, now / 1000, false);
+      }
     }
 
     this.hudRefreshTimer -= rawDt;

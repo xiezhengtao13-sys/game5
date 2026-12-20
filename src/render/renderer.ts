@@ -24,6 +24,9 @@ export class RTSRenderer {
   private terrainCanvas: HTMLCanvasElement;
   private fogCanvas: HTMLCanvasElement;
   private fogCtx: CanvasRenderingContext2D;
+  private fogImage?: ImageData;
+  private fogRevision = -1;
+  private lastFog?: RTSGame['fog'];
   private builtMapId = '';
 
   constructor() {
@@ -35,6 +38,7 @@ export class RTSRenderer {
   private ensureTerrainBaked(game: RTSGame): void {
     if (this.builtMapId === game.map.id) return;
     this.builtMapId = game.map.id;
+    this.fogImage = undefined;
 
     const w = game.worldWidth;
     const h = game.worldHeight;
@@ -218,10 +222,7 @@ export class RTSRenderer {
     for (const u of game.units) {
       if (!u.alive) continue;
       if (u.x < viewLeft || u.x > viewRight || u.y < viewTop || u.y > viewBottom) continue;
-      if (u.team !== 0) {
-        if (!game.fog.isWorldVisible(u.x, u.y)) continue;
-        if (u.buffs.some((bf) => bf.invisible)) continue;
-      }
+      if (!game.fog.isUnitVisible(u)) continue;
       const def = getUnitDef(u.defId);
       if (def.isFlying) {
         flyingUnits.push(u);
@@ -410,21 +411,21 @@ export class RTSRenderer {
   }
 
   private renderFogOverlay(ctx: CanvasRenderingContext2D, game: RTSGame): void {
-    const fw = game.fog.width;
-    const fh = game.fog.height;
-    const img = this.fogCtx.createImageData(fw, fh);
-    const data = img.data;
-    const grid = game.fog.grid;
-
-    for (let i = 0; i < grid.length; i++) {
-      const s = grid[i];
-      const p = i * 4;
-      data[p] = 6;
-      data[p + 1] = 10;
-      data[p + 2] = 18;
-      data[p + 3] = s === 2 ? 0 : s === 1 ? 132 : 244;
+    const fog = game.fog;
+    if (!this.fogImage || this.lastFog !== fog || this.fogRevision !== fog.revision) {
+      this.lastFog = fog;
+      this.fogRevision = fog.revision;
+      const img = this.fogImage ??= this.fogCtx.createImageData(fog.width, fog.height);
+      for (let i = 0; i < fog.grid.length; i++) {
+        const s = fog.grid[i];
+        const p = i * 4;
+        img.data[p] = 6;
+        img.data[p + 1] = 10;
+        img.data[p + 2] = 18;
+        img.data[p + 3] = s === 2 ? 0 : s === 1 ? 132 : 244;
+      }
+      this.fogCtx.putImageData(img, 0, 0);
     }
-    this.fogCtx.putImageData(img, 0, 0);
 
     ctx.save();
     ctx.imageSmoothingEnabled = true;
@@ -482,7 +483,7 @@ export class RTSRenderer {
     // Units
     for (const u of game.units) {
       if (!u.alive || u.team === 2) continue;
-      if (u.team !== 0 && !game.fog.isWorldVisible(u.x, u.y)) continue;
+      if (!game.fog.isUnitVisible(u)) continue;
       const mx = u.x * scaleX;
       const my = u.y * scaleY;
       ctx.fillStyle = u.isHero ? '#fef08a' : u.team === 0 ? '#93c5fd' : '#ef4444';
